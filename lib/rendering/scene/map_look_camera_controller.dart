@@ -258,23 +258,17 @@ class MapLookCameraController extends ChangeNotifier {
   void pan(Offset delta) {
     if (delta == Offset.zero) return;
     if (_lookAtAnim.isAnimating) _lookAtAnim.stop();
-    var right = Vector3(camera.right.x, 0, camera.right.z);
-    if (right.length2 < 1e-10) {
-      right = Vector3(1, 0, 0);
-    } else {
-      right.normalize();
-    }
-    var forward = Vector3(camera.forward.x, 0, camera.forward.z);
-    if (forward.length2 < 1e-10) {
-      forward = Vector3(0, 0, 1);
-    } else {
-      forward.normalize();
-    }
-
+    final forward = camera.forward;
+    final right = camera.right;
+    final screenUp = right.cross(forward).normalized();
     final wpp = _worldUnitsPerPixel();
-    // Screen Y is down-positive; flip it so the map tracks the finger.
-    _lookAt.add(right * (-delta.dx * wpp));
-    _lookAt.add(forward * (delta.dy * wpp));
+    // Move opposite the drag in the visible screen basis. Travel along the
+    // viewing ray to keep the translation on the ground without changing its
+    // screen direction or scale, including when looking straight down.
+    var translation = (right * -delta.dx + screenUp * delta.dy) * wpp;
+    if (forward.y.abs() < 1e-8) return;
+    translation -= forward * (translation.y / forward.y);
+    _lookAt.add(translation);
     _lookAt.y = 0;
     _clampLookAt();
     _applyPose();

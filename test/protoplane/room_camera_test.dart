@@ -57,7 +57,7 @@ void main() {
       );
       await tester.dragFrom(size.center(Offset.zero), const Offset(80, 0));
       await tester.pumpAndSettle();
-      expect((camera.position - initial).length, lessThan(.001));
+      expect((camera.position - initial).length, greaterThan(.001));
       Future<void> panZoom(Offset pan, double scale) async {
         final gesture = await tester.createGesture(
           kind: PointerDeviceKind.trackpad,

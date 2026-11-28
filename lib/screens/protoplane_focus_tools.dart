@@ -785,7 +785,8 @@ class _DrawingGraphPainter extends CustomPainter {
               grid: grid,
               path: path,
               pointer: liveScreen!,
-              project: screen,
+              unproject: (p) =>
+                  _strokeLocal(camera, surface.frame, p, size, .009),
               allowBacktracking: true,
             );
       final reversing =

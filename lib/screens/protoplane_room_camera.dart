@@ -23,6 +23,9 @@ extension _RoomCamera on _ProtoplaneConceptViewState {
   }
 
   void _frameRoom(CraftObject room, {bool animate = true}) {
+    _surfaceTransition.stop();
+    _surfaceFocus.clear();
+    _isolateNavigation = false;
     _currentRoom = room.id;
     final neighbors = {room.id};
     if (_roomZoomLevel == 1) {

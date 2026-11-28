@@ -20,6 +20,7 @@ class ProtoplaneSettings {
   double parcelZoomNear = 16, parcelZoomFar = 25;
   double nearestDistance = 2, farthestDistance = 25;
   double tileGridOpacity = .12;
+  double craftedSurfaceOpacity = .65;
   int focusContextTiles = 2;
   bool impliedProtoplanes = false;
   bool showSafeZone = false;
@@ -81,6 +82,7 @@ class ProtoplaneSettings {
     'nearestDistance': nearestDistance,
     'farthestDistance': farthestDistance,
     'tileGridOpacity': tileGridOpacity,
+    'craftedSurfaceOpacity': craftedSurfaceOpacity,
     'focusContextTiles': focusContextTiles,
     'showSafeZone': showSafeZone,
     'safeZoneFill': safeZoneFill,
@@ -224,6 +226,9 @@ class ProtoplaneSettings {
     if (cells is! int || cells < 1 || cells > 5) {
       throw const FormatException('Invalid grid resolution');
     }
+    craftedSurfaceOpacity = json.containsKey('craftedSurfaceOpacity')
+        ? number('craftedSurfaceOpacity', 0, 1)
+        : .65;
     tileGridOpacity = json.containsKey('tileGridOpacity')
         ? number('tileGridOpacity', 0, 1)
         : .12;
@@ -1023,6 +1028,33 @@ class _ProtoplaneDevToolsPanelState extends State<ProtoplaneDevToolsPanel> {
                                 'Crafted geometry': settings.craftedAppearance,
                               }.entries) ...[
                                 Text(entry.key),
+                                if (entry.key == 'Crafted geometry')
+                                  ListTile(
+                                    title: const Text(
+                                      'Crafted surface opacity',
+                                    ),
+                                    subtitle: Slider(
+                                      key: const ValueKey(
+                                        'Crafted surface opacity',
+                                      ),
+                                      value: settings.craftedSurfaceOpacity,
+                                      min: 0,
+                                      max: 1,
+                                      divisions: 100,
+                                      label:
+                                          '${(settings.craftedSurfaceOpacity * 100).round()}%',
+                                      onChanged: (v) {
+                                        update(
+                                          () => settings.craftedSurfaceOpacity =
+                                              v,
+                                        );
+                                        changed();
+                                      },
+                                    ),
+                                    trailing: Text(
+                                      '${(settings.craftedSurfaceOpacity * 100).round()}%',
+                                    ),
+                                  ),
                                 slider(
                                   'Brightness',
                                   entry.value.brightness,

@@ -140,10 +140,14 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
       camera.setUp(q.rotated(camera.up));
       camera.setPosition(center + offset);
     } else {
-      final right = camera.forward.cross(camera.up).normalized();
-      final shift =
-          (right * (-delta.dx) + camera.up * delta.dy) *
-          (offset.length * .9 / viewport.height);
+      final right = camera.right;
+      final screenUp = right.cross(camera.forward).normalized();
+      final worldPerPixel =
+          2 *
+          offset.length *
+          math.tan(camera.fovDegrees * math.pi / 360) /
+          viewport.height;
+      final shift = (right * (-delta.dx) + screenUp * delta.dy) * worldPerPixel;
       camera.setPosition(camera.position + shift);
       camera.setTarget(center + shift);
     }
@@ -608,6 +612,7 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
   void _cancelSurfaceGesture() {
     _surfacePath = [];
     _strokeSurface = null;
+    _surfaceLiveScreen = null;
     _marqueeStart = _marqueeEnd = null;
     _constructionEvaluation = null;
     _constructionPreviewKey = null;
@@ -677,6 +682,7 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
       return true;
     }
     _strokeSurface = id;
+    _surfaceLiveScreen = e.localPosition;
     _pinnedSurface = id;
     model.activePlaneId = id;
     final node = _surfaceNode(e.localPosition, id);
@@ -688,6 +694,8 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
   Offset? _surfaceNode(Offset screen, String id) {
     final surface = model.drawingSurfaceFor(id)!, grid = model.surfaceGrid(id);
     final mask = drawingOcclusion(scene, camera, viewport, surface.frame);
+    // Volume outlines use the ground grid, including shared boundaries hidden
+    // by existing walls. Volume validation still rejects occupied regions.
     var distance = 24.0;
     Offset? best;
     for (final node in grid.nodes) {
@@ -696,7 +704,8 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
         viewport,
       );
       if (at != null &&
-          !mask.contains(at) &&
+          (model.constructionTool == ConstructionTool.volume ||
+              !mask.contains(at)) &&
           (at - screen).distance < distance) {
         distance = (at - screen).distance;
         best = node;
@@ -740,6 +749,8 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     final id = _strokeSurface;
     if (id == null) return false;
     if (_surfacePath.isEmpty) return true;
+    _surfaceLiveScreen = e.localPosition;
+    _updateFocusUi(() {});
     final next = _surfaceNode(e.localPosition, id),
         grid = model.surfaceGrid(id);
     if (next == null || near(next, _surfacePath.last)) return true;
@@ -821,6 +832,7 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     controls.end();
     _surfacePath = [];
     _strokeSurface = null;
+    _surfaceLiveScreen = null;
     final opening = _opening;
     var applied = false;
     if (tool == ConstructionTool.volume &&
@@ -836,7 +848,8 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
         final room = model.objects.values.last;
         model.constructionTool = null;
         model.activePlaneId = null;
-        _pinnedSurface = 'surface-${room.id}-floor-in-0';
+        _roomZoomLevel = 0;
+        _roomZoomConsumed = false;
         _frameRoom(room, animate: !opening);
       }
     } else if (path.isNotEmpty) {
@@ -900,12 +913,31 @@ class _SurfaceGesturePainter extends CustomPainter {
     final mask = drawingOcclusion(s.scene, s.camera, size, surface.frame);
     for (final node in s.model.surfaceGrid(id).nodes) {
       final p = project(node);
-      if (p == null || mask.contains(p)) continue;
+      if (p == null ||
+          (s.model.constructionTool != ConstructionTool.volume &&
+              mask.contains(p))) {
+        continue;
+      }
       canvas.drawCircle(p, 5, Paint()..color = const Color(0xffece8dd));
       canvas.drawCircle(p, 2.5, Paint()..color = const Color(0xff333333));
     }
+    final tip = s._surfaceLiveScreen == null
+        ? null
+        : _strokeLocal(
+            s.camera,
+            surface.frame,
+            s._surfaceLiveScreen!,
+            size,
+            .009,
+          );
     final points = s._surfacePath.isNotEmpty
-        ? s._surfacePath
+        ? [
+            ...s._surfacePath,
+            if (tip != null &&
+                !(s._surfacePath.length > 2 &&
+                    near(s._surfacePath.first, s._surfacePath.last)))
+              tip,
+          ]
         : s._fadingSurfacePath;
     for (var i = 1; i < points.length; i++) {
       final a = project(points[i - 1]), b = project(points[i]);

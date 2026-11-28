@@ -258,7 +258,7 @@ void main() {
     expect(adjacentFocusContext(active, upper, c.objects, c.planes), isFalse);
   });
   test(
-    'live stroke draws a partial permitted edge without committing a node',
+    'live stroke follows the pointer off grid without committing a node',
     () {
       final c = constructionWorld();
       addTearDown(c.dispose);
@@ -267,18 +267,18 @@ void main() {
       final partial = liveStrokePreview(
         grid: grid,
         path: path,
-        pointer: const Offset(.25, 0),
-        project: (p) => p,
+        pointer: const Offset(.25, .17),
+        unproject: (p) => p,
       );
       expect(partial.first, Offset.zero);
-      expect(partial.last, const Offset(.25, 0));
+      expect(partial.last, const Offset(.25, .17));
       expect(path, [0]);
       expect(
         liveStrokePreview(
           grid: grid,
           path: [0, 1, 4, 3, 0],
-          pointer: const Offset(.25, 0),
-          project: (p) => p,
+          pointer: const Offset(.25, .17),
+          unproject: (p) => p,
         ),
         isEmpty,
       );
@@ -299,7 +299,7 @@ void main() {
         grid: grid,
         path: path,
         pointer: const Offset(.6, 0),
-        project: (p) => p,
+        unproject: (p) => p,
         allowBacktracking: true,
       );
       expect(preview.first, const Offset(1, 0));
@@ -307,22 +307,25 @@ void main() {
       expect(path, [0, 1]);
     },
   );
-  test('live curve follows the actual edge instead of its endpoint chord', () {
-    final grid = CraftGrid(
-      id: 'curve',
-      name: 'curve',
-      nodes: [Offset.zero, const Offset(1, 0)],
-      edges: [const GridEdge(0, 1, Offset(.5, -.4))],
-      recipes: [],
-    );
-    final partial = liveStrokePreview(
-      grid: grid,
-      path: [0],
-      pointer: const Offset(.5, -.2),
-      project: (p) => p,
-    );
-    expect(partial.length, greaterThan(2));
-    expect(partial.last.dy, closeTo(-.2, .002));
-    expect(partial.last.dx, closeTo(.5, .002));
-  });
+  test(
+    'live preview follows the pointer independently of curved grid edges',
+    () {
+      final grid = CraftGrid(
+        id: 'curve',
+        name: 'curve',
+        nodes: [Offset.zero, const Offset(1, 0)],
+        edges: [const GridEdge(0, 1, Offset(.5, -.4))],
+        recipes: [],
+      );
+      final partial = liveStrokePreview(
+        grid: grid,
+        path: [0],
+        pointer: const Offset(.5, -.2),
+        unproject: (p) => p,
+      );
+      expect(partial.length, 2);
+      expect(partial.last.dy, closeTo(-.2, .002));
+      expect(partial.last.dx, closeTo(.5, .002));
+    },
+  );
 }

@@ -126,6 +126,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   bool _isolateNavigation = false;
   List<Offset> _surfacePath = [], _fadingSurfacePath = [];
   String? _strokeSurface;
+  Offset? _surfaceLiveScreen;
   Timer? _strokeFadeTimer, _zoomExitTimer;
   late final AnimationController _strokeFade = AnimationController(
     vsync: this,
@@ -1580,6 +1581,9 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
       var opacity = mesh.id.startsWith('friend_')
           ? 1.0
           : baseOpacity[mesh.id] ?? original.opacity;
+      if (isCrafted && !isLandscape) {
+        opacity *= devSettings.craftedSurfaceOpacity;
+      }
       if (mesh.id.contains('-roof-')) opacity = 0;
       if (_surfaceFocus.isNotEmpty && !_surfaceMeshVisible(mesh.id)) {
         opacity *= 1 - _roomReveal.value;
@@ -1888,14 +1892,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   Offset? _local(Offset at, [double depth = 0]) =>
       _localOn(model.activePlane, at, depth);
   Offset? _localOn(CraftPlane? plane, Offset at, [double depth = 0]) {
-    final ray = camera.unprojectRay(at, viewport);
-    if (plane == null || ray == null) return null;
-    final p = Camera.intersectPlane(
-      ray: ray,
-      point: plane.origin + plane.normal * depth,
-      normal: plane.normal,
-    );
-    return p == null ? null : plane.local(p);
+    return _strokeLocal(camera, plane, at, viewport, depth);
   }
 
   void _down(PointerDownEvent e) {
@@ -2138,7 +2135,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
           distance: mapCamera.distance,
           yaw: mapCamera.yaw - delta.dx * .008,
         );
-      } else if (_currentRoom == null || devToolsOpen) {
+      } else {
         mapCamera.pan(delta);
       }
     } else if (!multi && devToolsOpen && _drawingFocused) {
@@ -2240,8 +2237,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
         grid: model.grid!,
         path: model.draft.path,
         pointer: livePointer!,
-        project: (p) =>
-            camera.projectToScreen(model.activePlane!.point(p, .008), viewport),
+        unproject: (p) => _local(p, .008),
       );
       if (partial.length > 1) releasedTrace.addAll(partial.skip(1));
     }
@@ -3313,6 +3309,23 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 }
 
+Offset? _strokeLocal(
+  Camera camera,
+  CraftPlane? plane,
+  Offset at,
+  Size viewport,
+  double depth,
+) {
+  final ray = camera.unprojectRay(at, viewport);
+  if (plane == null || ray == null) return null;
+  final p = Camera.intersectPlane(
+    ray: ray,
+    point: plane.origin + plane.normal * depth,
+    normal: plane.normal,
+  );
+  return p == null ? null : plane.local(p);
+}
+
 double _distanceToSegment(Offset p, Offset a, Offset b) {
   final d = b - a;
   if (d.distanceSquared == 0) return (p - a).distance;
@@ -3664,8 +3677,7 @@ class _GridPainter extends CustomPainter {
         grid: grid,
         path: model.draft.path,
         pointer: livePointer!,
-        project: (p) =>
-            camera.projectToScreen(plane.point(p, lift + .001), size),
+        unproject: (p) => _strokeLocal(camera, plane, p, size, lift + .001),
       );
       if (partial.length > 1) {
         final path = projected(plane, partial, lift: lift + .001);
