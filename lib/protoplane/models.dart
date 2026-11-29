@@ -215,6 +215,7 @@ class CraftPlane {
     required this.region,
     required this.grids,
     this.owner,
+    this.supportSurfaceId,
     this.wallCandidate = false,
     this.roomId,
     this.roomFace,
@@ -226,6 +227,9 @@ class CraftPlane {
   final Region region;
   final List<CraftGrid> grids;
   final String? owner;
+
+  /// The surface on which an entity using this placement frame was placed.
+  final String? supportSurfaceId;
   final bool wallCandidate;
   final String? roomId, roomFace;
   final bool interior;
@@ -238,6 +242,7 @@ class CraftPlane {
     region: region,
     grids: value,
     owner: owner,
+    supportSurfaceId: supportSurfaceId,
     wallCandidate: wallCandidate,
     roomId: roomId,
     roomFace: roomFace,
@@ -257,6 +262,7 @@ class CraftPlane {
     'v': _vector(v),
     'region': region.toJson(),
     'owner': owner,
+    if (supportSurfaceId != null) 'supportSurfaceId': supportSurfaceId,
     'wallCandidate': wallCandidate,
     if (roomId != null) 'roomId': roomId,
     if (roomFace != null) 'roomFace': roomFace,
@@ -271,6 +277,7 @@ class CraftPlane {
     v: _readVector(j['v']),
     region: Region.fromJson(j['region']),
     owner: j['owner'],
+    supportSurfaceId: j['supportSurfaceId'],
     wallCandidate: j['wallCandidate'],
     roomId: j['roomId'],
     roomFace: j['roomFace'],
@@ -391,6 +398,7 @@ class CraftObject {
     _ => null,
   };
   CraftObject copyWith({
+    PaperMaterial? material,
     CraftKind? kind,
     Region? region,
     double? depth,
@@ -413,7 +421,7 @@ class CraftObject {
     roomColor: roomColor ?? this.roomColor,
     kind: kind ?? this.kind,
     region: region ?? this.region,
-    color: color,
+    material: material ?? this.material,
     depth: depth ?? this.depth,
     path: path ?? this.path,
     attachmentIds: attachmentIds ?? this.attachmentIds,

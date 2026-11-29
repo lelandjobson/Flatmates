@@ -51,78 +51,75 @@ void main() {
     return c.objects[mat.id]!;
   }
 
-  test(
-    'ground requires a corner-constrained closed boundary and a sheet before inflation',
-    () {
-      final c = world();
-      addTearDown(c.dispose);
-      expect(
-        c
-            .evaluateConstruction(
-              ConstructionTool.volume,
-              ground(c),
-              const Offset(.5, .5),
-            )
-            .valid,
-        isFalse,
-      );
-      expect(
-        c
-            .evaluateConstruction(
-              ConstructionTool.paper,
-              ground(c),
-              const Offset(.5, .5),
-            )
-            .valid,
-        isFalse,
-      );
-      c.constructionTool = ConstructionTool.pencil;
-      c.enter(ground(c));
-      expect(
-        c.focusDrawingGrid!.nodes.every(
-          (p) => p.dx == p.dx.round() && p.dy == p.dy.round(),
-        ),
-        isTrue,
-      );
-      expect(c.commitDrawingPath([Offset.zero, const Offset(.25, 0)]), isFalse);
-      expect(c.commitDrawingPath([Offset.zero, const Offset(1, 1)]), isFalse);
-      drawGround(c, 2);
-      final mat = sheet(c, ground(c), const Offset(.5, .5));
-      expect(mat.region.area, 4);
-      expect(mat.constructionName, 'building mat');
-      expect(mat.depth, .01);
-      expect(c.drawingSpacingFor('surface-${mat.id}'), 1);
-      c.enter('surface-${mat.id}');
-      expect(c.commitDrawingPath([Offset.zero, const Offset(1, 0)]), isTrue);
-      final volume = inflate(c, mat);
-      expect(c.objects.length, 1);
-      expect(volume.kind, CraftKind.room);
-      expect(volume.depth, 1);
-      expect(volume.constructionName, 'building volume');
-      expect(c.drawingSpacingFor('surface-${volume.id}-roof-out-0'), .25);
-      final drawing = c.drawingGraphs.values.firstWhere(
-        (g) => g.surfaceId == 'surface-${volume.id}-roof-out-0',
-      );
-      expect(
-        drawing.frame.origin,
-        c.planes['surface-${volume.id}-roof-out-0']!.origin,
-      );
-      expect(
-        c.planes.keys
-            .where(
-              (id) =>
-                  id.startsWith('surface-${volume.id}-wall-') &&
-                  id.contains('-out-'),
-            )
-            .length,
-        4,
-      );
-      c.undo();
-      expect(c.objects[mat.id]!.constructionName, 'building mat');
-      c.redo();
-      expect(c.objects[mat.id]!.constructionName, 'building volume');
-    },
-  );
+  test('ground accepts paper directly and uses corner-constrained drawing', () {
+    final c = world();
+    addTearDown(c.dispose);
+    expect(
+      c
+          .evaluateConstruction(
+            ConstructionTool.volume,
+            ground(c),
+            const Offset(.5, .5),
+          )
+          .valid,
+      isFalse,
+    );
+    expect(
+      c
+          .evaluateConstruction(
+            ConstructionTool.paper,
+            ground(c),
+            const Offset(.5, .5),
+          )
+          .valid,
+      isTrue,
+    );
+    c.constructionTool = ConstructionTool.pencil;
+    c.enter(ground(c));
+    expect(
+      c.focusDrawingGrid!.nodes.every(
+        (p) => p.dx == p.dx.round() && p.dy == p.dy.round(),
+      ),
+      isTrue,
+    );
+    expect(c.commitDrawingPath([Offset.zero, const Offset(.25, 0)]), isFalse);
+    expect(c.commitDrawingPath([Offset.zero, const Offset(1, 1)]), isFalse);
+    drawGround(c, 2);
+    final mat = sheet(c, ground(c), const Offset(.5, .5));
+    expect(mat.region.area, 4);
+    expect(mat.constructionName, 'building mat');
+    expect(mat.depth, .01);
+    expect(c.drawingSpacingFor('surface-${mat.id}'), 1);
+    c.enter('surface-${mat.id}');
+    expect(c.commitDrawingPath([Offset.zero, const Offset(1, 0)]), isTrue);
+    final volume = inflate(c, mat);
+    expect(c.objects.length, 1);
+    expect(volume.kind, CraftKind.room);
+    expect(volume.depth, 1);
+    expect(volume.constructionName, 'building volume');
+    expect(c.drawingSpacingFor('surface-${volume.id}-roof-out-0'), .25);
+    final drawing = c.drawingGraphs.values.firstWhere(
+      (g) => g.surfaceId == 'surface-${volume.id}-roof-out-0',
+    );
+    expect(
+      drawing.frame.origin,
+      c.planes['surface-${volume.id}-roof-out-0']!.origin,
+    );
+    expect(
+      c.planes.keys
+          .where(
+            (id) =>
+                id.startsWith('surface-${volume.id}-wall-') &&
+                id.contains('-out-'),
+          )
+          .length,
+      4,
+    );
+    c.undo();
+    expect(c.objects[mat.id]!.constructionName, 'building mat');
+    c.redo();
+    expect(c.objects[mat.id]!.constructionName, 'building volume');
+  });
   test(
     'cloth becomes a shallow blanket; side sheets and save/load retain their frames',
     () {

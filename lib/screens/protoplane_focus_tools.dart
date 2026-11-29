@@ -250,7 +250,13 @@ extension _FocusTools on _ProtoplaneConceptViewState {
     var best = 20.0;
     int? result;
     for (final (i, p) in grid.nodes.indexed) {
-      final at = camera.projectToScreen(surface.frame.point(p, .009), viewport);
+      if (devSettings.drawingMode == DrawingMode.gridStick &&
+          _focusPath.isNotEmpty &&
+          i != _focusPath.last &&
+          grid.connection(_focusPath.last, i) == null) {
+        continue;
+      }
+      final at = camera.projectToScreen(surface.frame.point(p), viewport);
       if (at != null && (at - screen).distance < best) {
         best = (at - screen).distance;
         result = i;
@@ -270,6 +276,7 @@ extension _FocusTools on _ProtoplaneConceptViewState {
     if (_focusTouches.length > 1) {
       _cancelFocusStroke();
       _focusHadMultiple = true;
+      _zoomExitConsumed = false;
       _roomPinch = 1;
       _roomZoomConsumed = false;
       planeSwipe.start(_focusTouches.values);
@@ -308,6 +315,7 @@ extension _FocusTools on _ProtoplaneConceptViewState {
     _focusLiveScreen = e.localPosition;
     _updateFocusUi(() {});
     controls.move(e.kind, e.localPosition);
+    if (_zoomExitConsumed) return true;
     if (_focusTouches.length > 1) {
       final span =
           (_focusTouches.values.first - _focusTouches.values.last).distance;
@@ -322,7 +330,7 @@ extension _FocusTools on _ProtoplaneConceptViewState {
           _focusTouches.values,
           PlaneSwipe.threshold(viewport),
         );
-        if (swipe != null) _swipeRoom(swipe);
+        if (swipe != null) _rotateCorner(swipe);
         if (lastSpan > 0) _roomPinch *= span / lastSpan;
         lastSpan = span;
         _stepRoomZoom(_roomPinch);
@@ -375,18 +383,101 @@ extension _FocusTools on _ProtoplaneConceptViewState {
     _focusTouches.remove(e.pointer);
     if (_focusTouches.isNotEmpty) return true;
     controls.end();
+    _zoomExitConsumed = false;
     if (!_focusHadMultiple &&
         _focusGestureSurface == model.drawingSurface?.id) {
       if (_eraseStart != null && _eraseEnd != null) {
         model.eraseDrawingLine(_eraseStart!, _eraseEnd!);
       } else if (_focusPath.length > 1) {
         final grid = model.focusDrawingGrid!;
-        model.commitDrawingPath(_focusPath.map((n) => grid.nodes[n]).toList());
+        final planeId = model.activePlaneId!;
+        final before = model.surfaceGraphs
+            .expand((g) => g.faces)
+            .map((f) => f.id)
+            .toSet();
+        final committed = model.commitDrawingPath(
+          _focusPath.map((n) => grid.nodes[n]).toList(),
+        );
+        if (committed) {
+          final face = model.surfaceGraphs
+              .expand((g) => g.faces)
+              .where((f) => !before.contains(f.id))
+              .firstOrNull;
+          if (face != null && face.region.triangles.isNotEmpty) {
+            final landscape = model
+                .drawingSurfaceFor(planeId)
+                ?.sources
+                .where(model.landscape.terrain.tiles.containsKey)
+                .firstOrNull;
+            if (landscape != null) {
+              _pendingPaper = null;
+              if (face.region.holes.isNotEmpty) {
+                model.report('Room outlines cannot contain holes');
+              } else if (model.applyVolumeStroke(landscape, [
+                ...face.region.outer,
+                face.region.outer.first,
+              ])) {
+                _finishVolumeCreation(opening: false);
+              }
+            } else {
+              final triangle = face.region.triangles.first;
+              _pendingPaper = (
+                planeId: planeId,
+                point:
+                    triangle.reduce((a, b) => a + b) /
+                    triangle.length.toDouble(),
+              );
+            }
+          }
+        }
       }
     }
     _cancelFocusStroke();
     _updateFocusUi(() {});
     return true;
+  }
+
+  void _fillPendingPaper(ConstructionPaper paper) {
+    final pending = _pendingPaper;
+    if (pending == null) return;
+    model.constructionPaper = paper;
+    final evaluation = model.evaluateConstruction(
+      ConstructionTool.paper,
+      pending.planeId,
+      pending.point,
+      paper: paper,
+    );
+    if (evaluation.valid && model.applyConstruction(evaluation)) {
+      _animatePaperFill(evaluation);
+      _pendingPaper = null;
+      _createdEntityId = evaluation.object!.id;
+    } else if (evaluation.issue != null) {
+      model.report(evaluation.issue!);
+    }
+    _refreshScene();
+    _updateFocusUi(() {});
+  }
+
+  void _animatePaperFill(ConstructionEvaluation evaluation) {
+    if (evaluation.tool != ConstructionTool.paper) return;
+    final paper = model.objects[evaluation.object!.id];
+    if (paper == null) return;
+    unawaited(
+      paperEffects.play(
+        PaperCompletion(
+          action: PaperAction.placement,
+          plane: model.objectPlane(paper),
+          trace: paper.region.outer,
+          paper: [paper],
+          placedIds: {paper.id},
+          affectedIds: {paper.id},
+        ),
+        duration: Duration(milliseconds: devSettings.effectDurationMs),
+        shake: false,
+        reducedMotion: MediaQuery.disableAnimationsOf(context),
+        fillAnimation: devSettings.paperFillAnimation,
+      ),
+    );
   }
 
   bool _focusPointerCancel(PointerCancelEvent e) {
@@ -400,9 +491,17 @@ extension _FocusTools on _ProtoplaneConceptViewState {
   }
 
   void _selectConstructionTool(ConstructionTool requested) {
+    if (_opening) return;
+    _discardSurfaceTap();
+    _deferredSurfaceDown = null;
     _backgroundTapTimer?.cancel();
     if (loading || loadFailed || devToolsOpen) return;
+    _pendingPaper = null;
     final next = model.constructionTool == requested ? null : requested;
+    // Each tool starts on the aimed surface; no separate Select action is needed.
+    if (next != null && next != model.constructionTool) {
+      _pinnedSurface = _constructionTarget(fresh: true)?.planeId;
+    }
     final target = next == ConstructionTool.pencil && !_parcelShopping
         ? (_pinnedSurface != null && model.planes.containsKey(_pinnedSurface)
               ? (
@@ -412,14 +511,10 @@ extension _FocusTools on _ProtoplaneConceptViewState {
                 )
               : _constructionTarget())
         : null;
-    if (next != null && !_availableSurfaceTools.contains(next)) return;
     _selecting = false;
     if (next == null && _selection.isEmpty) _pinnedSurface = null;
     if (next != null) {
       _pinnedSurface ??= target?.planeId ?? _constructionTarget()?.planeId;
-    }
-    if (next == ConstructionTool.paper) {
-      model.constructionPaper = ConstructionPaper.cloth;
     }
     _cancelSurfaceGesture();
     _cancelFocusStroke();
@@ -555,7 +650,10 @@ extension _FocusTools on _ProtoplaneConceptViewState {
     if (target == null ||
         tool == null ||
         !model.toolsFor(target.planeId).contains(tool) ||
-        (_pinnedSurface != null && target.planeId != _pinnedSurface)) {
+        (_pinnedSurface != null &&
+            target.planeId != _pinnedSurface &&
+            !(_surfaceFocus.isNotEmpty &&
+                _surfaceAllowed(model.planes[target.planeId]!)))) {
       if (_constructionEvaluation != null) {
         _constructionEvaluation = null;
         _constructionPreviewKey = null;
@@ -572,21 +670,31 @@ extension _FocusTools on _ProtoplaneConceptViewState {
       tool,
       target.planeId,
       target.point,
+      replacePaper: true,
     );
     _refreshScene();
   }
 
   void _updateEntityHover() {
-    if (_parcelShopping ||
-        _drawingFocused ||
-        !controls.showReticle ||
-        viewport.isEmpty) {
+    if (_parcelShopping || !controls.showReticle || viewport.isEmpty) {
       _aimedEntityName = null;
+      _setSurfaceHover(null);
       return;
     }
     final target = _constructionTarget();
-    _aimedEntityName =
-        model.objects[model.planes[target?.planeId]?.owner]?.constructionName;
+    _setSurfaceHover(target?.planeId);
+    final plane = model.planes[target?.planeId];
+    final object = model.objects[plane?.owner];
+    _aimedEntityName = plane == null || object == null
+        ? null
+        : (object.kind == CraftKind.room &&
+                  plane.roomFace?.startsWith('wall-') == true) ||
+              object.kind == CraftKind.wall
+        ? 'wall paper'
+        : (object.kind == CraftKind.room && plane.roomFace == 'floor') ||
+              object.kind == CraftKind.floor
+        ? 'floor paper'
+        : object.constructionName ?? object.kind.label;
   }
 
   void _placeConstruction() {
@@ -597,7 +705,10 @@ extension _FocusTools on _ProtoplaneConceptViewState {
       return;
     }
     if (!model.toolsFor(target.planeId).contains(model.constructionTool) ||
-        (_pinnedSurface != null && target.planeId != _pinnedSurface)) {
+        (_pinnedSurface != null &&
+            target.planeId != _pinnedSurface &&
+            !(_surfaceFocus.isNotEmpty &&
+                _surfaceAllowed(model.planes[target.planeId]!)))) {
       model.report('Select the working surface');
       return;
     }
@@ -605,9 +716,11 @@ extension _FocusTools on _ProtoplaneConceptViewState {
       model.constructionTool!,
       target.planeId,
       target.point,
+      replacePaper: true,
     );
     if (evaluation.valid) {
       if (model.applyConstruction(evaluation)) {
+        _animatePaperFill(evaluation);
         _entityNameTimer?.cancel();
         _createdEntityId = evaluation.object!.id;
         _entityNameTimer = Timer(const Duration(seconds: 2), () {
@@ -632,7 +745,13 @@ class _DrawingGraphPainter extends CustomPainter {
     this.evaluation,
     this.liveScreen,
     this.roomFocus,
+    this.drawingMode,
+    this.strokeUi,
+    this.paperOpacity,
   );
+  final double Function(CraftPlane) paperOpacity;
+  final StrokeUiStyle strokeUi;
+  final DrawingMode drawingMode;
   final ProtoplaneController model;
   final String? roomFocus;
   final Camera camera;
@@ -653,8 +772,55 @@ class _DrawingGraphPainter extends CustomPainter {
   void _paint(Canvas canvas, Size size) {
     final surface = model.drawingSurface;
     final occlusion = <CraftPlane, Path>{};
+    final supports = <String, List<(CraftPlane, double)>>{};
+    final inkSurfaces = {
+      for (final graph in model.drawingGraphs.values) graph.surfaceId,
+      ?surface?.id,
+      ?evaluation?.target?.surface.id,
+    };
+    for (final plane in model.planes.values) {
+      if (roomFocus != null &&
+          (plane.roomId != roomFocus || plane.roomFace == 'roof')) {
+        continue;
+      }
+      final tile = model.landscape.terrain.tiles[plane.id];
+      final graphId = tile != null
+          ? 'terrain-${tile.sheet.island}-${tile.sheet.elevation}'
+          : model.surfaceFusion.canonical[plane.id] ?? plane.id;
+      if (!inkSurfaces.contains(graphId)) {
+        continue;
+      }
+      final opacity = paperOpacity(plane);
+      if (opacity <= 0) continue;
+      final source = model.drawingSurfaceFor(plane.id);
+      if (source == null) continue;
+      (supports[source.id] ??= []).add((plane, opacity));
+    }
     void beginInk() => canvas.saveLayer(Offset.zero & size, Paint());
     void endInk(CraftPlane frame) {
+      // Mask the entire stroke, including its width and glow, to visible paper.
+      canvas.saveLayer(
+        Offset.zero & size,
+        Paint()..blendMode = BlendMode.dstIn,
+      );
+      for (final (plane, opacity)
+          in supports[frame.id] ?? <(CraftPlane, double)>[]) {
+        for (final region in model.surfaceRegions(plane)) {
+          final mask = Path()..fillType = PathFillType.evenOdd;
+          for (final ring in region.rings) {
+            final points = ring
+                .map((p) => camera.projectToScreen(plane.point(p), size))
+                .toList();
+            if (points.any((p) => p == null)) continue;
+            mask.addPolygon(points.cast<Offset>(), true);
+          }
+          canvas.drawPath(
+            mask,
+            Paint()..color = Colors.white.withValues(alpha: opacity),
+          );
+        }
+      }
+      canvas.restore();
       canvas.drawPath(
         occlusion.putIfAbsent(
           frame,
@@ -667,7 +833,7 @@ class _DrawingGraphPainter extends CustomPainter {
 
     Offset? screen(Offset p) => surface == null
         ? null
-        : camera.projectToScreen(surface.frame.point(p, .009), size);
+        : camera.projectToScreen(surface.frame.point(p), size);
     CraftPlane? lineFrame = surface?.frame;
     void line(
       Offset a,
@@ -675,41 +841,53 @@ class _DrawingGraphPainter extends CustomPainter {
       Color color,
       double width, {
       bool glow = false,
+      bool pencil = false,
     }) {
-      final x = camera.projectToScreen(lineFrame!.point(a, .009), size),
-          y = camera.projectToScreen(lineFrame.point(b, .009), size);
-      if (x == null || y == null) return;
-      if (glow) {
+      final frame = lineFrame!;
+      if (camera.projectToScreen(frame.point(a), size) == null ||
+          camera.projectToScreen(frame.point(b), size) == null) {
+        return;
+      }
+      canvas.save();
+      canvas.transform(paperInkTransform(frame, camera, size).storage);
+      final x = a * paperInkUnits, y = b * paperInkUnits;
+      if (pencil) {
+        strokeUi.paintPencilLine(canvas, x, y, color: color);
+      } else {
+        if (glow) {
+          canvas.drawLine(
+            x,
+            y,
+            Paint()
+              ..color = color.withValues(alpha: .5)
+              ..strokeWidth = width + 7
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+          );
+        }
         canvas.drawLine(
           x,
           y,
           Paint()
-            ..color = color.withValues(alpha: .5)
-            ..strokeWidth = width + 7
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+            ..color = color
+            ..strokeWidth = width
+            ..strokeCap = StrokeCap.round,
         );
       }
-      canvas.drawLine(
-        x,
-        y,
-        Paint()
-          ..color = color
-          ..strokeWidth = width
-          ..strokeCap = StrokeCap.round,
-      );
+      canvas.restore();
     }
 
     final hits = eraseA != null && eraseB != null
         ? model.eraserIntersections(eraseA!, eraseB!)
         : <String, Set<String>>{};
     for (final graph in model.drawingGraphs.values) {
+      if (!supports.containsKey(graph.surfaceId)) continue;
       if (roomFocus != null) {
         final p = model.planes[graph.surfaceId];
         if (p?.roomId != roomFocus || p?.roomFace == 'roof') continue;
       }
       lineFrame = graph.frame;
       final color = switch (graph.implement) {
-        DrawingImplement.pencil => const Color(0xffff9b32),
+        DrawingImplement.pencil => strokeUi.pencilColor,
         DrawingImplement.pen => const Color(0xff83d5ef),
         DrawingImplement.marker => const Color(0xffb3d294),
         DrawingImplement.crookedPencil => const Color(0xffd9b6ec),
@@ -728,6 +906,7 @@ class _DrawingGraphPainter extends CustomPainter {
             part.b,
             selected ? Colors.orangeAccent : color,
             graph.implement == DrawingImplement.marker ? 8 : 6,
+            pencil: graph.implement == DrawingImplement.pencil,
             glow:
                 selected ||
                 (model.constructionTool == ConstructionTool.pencil &&
@@ -745,7 +924,7 @@ class _DrawingGraphPainter extends CustomPainter {
         var first = true;
         for (final node in ring) {
           final at = camera.projectToScreen(
-            targetSurface.frame.point(node, .009),
+            targetSurface.frame.point(node),
             size,
           );
           if (at == null) continue;
@@ -766,7 +945,7 @@ class _DrawingGraphPainter extends CustomPainter {
       return;
     }
     final strokeColor = switch (model.drawingImplement) {
-      DrawingImplement.pencil => const Color(0xffff9b32),
+      DrawingImplement.pencil => strokeUi.pencilColor,
       DrawingImplement.pen => const Color(0xff83d5ef),
       DrawingImplement.marker => const Color(0xffb3d294),
       DrawingImplement.crookedPencil => const Color(0xffd9b6ec),
@@ -781,6 +960,14 @@ class _DrawingGraphPainter extends CustomPainter {
       final grid = model.focusDrawingGrid!;
       final preview = liveScreen == null
           ? <Offset>[]
+          : drawingMode == DrawingMode.gridStick
+          ? gridStickPreview(
+              grid: grid,
+              path: path,
+              pointer: liveScreen!,
+              project: screen,
+              allowBacktracking: true,
+            )
           : liveStrokePreview(
               grid: grid,
               path: path,
@@ -800,21 +987,10 @@ class _DrawingGraphPainter extends CustomPainter {
           );
       final selected = path.take(path.length - (reversing ? 1 : 0)).toSet();
       for (final (i, node) in grid.nodes.indexed) {
+        if (!selected.contains(i)) continue;
         final p = screen(node);
         if (p != null) {
-          canvas.drawCircle(
-            p,
-            selected.contains(i) ? 6.5 : 3.5,
-            Paint()..color = const Color(0xff181818),
-          );
-          canvas.drawCircle(
-            p,
-            selected.contains(i) ? 5 : 1.75,
-            Paint()
-              ..color = selected.contains(i)
-                  ? strokeColor
-                  : const Color(0xffd2d2d2),
-          );
+          strokeUi.paintPip(canvas, p, selectedColor: strokeColor);
         }
       }
       for (var i = 1; i < path.length - (reversing ? 1 : 0); i++) {
@@ -824,6 +1000,7 @@ class _DrawingGraphPainter extends CustomPainter {
           strokeColor,
           strokeWidth,
           glow: true,
+          pencil: model.drawingImplement == DrawingImplement.pencil,
         );
       }
       if (reversing) {
@@ -833,6 +1010,7 @@ class _DrawingGraphPainter extends CustomPainter {
           strokeColor,
           strokeWidth,
           glow: true,
+          pencil: model.drawingImplement == DrawingImplement.pencil,
         );
       } else {
         for (var i = 1; i < preview.length; i++) {
@@ -842,6 +1020,7 @@ class _DrawingGraphPainter extends CustomPainter {
             strokeColor,
             strokeWidth,
             glow: true,
+            pencil: model.drawingImplement == DrawingImplement.pencil,
           );
         }
       }

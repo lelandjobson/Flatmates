@@ -27,14 +27,19 @@ class ViewCrosshair extends StatelessWidget {
   const ViewCrosshair({
     super.key,
     this.selectable = true,
+    this.visible = true,
     this.diameter = kReticleDiameter,
     this.strokeWidth = kReticleStroke,
     this.color = const Color(0xF2FFFFFF),
     this.duration = const Duration(milliseconds: 220),
     this.position,
+    this.shadowOpacity = .8,
+    this.shadowBlur = 3,
+    this.shadowOffset = 2,
   });
 
-  final bool selectable;
+  final double shadowOpacity, shadowBlur, shadowOffset;
+  final bool selectable, visible;
   final double diameter;
   final double strokeWidth;
   final Color color;
@@ -43,7 +48,7 @@ class ViewCrosshair extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final indicator = TweenAnimationBuilder<double>(
+    final glyph = TweenAnimationBuilder<double>(
       tween: Tween<double>(end: selectable ? 0 : 1),
       duration: duration,
       curve: Curves.easeInOutCubic,
@@ -54,8 +59,19 @@ class ViewCrosshair extends StatelessWidget {
           strokeWidth: strokeWidth,
           color: color,
           morph: morph,
+          shadowOpacity: shadowOpacity,
+          shadowBlur: shadowBlur,
+          shadowOffset: shadowOffset,
         ),
       ),
+    );
+    final indicator = AnimatedScale(
+      scale: visible ? 1 : 0,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : duration,
+      curve: Curves.easeInOutCubic,
+      child: glyph,
     );
     return IgnorePointer(
       child: position == null
@@ -80,12 +96,16 @@ class CrosshairPainter extends CustomPainter {
     required this.strokeWidth,
     required this.color,
     required this.morph,
+    this.shadowOpacity = .8,
+    this.shadowBlur = 3,
+    this.shadowOffset = 2,
   });
 
   final double diameter;
   final double strokeWidth;
   final Color color;
   final double morph;
+  final double shadowOpacity, shadowBlur, shadowOffset;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -99,32 +119,45 @@ class CrosshairPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
+    final path = Path();
     final sweep = math.pi * (1 - t);
     if (sweep > 0.04) {
       final rect = Rect.fromCircle(center: center, radius: radius);
       final rot = t * math.pi / 4;
-      canvas.drawArc(rect, rot, sweep, false, paint);
-      canvas.drawArc(rect, rot + math.pi, sweep, false, paint);
+      path.addArc(rect, rot, sweep);
+      path.addArc(rect, rot + math.pi, sweep);
     }
 
     if (t > 0.02) {
       final half = radius * 0.72 * Curves.easeOutCubic.transform(t);
-      canvas.drawLine(
-        center + Offset(-half, -half),
-        center + Offset(half, half),
-        paint,
-      );
-      canvas.drawLine(
-        center + Offset(-half, half),
-        center + Offset(half, -half),
-        paint,
+      path.moveTo(center.dx - half, center.dy - half);
+      path.lineTo(center.dx + half, center.dy + half);
+      path.moveTo(center.dx + half, center.dy - half);
+      path.lineTo(center.dx - half, center.dy + half);
+    }
+    if (shadowOpacity > 0) {
+      canvas.drawPath(
+        path.shift(Offset(0, shadowOffset)),
+        Paint()
+          ..color = Colors.black.withValues(alpha: shadowOpacity * color.a)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth + 1
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..maskFilter = shadowBlur > 0
+              ? MaskFilter.blur(BlurStyle.normal, shadowBlur)
+              : null,
       );
     }
+    canvas.drawPath(path, paint);
   }
 
   @override
   bool shouldRepaint(covariant CrosshairPainter oldDelegate) {
-    return oldDelegate.diameter != diameter ||
+    return oldDelegate.shadowOpacity != shadowOpacity ||
+        oldDelegate.shadowBlur != shadowBlur ||
+        oldDelegate.shadowOffset != shadowOffset ||
+        oldDelegate.diameter != diameter ||
         oldDelegate.strokeWidth != strokeWidth ||
         oldDelegate.color != color ||
         oldDelegate.morph != morph;

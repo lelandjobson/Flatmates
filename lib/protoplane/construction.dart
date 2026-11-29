@@ -42,7 +42,11 @@ class ConstructionEvaluation {
     this.replacementId,
     this.paper = ConstructionPaper.building,
     this.stroke,
+    this.materialCut,
+    this.replacePaper = false,
   });
+  final bool replacePaper;
+  final Region? materialCut;
   final List<Offset>? stroke;
   final ConstructionTool tool;
   final ConstructionPaper paper;

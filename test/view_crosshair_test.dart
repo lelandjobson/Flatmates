@@ -3,6 +3,37 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('reticle shrinks away and grows back at its fixed position', (
+    tester,
+  ) async {
+    Widget view(bool visible) => MaterialApp(
+      home: Scaffold(
+        body: ViewCrosshair(visible: visible, position: const Offset(120, 180)),
+      ),
+    );
+    double scale() => tester
+        .widget<Transform>(
+          find.descendant(
+            of: find.byType(AnimatedScale),
+            matching: find.byType(Transform),
+          ),
+        )
+        .transform
+        .storage[0];
+    await tester.pumpWidget(view(true));
+    expect(scale(), 1);
+    await tester.pumpWidget(view(false));
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(scale(), inExclusiveRange(0, 1));
+    await tester.pumpAndSettle();
+    expect(scale(), 0);
+    await tester.pumpWidget(view(true));
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(scale(), inExclusiveRange(0, 1));
+    await tester.pumpAndSettle();
+    expect(scale(), 1);
+  });
+
   test('crosshair painter repaints when morph changes', () {
     final circle = CrosshairPainter(
       diameter: 14,
@@ -20,20 +51,14 @@ void main() {
     expect(circle.shouldRepaint(circle), isFalse);
   });
 
-  testWidgets('crosshair animates toward an X when not selectable', (tester) async {
+  testWidgets('crosshair animates toward an X when not selectable', (
+    tester,
+  ) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: ViewCrosshair(selectable: true),
-        ),
-      ),
+      const MaterialApp(home: Scaffold(body: ViewCrosshair(selectable: true))),
     );
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: ViewCrosshair(selectable: false),
-        ),
-      ),
+      const MaterialApp(home: Scaffold(body: ViewCrosshair(selectable: false))),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 240));

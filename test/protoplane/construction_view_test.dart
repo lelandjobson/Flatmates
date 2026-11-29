@@ -9,6 +9,7 @@ import 'package:flatmates/protoplane/models.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/screens/protoplane_concept_view.dart';
 import 'surface_fixture.dart';
+import 'surface_view_test.dart' show planView;
 
 void main() {
   for (final size in [
@@ -37,13 +38,19 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await planView(tester);
+      expect(find.text('floor paper'), findsOneWidget);
+      expect(
+        tester.getCenter(find.byKey(const ValueKey('hover-material-name'))).dx,
+        closeTo(size.width / 2, 1),
+      );
       final scene = tester
               .widget<SceneView>(find.byType(SceneView).first)
               .scene,
           camera = scene.camera!;
       final floor = c.planes['surface-${room.id}-floor-in-0']!;
       final before = camera.position.clone();
-      expect(find.byKey(const ValueKey('construction-volume')), findsNothing);
+      expect(find.byKey(const ValueKey('construction-volume')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('construction-pencil')));
       await tester.pumpAndSettle();
       Offset screen(Offset p) =>
@@ -66,17 +73,21 @@ void main() {
         isTrue,
       );
       await tester.tapAt(size.center(Offset.zero));
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(c.objects.values.last.kind, CraftKind.paperSheet, reason: c.error);
       expect(c.balances[PaperMaterial.paperGreen], 4);
-      await tester.tap(find.byKey(const ValueKey('surface-select')));
-      await tester.pump();
-      await tester.tapAt(size.center(Offset.zero));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('construction-paper')), findsNothing);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('hover-material-name')))
+            .data,
+        'cloth sheet',
+      );
+      expect(find.byKey(const ValueKey('construction-paper')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('construction-fold')));
       await tester.pumpAndSettle();
       await tester.tapAt(size.center(Offset.zero));
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(
         c.objects.values.last.kind,

@@ -1,4 +1,6 @@
 import 'drawing_graph.dart';
+import 'stroke_preview.dart';
+import 'stroke_ui_style.dart';
 import 'models.dart';
 import '../gestures/game_controls.dart';
 import 'dart:async';
@@ -9,8 +11,11 @@ import 'storage.dart';
 import 'appearance.dart';
 import 'crumpled_paper.dart';
 import 'stroke_color_picker.dart';
+import 'paper_fill_animation.dart';
 
 class ProtoplaneSettings {
+  final strokeUi = StrokeUiStyle();
+  DrawingMode drawingMode = DrawingMode.gridStick;
   FocusToolCard focusToolCard = FocusToolCard.drawing;
   DrawingImplement drawingImplement = DrawingImplement.pencil;
   DrawingImplement lastDrawingImplement = DrawingImplement.pencil;
@@ -21,6 +26,10 @@ class ProtoplaneSettings {
   double nearestDistance = 2, farthestDistance = 25;
   double tileGridOpacity = .12;
   double craftedSurfaceOpacity = .65;
+  double focusSurfaceOpacity = .95;
+  bool orthographicView = true;
+  double viewRotationOffset = 0;
+  double viewTilt = math.asin(1 / math.sqrt(3)) / (math.pi / 2);
   int focusContextTiles = 2;
   bool impliedProtoplanes = false;
   bool showSafeZone = false;
@@ -56,6 +65,7 @@ class ProtoplaneSettings {
   Color get lineColor => _lineColor ?? const Color(0xff7fff00);
   set lineColor(Color value) => _lineColor = value;
   int effectDurationMs = 400;
+  PaperFillAnimation paperFillAnimation = PaperFillAnimation.flyIn;
   bool haptics = true, screenShake = true;
   SurfaceAppearance landscapeAppearance = SurfaceAppearance(),
       craftedAppearance = SurfaceAppearance();
@@ -79,15 +89,21 @@ class ProtoplaneSettings {
     'parcelZoomNear': parcelZoomNear,
     'parcelZoomFar': parcelZoomFar,
     'worldGestureZones': worldGestureZones.name,
+    'drawingMode': drawingMode.name,
+    'strokeUi': strokeUi.toJson(),
     'nearestDistance': nearestDistance,
     'farthestDistance': farthestDistance,
     'tileGridOpacity': tileGridOpacity,
     'craftedSurfaceOpacity': craftedSurfaceOpacity,
+    'orthographicView': orthographicView,
+    'viewTilt': viewTilt,
+    'viewRotationOffset': viewRotationOffset,
     'focusContextTiles': focusContextTiles,
     'showSafeZone': showSafeZone,
     'safeZoneFill': safeZoneFill,
     'impliedProtoplanes': impliedProtoplanes,
     'showGestureDebug': showGestureDebug,
+    'focusSurfaceOpacity': focusSurfaceOpacity,
     'focusContextOpacity': focusContextOpacity,
     'focusCropEnabled': focusCropEnabled,
     'hideOrthogonalContext': hideOrthogonalContext,
@@ -112,6 +128,7 @@ class ProtoplaneSettings {
     'lineColor': lineColor.toARGB32(),
     'cutLineColor': cutLineColor.toARGB32(),
     'effectDurationMs': effectDurationMs,
+    'paperFillAnimation': paperFillAnimation.name,
     'haptics': haptics,
     'screenShake': screenShake,
     'protoplaneCells': protoplaneCells,
@@ -126,6 +143,12 @@ class ProtoplaneSettings {
     'wallFar': wallFar,
   };
   void load(Map<String, dynamic> json) {
+    strokeUi.load(json['strokeUi']);
+    final mode = json['drawingMode'] ?? DrawingMode.gridStick.name;
+    drawingMode = DrawingMode.values.firstWhere(
+      (value) => value.name == mode,
+      orElse: () => throw const FormatException('Invalid drawing mode'),
+    );
     focusToolCard = FocusToolCard.values.byName(
       json['focusToolCard'] ?? 'drawing',
     );
@@ -226,6 +249,13 @@ class ProtoplaneSettings {
     if (cells is! int || cells < 1 || cells > 5) {
       throw const FormatException('Invalid grid resolution');
     }
+    orthographicView = json['orthographicView'] as bool? ?? true;
+    viewRotationOffset = json.containsKey('viewRotationOffset')
+        ? number('viewRotationOffset', 0, math.pi / 4)
+        : 0;
+    viewTilt = json.containsKey('viewTilt')
+        ? number('viewTilt', .1, 1)
+        : math.asin(1 / math.sqrt(3)) / (math.pi / 2);
     craftedSurfaceOpacity = json.containsKey('craftedSurfaceOpacity')
         ? number('craftedSurfaceOpacity', 0, 1)
         : .65;
@@ -250,6 +280,9 @@ class ProtoplaneSettings {
       throw const FormatException('Invalid context distance');
     }
     focusContextTiles = contextTiles;
+    focusSurfaceOpacity = json.containsKey('focusSurfaceOpacity')
+        ? number('focusSurfaceOpacity', 0, 1)
+        : .95;
     focusContextOpacity = json.containsKey('focusContextOpacity')
         ? number('focusContextOpacity', 0, 1)
         : .35;
@@ -315,6 +348,10 @@ class ProtoplaneSettings {
       throw const FormatException('Invalid paper effect settings');
     }
     effectDurationMs = effectDuration;
+    paperFillAnimation = PaperFillAnimation.values.firstWhere(
+      (value) => value.name == (json['paperFillAnimation'] ?? 'flyIn'),
+      orElse: () => throw const FormatException('Invalid paper fill animation'),
+    );
     haptics = hapticSetting;
     screenShake = shakeSetting;
     gridConnections = GridConnections.values.byName(
@@ -501,7 +538,7 @@ class _ProtoplaneDevToolsPanelState extends State<ProtoplaneDevToolsPanel> {
               width: constraints.maxWidth / .75,
               height: constraints.maxHeight / .75,
               child: DefaultTabController(
-                length: widget.benchmarkPanel == null ? 6 : 7,
+                length: widget.benchmarkPanel == null ? 7 : 8,
                 child: Column(
                   children: [
                     Row(
@@ -531,6 +568,7 @@ class _ProtoplaneDevToolsPanelState extends State<ProtoplaneDevToolsPanel> {
                         Tab(text: 'Style'),
                         Tab(text: 'Fog'),
                         Tab(text: 'Focus context'),
+                        Tab(text: 'UI'),
                         if (widget.benchmarkPanel != null)
                           const Tab(text: 'Benchmark'),
                       ],
@@ -688,9 +726,39 @@ class _ProtoplaneDevToolsPanelState extends State<ProtoplaneDevToolsPanel> {
                                   },
                                 ),
                               ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                ),
+                                child: DropdownButtonFormField<PaperFillAnimation>(
+                                  key: const ValueKey('paper-fill-animation'),
+                                  isExpanded: true,
+                                  initialValue: settings.paperFillAnimation,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Paper fill animation',
+                                  ),
+                                  items: [
+                                    for (final animation
+                                        in PaperFillAnimation.values)
+                                      DropdownMenuItem(
+                                        value: animation,
+                                        child: Text(
+                                          '${animation.label} · ${animation.durationMs} ms',
+                                        ),
+                                      ),
+                                  ],
+                                  onChanged: (value) {
+                                    if (value == null) return;
+                                    update(
+                                      () => settings.paperFillAnimation = value,
+                                    );
+                                    changed();
+                                  },
+                                ),
+                              ),
                               ListTile(
                                 title: Text(
-                                  'Effect duration ${settings.effectDurationMs} ms',
+                                  'Removal / split duration ${settings.effectDurationMs} ms',
                                 ),
                                 subtitle: Slider(
                                   value: settings.effectDurationMs.toDouble(),
@@ -858,6 +926,56 @@ class _ProtoplaneDevToolsPanelState extends State<ProtoplaneDevToolsPanel> {
                                 settings.wallNear + .1,
                                 16,
                                 (v) => settings.wallFar = v,
+                              ),
+                              SwitchListTile(
+                                title: const Text('Orthographic view'),
+                                value: settings.orthographicView,
+                                onChanged: (v) {
+                                  update(() => settings.orthographicView = v);
+                                  changed();
+                                },
+                              ),
+                              ListTile(
+                                title: const Text('Isometric rotation offset'),
+                                trailing: Text(
+                                  '${(settings.viewRotationOffset * 180 / math.pi).round()}°',
+                                ),
+                                subtitle: Slider(
+                                  key: const ValueKey(
+                                    'Isometric rotation offset',
+                                  ),
+                                  value: settings.viewRotationOffset,
+                                  min: 0,
+                                  max: math.pi / 4,
+                                  divisions: 45,
+                                  label:
+                                      '${(settings.viewRotationOffset * 180 / math.pi).round()}°',
+                                  onChanged: (value) {
+                                    update(
+                                      () => settings.viewRotationOffset = value,
+                                    );
+                                    changed();
+                                  },
+                                ),
+                              ),
+                              ListTile(
+                                title: const Text('View tilt'),
+                                trailing: Text(
+                                  '${(settings.viewTilt * 100).round()}%',
+                                ),
+                                subtitle: Slider(
+                                  key: const ValueKey('View tilt'),
+                                  value: settings.viewTilt,
+                                  min: .1,
+                                  max: 1,
+                                  divisions: 90,
+                                  label:
+                                      '${(settings.viewTilt * 100).round()}%',
+                                  onChanged: (v) {
+                                    update(() => settings.viewTilt = v);
+                                    changed();
+                                  },
+                                ),
                               ),
                               slider(
                                 'Nearest distance',
@@ -1124,6 +1242,24 @@ class _ProtoplaneDevToolsPanelState extends State<ProtoplaneDevToolsPanel> {
                                 ),
                               ),
                               ListTile(
+                                title: const Text('Focus opacity'),
+                                trailing: Text(
+                                  '${(settings.focusSurfaceOpacity * 100).round()}%',
+                                ),
+                                subtitle: Slider(
+                                  key: const ValueKey('Focus opacity'),
+                                  value: settings.focusSurfaceOpacity,
+                                  min: 0,
+                                  max: 1,
+                                  onChanged: (v) {
+                                    update(
+                                      () => settings.focusSurfaceOpacity = v,
+                                    );
+                                    changed();
+                                  },
+                                ),
+                              ),
+                              ListTile(
                                 title: const Text('Context opacity'),
                                 trailing: Text(
                                   '${(settings.focusContextOpacity * 100).round()}%',
@@ -1190,6 +1326,176 @@ class _ProtoplaneDevToolsPanelState extends State<ProtoplaneDevToolsPanel> {
                                   (v) => settings.focusCropBelow = v,
                                 ),
                               ],
+                            ],
+                          ),
+                          ListView(
+                            children: [
+                              const ListTile(title: Text('Pencil lines')),
+                              ListTile(
+                                key: const ValueKey('pencil-line-color'),
+                                title: const Text('Pencil color'),
+                                trailing: Container(
+                                  width: 28,
+                                  height: 28,
+                                  color: settings.strokeUi.pencilColor,
+                                ),
+                                onTap: () => showStrokeColorPicker(
+                                  context,
+                                  settings.strokeUi.pencilColor,
+                                  (color) {
+                                    update(
+                                      () =>
+                                          settings.strokeUi.pencilColor = color,
+                                    );
+                                    changed();
+                                  },
+                                  title: 'Pencil color',
+                                ),
+                              ),
+                              slider(
+                                'Pencil thickness',
+                                settings.strokeUi.pencilThickness,
+                                1,
+                                20,
+                                (v) => settings.strokeUi.pencilThickness = v,
+                              ),
+                              slider(
+                                'Pencil glow',
+                                settings.strokeUi.pencilGlow,
+                                0,
+                                1,
+                                (v) => settings.strokeUi.pencilGlow = v,
+                              ),
+                              slider(
+                                'Pencil glow radius',
+                                settings.strokeUi.pencilGlowRadius,
+                                0,
+                                20,
+                                (v) => settings.strokeUi.pencilGlowRadius = v,
+                              ),
+                              const ListTile(title: Text('Stroke')),
+                              slider(
+                                'Reticle size',
+                                settings.strokeUi.reticleSize,
+                                8,
+                                48,
+                                (v) => settings.strokeUi.reticleSize = v,
+                              ),
+                              slider(
+                                'Reticle stroke',
+                                settings.strokeUi.reticleStroke,
+                                1,
+                                8,
+                                (v) => settings.strokeUi.reticleStroke = v,
+                              ),
+                              slider(
+                                'Reticle opacity',
+                                settings.strokeUi.reticleOpacity,
+                                0.1,
+                                1,
+                                (v) => settings.strokeUi.reticleOpacity = v,
+                              ),
+                              slider(
+                                'Shadow opacity',
+                                settings.strokeUi.shadowOpacity,
+                                0,
+                                1,
+                                (v) => settings.strokeUi.shadowOpacity = v,
+                              ),
+                              slider(
+                                'Shadow blur',
+                                settings.strokeUi.shadowBlur,
+                                0,
+                                12,
+                                (v) => settings.strokeUi.shadowBlur = v,
+                              ),
+                              slider(
+                                'Shadow offset',
+                                settings.strokeUi.shadowOffset,
+                                0,
+                                8,
+                                (v) => settings.strokeUi.shadowOffset = v,
+                              ),
+                              slider(
+                                'Grid pip radius',
+                                settings.strokeUi.pipRadius,
+                                2,
+                                12,
+                                (v) => settings.strokeUi.pipRadius = v,
+                              ),
+                              slider(
+                                'Grid pip border',
+                                settings.strokeUi.pipBorder,
+                                0,
+                                5,
+                                (v) => settings.strokeUi.pipBorder = v,
+                              ),
+                              slider(
+                                'Grid pip opacity',
+                                settings.strokeUi.pipOpacity,
+                                0,
+                                1,
+                                (v) => settings.strokeUi.pipOpacity = v,
+                              ),
+                              ListTile(
+                                title: const Text('Reticle color'),
+                                trailing: Container(
+                                  width: 28,
+                                  height: 28,
+                                  color: settings.strokeUi.reticleColor,
+                                ),
+                                onTap: () => showStrokeColorPicker(
+                                  context,
+                                  settings.strokeUi.reticleColor,
+                                  (color) {
+                                    update(
+                                      () => settings.strokeUi.reticleColor =
+                                          color,
+                                    );
+                                    changed();
+                                  },
+                                  title: 'Reticle color',
+                                ),
+                              ),
+                              ListTile(
+                                title: const Text('Grid pip color'),
+                                trailing: Container(
+                                  width: 28,
+                                  height: 28,
+                                  color: settings.strokeUi.pipColor,
+                                ),
+                                onTap: () => showStrokeColorPicker(
+                                  context,
+                                  settings.strokeUi.pipColor,
+                                  (color) {
+                                    update(
+                                      () => settings.strokeUi.pipColor = color,
+                                    );
+                                    changed();
+                                  },
+                                  title: 'Grid pip color',
+                                ),
+                              ),
+                              ListTile(
+                                title: const Text('Grid pip outline'),
+                                trailing: Container(
+                                  width: 28,
+                                  height: 28,
+                                  color: settings.strokeUi.pipOutline,
+                                ),
+                                onTap: () => showStrokeColorPicker(
+                                  context,
+                                  settings.strokeUi.pipOutline,
+                                  (color) {
+                                    update(
+                                      () =>
+                                          settings.strokeUi.pipOutline = color,
+                                    );
+                                    changed();
+                                  },
+                                  title: 'Grid pip outline',
+                                ),
+                              ),
                             ],
                           ),
                           if (widget.benchmarkPanel != null)

@@ -1,155 +1,71 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flatmates/protoplane/storage.dart';
+import 'surface_fixture.dart';
+import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/protoplane/controller.dart';
+import 'package:flatmates/protoplane/dev_settings.dart';
 import 'package:flatmates/protoplane/construction.dart';
-import 'package:flatmates/protoplane/room_geometry.dart';
-import 'surface_construction_test.dart' show loop;
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/screens/protoplane_concept_view.dart';
 
+Future<void> planView(WidgetTester tester, {bool orthographic = true}) async {
+  await tester.tap(find.text('devtools'));
+  await tester.pumpAndSettle();
+  final panel = tester.widget<ProtoplaneDevToolsPanel>(
+    find.byType(ProtoplaneDevToolsPanel),
+  );
+  panel.settings.viewTilt = 1;
+  panel.settings.orthographicView = orthographic;
+  panel.changed();
+  await tester.pumpAndSettle();
+  await tester.tap(find.byTooltip('Close'));
+  await tester.pumpAndSettle();
+  // These selection fixtures use an axis-aligned plan layout.
+  final scene = tester.widget<SceneView>(find.byType(SceneView).first).scene;
+  scene.camera!.setUp(Vector3(0, 0, -1));
+  scene.markNeedsPaint();
+  await tester.pump();
+}
+
+class _WorldStorage extends ProtoplaneStorage {
+  _WorldStorage([this.world]);
+  final Map<String, dynamic>? world;
+  @override
+  Future<Map<String, dynamic>?> load(WorldValidator validate) async {
+    if (world != null) validate(world!);
+    return world;
+  }
+
+  @override
+  Future<void> save(Map<String, dynamic> json) async {}
+}
+
 void main() {
-  testWidgets(
-    'object isolate nests a visible wall focus and restores each pose',
-    (tester) async {
-      final c = ProtoplaneController();
-      addTearDown(c.dispose);
-      expect(c.applyVolumeStroke(c.startingTile, loop(0, 0)), isTrue);
-      final room = c.objects.values.single;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ProtoplaneConceptView(controller: c, animateFog: false),
+  testWidgets('saved room worlds bypass the locked opening', (tester) async {
+    final saved = surfaceRoomWorld(), model = ProtoplaneController();
+    addTearDown(saved.dispose);
+    addTearDown(model.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProtoplaneConceptView(
+          controller: model,
+          storage: _WorldStorage(saved.toJson()),
+          animateFog: false,
         ),
-      );
-      await tester.pumpAndSettle();
-      final scene = tester
-              .widget<SceneView>(find.byType(SceneView).first)
-              .scene,
-          camera = scene.camera!;
-      final initial = camera.position.clone();
-      final floor = c.planes['surface-${room.id}-floor-in-0']!;
-      await tester.tap(find.byKey(const ValueKey('surface-select')));
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('selection-kind')));
-      await tester.pump();
-      await tester.tapAt(
-        camera.projectToScreen(
-          floor.point(floor.region.bounds.center),
-          const Size(800, 600),
-        )!,
-      );
-      await tester.pump();
-      expect(find.byKey(const ValueKey('surface-focus')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('surface-focus')));
-      await tester.pumpAndSettle();
-      final parent = camera.position.clone();
-      expect(find.byKey(const ValueKey('construction-scissors')), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('surface-select')));
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('selection-kind')));
-      await tester.pump();
-      final wall = c.planes['surface-${room.id}-wall-0-0-in-0']!;
-      await tester.tapAt(
-        camera.projectToScreen(
-          wall.point(wall.region.bounds.center),
-          const Size(800, 600),
-        )!,
-      );
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('surface-focus')));
-      await tester.pumpAndSettle();
-      expect(
-        (camera.position - camera.target).normalized().dot(wall.normal),
-        closeTo(1, .001),
-      );
-      expect(
-        find.byKey(const ValueKey('construction-scissors')),
-        findsOneWidget,
-      );
-      await tester.tap(find.byKey(const ValueKey('construction-scissors')));
-      await tester.pumpAndSettle();
-      final panel = roomPanels(
-        room,
-        c.objectPlane(room),
-      ).firstWhere((p) => p.key == wall.roomFace);
-      final cut = [
-        const Offset(.25, 0),
-        const Offset(.75, 0),
-        const Offset(.75, .75),
-        const Offset(.25, .75),
-      ];
-      Offset screen(Offset point) => camera.projectToScreen(
-        panel.frame.point(point),
-        const Size(800, 600),
-      )!;
-      final drag = await tester.startGesture(screen(cut.first));
-      for (final point in cut.skip(1)) {
-        await drag.moveTo(screen(point));
-        await tester.pump();
-      }
-      await drag.up();
-      await tester.pumpAndSettle();
-      expect(c.objects[room.id]!.openings.single.kind, 'flap', reason: c.error);
-      await tester.tap(find.byKey(const ValueKey('construction-fold')));
-      await tester.pumpAndSettle();
-      await tester.tapAt(screen(const Offset(.5, .5)));
-      await tester.pumpAndSettle();
-      expect(c.objects[room.id]!.openings.single.kind, 'door', reason: c.error);
-      for (var i = 0; i < 2; i++) {
-        await tester.sendEventToBinding(
-          const PointerScrollEvent(
-            position: Offset(400, 300),
-            scrollDelta: Offset(0, 600),
-          ),
-        );
-      }
-      await tester.pumpAndSettle();
-      expect((camera.position - parent).length, lessThan(.001));
-      await tester.tap(find.byKey(const ValueKey('surface-back')));
-      await tester.pumpAndSettle();
-      expect((camera.position - initial).length, lessThan(.001));
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
-  testWidgets(
-    'marquee contains left-to-right, crosses right-to-left and repeated focus is a no-op',
-    (tester) async {
-      final c = ProtoplaneController();
-      addTearDown(c.dispose);
-      expect(c.applyVolumeStroke(c.startingTile, loop(0, 0)), isTrue);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ProtoplaneConceptView(controller: c, animateFog: false),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final camera = tester
-          .widget<SceneView>(find.byType(SceneView).first)
-          .scene
-          .camera!;
-      final before = camera.position.clone();
-      await tester.tap(find.byKey(const ValueKey('surface-select')));
-      await tester.pump();
-      await tester.dragFrom(const Offset(390, 290), const Offset(20, 20));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('surface-focus')), findsNothing);
-      await tester.dragFrom(const Offset(410, 290), const Offset(-20, 20));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('surface-focus')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('surface-focus')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('construction-pencil')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('surface-focus')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('surface-back')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('surface-back')), findsNothing);
-      expect((camera.position - before).length, lessThan(.001));
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(model.openingComplete, isTrue);
+    expect(model.objects, hasLength(1));
+    expect(model.activePlaneId, isNull);
+    expect(model.constructionTool, isNull);
+    expect(find.byKey(const ValueKey('rotate-clockwise')), findsOneWidget);
+    expect(find.byKey(const ValueKey('housing-hud')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final size in [
     const Size(900, 700),
     const Size(390, 844),
@@ -168,12 +84,18 @@ void main() {
       });
       await tester.pumpWidget(
         MaterialApp(
-          home: ProtoplaneConceptView(controller: c, animateFog: false),
+          home: ProtoplaneConceptView(
+            controller: c,
+            storage: _WorldStorage(),
+            animateFog: false,
+          ),
         ),
       );
       await tester.pumpAndSettle();
       expect(c.constructionTool, ConstructionTool.volume);
-      expect(find.byKey(const ValueKey('construction-pencil')), findsNothing);
+      expect(find.byKey(const ValueKey('construction-toolbar')), findsNothing);
+      expect(find.byKey(const ValueKey('rotate-clockwise')), findsNothing);
+      expect(find.text('devtools'), findsNothing);
       expect(find.byKey(const ValueKey('housing-hud')), findsNothing);
       final scene = tester
           .widget<SceneView>(find.byType(SceneView).first)
@@ -183,6 +105,45 @@ void main() {
         (camera.position - camera.target).normalized().y,
         closeTo(1, .00001),
       );
+      final lockedPosition = camera.position.clone(),
+          lockedTarget = camera.target.clone();
+      final pinch = await tester.createGesture(
+        kind: PointerDeviceKind.trackpad,
+      );
+      await pinch.panZoomStart(size.center(Offset.zero));
+      await pinch.panZoomUpdate(
+        size.center(Offset.zero),
+        scale: .1,
+        pan: const Offset(100, 100),
+      );
+      await pinch.panZoomEnd();
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: size.center(Offset.zero),
+          scrollDelta: const Offset(0, 1000),
+        ),
+      );
+      final first = await tester.startGesture(
+        size.center(Offset.zero) - const Offset(40, 0),
+        pointer: 10,
+      );
+      final second = await tester.startGesture(
+        size.center(Offset.zero) + const Offset(40, 0),
+        pointer: 11,
+      );
+      await first.moveBy(const Offset(30, 40));
+      await second.moveBy(const Offset(-30, 40));
+      await first.up();
+      await second.up();
+      await tester.tapAt(const Offset(15, 15));
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tapAt(const Offset(15, 15));
+      await tester.pumpAndSettle();
+      expect((camera.position - lockedPosition).length, lessThan(.00001));
+      expect((camera.target - lockedTarget).length, lessThan(.00001));
+      expect(c.activePlaneId, c.startingTile);
+      expect(c.constructionTool, ConstructionTool.volume);
+      expect(c.surfaceGrid(c.startingTile).nodes, hasLength(4));
       final surface = c.drawingSurfaceFor(c.startingTile)!;
       Offset at(Offset p) =>
           camera.projectToScreen(surface.frame.point(p, .009), size)!;
@@ -208,8 +169,8 @@ void main() {
       expect(c.objects, hasLength(1), reason: c.error);
       expect(c.openingComplete, isTrue);
       expect(find.byKey(const ValueKey('housing-hud')), findsOneWidget);
-      expect(find.byKey(const ValueKey('construction-paper')), findsOneWidget);
-      expect(find.byKey(const ValueKey('construction-volume')), findsNothing);
+      expect(find.byKey(const ValueKey('construction-toolbar')), findsNothing);
+      expect(find.byKey(const ValueKey('rotate-clockwise')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     });

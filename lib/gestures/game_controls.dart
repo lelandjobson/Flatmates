@@ -41,7 +41,11 @@ class GameControlProfile {
   bool canActivate(int buttons) => buttons == kPrimaryMouseButton;
 }
 
-GameControls loadGameControls({TargetPlatform? platform}) => GameControls(
+GameControls loadGameControls({
+  TargetPlatform? platform,
+  ReticleMode? reticleOverride = ReticleMode.centered,
+}) => GameControls(
+  reticleOverride: reticleOverride,
   initialProfile: switch (platform ?? defaultTargetPlatform) {
     TargetPlatform.android || TargetPlatform.iOS => GameControlProfile.mobile,
     _ => GameControlProfile.desktop,
@@ -51,20 +55,25 @@ GameControls loadGameControls({TargetPlatform? platform}) => GameControls(
 /// Pointer-driven switching supports laptops with touch screens and tablets
 /// with mice. Merely moving another device during a gesture does not steal it.
 class GameControls extends ChangeNotifier {
-  GameControls({required GameControlProfile initialProfile})
-    : profile = initialProfile;
+  GameControls({
+    required GameControlProfile initialProfile,
+    this.reticleOverride = ReticleMode.centered,
+  }) : profile = initialProfile;
   GameControlProfile profile;
+
+  /// Null restores device-specific aiming without changing navigation gestures.
+  final ReticleMode? reticleOverride;
+  ReticleMode get reticle => reticleOverride ?? profile.reticle;
   Offset? _cursor;
   bool _inside = false;
   int _contacts = 0;
   PointerDeviceKind? _gestureKind;
 
-  bool get showReticle => profile.reticle == ReticleMode.centered || _inside;
-  bool get hidesSystemCursor =>
-      profile.reticle == ReticleMode.cursor && _inside;
+  bool get showReticle => reticle == ReticleMode.centered || _inside;
+  bool get hidesSystemCursor => reticle == ReticleMode.cursor && _inside;
 
   Offset worldAim(Size viewport) {
-    final p = profile.reticle == ReticleMode.cursor ? _cursor : null;
+    final p = reticle == ReticleMode.cursor ? _cursor : null;
     return p == null
         ? viewport.center(Offset.zero)
         : Offset(

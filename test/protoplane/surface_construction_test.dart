@@ -18,7 +18,7 @@ void main() {
     addTearDown(c.dispose);
     final id = c.startingTile;
     expect(c.surfaceGrid(id).nodes, hasLength(4));
-    expect(c.toolsFor(id), {ConstructionTool.volume});
+    expect(c.toolsFor(id), ConstructionTool.values.toSet());
     final before = jsonEncode(c.toJson());
     expect(c.evaluateVolumeStroke(id, loop(0, 0).sublist(0, 4)).valid, isFalse);
     expect(jsonEncode(c.toJson()), before);
@@ -27,10 +27,10 @@ void main() {
     expect(room.kind, CraftKind.room);
     expect(c.openingComplete, isTrue);
     expect(c.balances[PaperMaterial.paperWhite], 16);
-    expect(c.toolsFor('surface-${room.id}-floor-in-0'), {
-      ConstructionTool.pencil,
-      ConstructionTool.paper,
-    });
+    expect(
+      c.toolsFor('surface-${room.id}-floor-in-0'),
+      ConstructionTool.values.toSet(),
+    );
     c.undo();
     expect(c.openingComplete, isFalse);
     expect(c.objects, isEmpty);
@@ -144,7 +144,7 @@ void main() {
       const Offset(.625, .5),
       ConstructionPaper.cloth,
     );
-    expect(c.toolsFor('surface-${sheet.id}'), {ConstructionTool.fold});
+    expect(c.toolsFor('surface-${sheet.id}'), ConstructionTool.values.toSet());
     construct(
       c,
       ConstructionTool.fold,

@@ -3,6 +3,7 @@ import 'dart:ui';
 import '../rendering/ground_occlusion.dart';
 import '../rendering/scene/camera.dart';
 import '../rendering/scene/scene.dart';
+import '../rendering/mesh.dart';
 import 'models.dart';
 import '../geometry/polygon_union.dart' show polygonSignedArea;
 
@@ -23,17 +24,24 @@ Path drawingVisibility(
 
 /// Same occluders as the visibility mask, without CPU polygon booleans.
 /// Erase this path from an isolated ink layer; nonzero fill unions overlaps.
-Path drawingOcclusion(Scene scene, Camera camera, Size size, CraftPlane plane) {
+Path drawingOcclusion(
+  Scene scene,
+  Camera camera,
+  Size size,
+  CraftPlane plane, {
+  Mesh? onlyMesh,
+  bool includeTransparent = false,
+}) {
   final covers = Path()..fillType = PathFillType.nonZero;
-  final inkOrigin = plane.origin + plane.normal * .009;
+  final inkOrigin = plane.origin;
   final towardCamera = plane.normal.dot(camera.position - inkOrigin) >= 0
       ? plane.normal
       : -plane.normal;
   final forward = camera.forward;
-  for (final mesh in scene.meshes) {
+  for (final mesh in onlyMesh == null ? scene.meshes : [onlyMesh]) {
     // Preview ghosts and translucent plane guides are not physical covers.
     if (!mesh.visible ||
-        mesh.material.opacity < .35 ||
+        (!includeTransparent && mesh.material.opacity < .35) ||
         mesh.id.startsWith('sticker-preview-')) {
       continue;
     }
@@ -87,4 +95,48 @@ Path drawingOcclusion(Scene scene, Camera camera, Size size, CraftPlane plane) {
     }
   }
   return covers;
+}
+
+/// Physical covers in front of this drawing surface. Ignore current opacity so
+/// an already faded cover cannot reappear simply because it is transparent.
+Set<String> drawingBlockers(
+  Scene scene,
+  Camera camera,
+  Size size,
+  CraftPlane plane,
+) {
+  final surface = Path()..fillType = PathFillType.evenOdd;
+  for (final ring in plane.region.rings) {
+    final points = ring
+        .map((p) => camera.projectToScreen(plane.point(p, .009), size))
+        .toList();
+    if (points.any((p) => p == null)) continue;
+    surface.addPolygon(points.cast<Offset>(), true);
+  }
+  final blockers = <String>{};
+  for (final mesh in scene.meshes) {
+    if (mesh.id == plane.id ||
+        (plane.owner != null &&
+            plane.roomFace != null &&
+            mesh.id.startsWith('${plane.owner}-${plane.roomFace}-'))) {
+      continue;
+    }
+    final cover = drawingOcclusion(
+      scene,
+      camera,
+      size,
+      plane,
+      onlyMesh: mesh,
+      includeTransparent: true,
+    );
+    if (!cover.getBounds().overlaps(surface.getBounds())) continue;
+    if (!Path.combine(
+      PathOperation.intersect,
+      cover,
+      surface,
+    ).getBounds().isEmpty) {
+      blockers.add(mesh.id);
+    }
+  }
+  return blockers;
 }

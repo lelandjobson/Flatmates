@@ -218,20 +218,7 @@ void main() {
         c.enter(centerId(c, PaperMaterial.paperWhite));
         await tester.pumpAndSettle();
         final layer = find.byKey(const ValueKey('adjacent-grid-overlay'));
-        AdjacentGridPainter painter() =>
-            tester.widget<CustomPaint>(layer).painter! as AdjacentGridPainter;
-        expect(painter().enabled, isFalse);
-        expect(painter().opacity, 1);
-        expect(
-          tester
-              .widget<IgnorePointer>(
-                find
-                    .ancestor(of: layer, matching: find.byType(IgnorePointer))
-                    .first,
-              )
-              .ignoring,
-          isTrue,
-        );
+        expect(layer, findsNothing);
         expect(
           find.byKey(const ValueKey('drawing-graph-overlay')),
           findsOneWidget,

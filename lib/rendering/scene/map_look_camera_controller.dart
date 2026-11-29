@@ -21,12 +21,14 @@ class MapLookCameraController extends ChangeNotifier {
     double maxDistance = 400,
     int zoomStepCount = 3,
     this.ladderZoom = true,
+    this.orthographic = false,
     this.strictZoomBounds = false,
     double pitch = defaultPitch,
     this.minPitch = defaultMinPitch,
     this.maxPitch = defaultMaxPitch,
     this.pitchPeekSensitivity = defaultPitchPeekSensitivity,
     double yaw = defaultYaw,
+    double yawOffset = 0,
     this.zoomSensitivity = 0.0009,
     Vector3? boundsMin,
     Vector3? boundsMax,
@@ -38,8 +40,9 @@ class MapLookCameraController extends ChangeNotifier {
        _maxDistance = math.max(maxDistance, minDistance + 1),
        restPitch = pitch,
        _pitch = pitch,
-       _yaw = yaw,
-       _yawTo = yaw {
+       _yawOffset = yawOffset,
+       _yaw = yaw + yawOffset,
+       _yawTo = yaw + yawOffset {
     _steps = ladderZoom ? _buildSteps() : const [];
     final start =
         distance ??
@@ -84,11 +87,7 @@ class MapLookCameraController extends ChangeNotifier {
     damping: 14,
   );
 
-  static const SpringDescription yawSpring = SpringDescription(
-    mass: 1,
-    stiffness: 140,
-    damping: 24,
-  );
+  static const yawTurnDuration = Duration(milliseconds: 350);
 
   static const SpringDescription pitchSpring = SpringDescription(
     mass: 1,
@@ -109,12 +108,41 @@ class MapLookCameraController extends ChangeNotifier {
 
   /// When false, pinch/scroll zoom is continuous and only clamps to min/max.
   final bool ladderZoom;
-  final double restPitch;
+  double restPitch;
+  bool orthographic;
+
+  void configureView({
+    required bool orthographic,
+    required double pitch,
+    bool applyPose = true,
+    double? yawOffset,
+  }) {
+    if (yawOffset != null && yawOffset != _yawOffset) {
+      _yawAnim.stop();
+      _yaw += yawOffset - _yawOffset;
+      _yawTo = _yaw;
+      _yawOffset = yawOffset;
+      _yawQueued = false;
+    }
+    this.orthographic = orthographic;
+    restPitch = _pitch = pitch;
+    _pitchAnim.stop();
+    _pitchPeeking = false;
+    _pitchEffort = 0;
+    camera.projection = orthographic
+        ? ProjectionType.orthographic
+        : ProjectionType.perspective;
+    if (applyPose) _applyPose();
+  }
+
   final double minPitch;
   final double maxPitch;
   final double pitchPeekSensitivity;
   final double zoomSensitivity;
 
+  double _yawOffset;
+  double get yawOffset => _yawOffset;
+  double get cornerYaw => defaultYaw + _yawOffset;
   double _yaw;
   double get yaw => _yaw;
   double get pitch => _pitch;
@@ -173,7 +201,7 @@ class MapLookCameraController extends ChangeNotifier {
   void rotateCounterClockwise() => _requestYawTurn(math.pi / 2);
 
   /// One extra 90° can be queued. A second click extends the target and
-  /// keeps velocity; further clicks do nothing until that extra is consumed.
+  /// retargets from the current pose; further clicks wait until it is consumed.
   void _requestYawTurn(double step) {
     if (_yawAnim.isAnimating) {
       final remaining = _yawTo - _yaw;
@@ -181,16 +209,16 @@ class MapLookCameraController extends ChangeNotifier {
       if (sameDir) {
         if (_yawQueued) return;
         _yawQueued = true;
-        _yawTo = mapLookNextCornerYaw(_yawTo, step);
+        _yawTo = mapLookNextCornerYaw(_yawTo, step, rest: cornerYaw);
       } else {
         _yawQueued = false;
-        _yawTo = mapLookNextCornerYaw(_yaw, step);
+        _yawTo = mapLookNextCornerYaw(_yaw, step, rest: cornerYaw);
       }
     } else {
       _yawQueued = false;
-      _yawTo = mapLookNextCornerYaw(_yaw, step);
+      _yawTo = mapLookNextCornerYaw(_yaw, step, rest: cornerYaw);
     }
-    _restartYawSpring();
+    _animateYawTurn();
   }
 
   void _onYawTick() {
@@ -208,11 +236,15 @@ class MapLookCameraController extends ChangeNotifier {
     _applyPose();
   }
 
-  void _restartYawSpring() {
-    final velocity = _yawAnim.isAnimating ? _yawAnim.velocity : 0.0;
+  void _animateYawTurn() {
     _yawAnim
       ..stop()
-      ..animateWith(SpringSimulation(yawSpring, _yaw, _yawTo, velocity));
+      ..value = _yaw
+      ..animateTo(
+        _yawTo,
+        duration: yawTurnDuration,
+        curve: Curves.easeOutCubic,
+      );
   }
 
   /// Spring distance to [distance], clamped to min/max.
@@ -258,6 +290,13 @@ class MapLookCameraController extends ChangeNotifier {
   void pan(Offset delta) {
     if (delta == Offset.zero) return;
     if (_lookAtAnim.isAnimating) _lookAtAnim.stop();
+    if (_zoomAnim.isAnimating) _zoomAnim.stop();
+    // A room/focus transition may have moved the visible camera since the
+    // last map gesture. Pan from that pose without reapplying an older zoom.
+    _lookAt.setFrom(camera.target);
+    _distance = (camera.position - camera.target).length;
+    _targetDistance = _distance;
+    final before = _lookAt.clone();
     final forward = camera.forward;
     final right = camera.right;
     final screenUp = right.cross(forward).normalized();
@@ -269,9 +308,11 @@ class MapLookCameraController extends ChangeNotifier {
     if (forward.y.abs() < 1e-8) return;
     translation -= forward * (translation.y / forward.y);
     _lookAt.add(translation);
-    _lookAt.y = 0;
     _clampLookAt();
-    _applyPose();
+    final shift = _lookAt - before;
+    camera.setPosition(camera.position + shift);
+    camera.setTarget(_lookAt);
+    notifyListeners();
   }
 
   bool get isPitchPeeking => _pitchPeeking;
@@ -323,6 +364,10 @@ class MapLookCameraController extends ChangeNotifier {
     required double distance,
     required double yaw,
   }) {
+    _zoomAnim.stop();
+    _lookAtAnim.stop();
+    _scrollSnap?.cancel();
+    _scrollSnap = null;
     _lookAt.setValues(lookAt.x, 0, lookAt.z);
     _distance = distance.clamp(minDistance, maxDistance);
     _targetDistance = _distance;
@@ -576,6 +621,18 @@ class MapLookCameraController extends ChangeNotifier {
     final z = _lookAt.z - h * math.sin(yaw);
     camera.setPosition(Vector3(x, y, z));
     camera.setTarget(_lookAt);
+    if (orthographic) {
+      camera.projection = ProjectionType.orthographic;
+      camera.orthographicScale =
+          _distance * math.tan(camera.fovDegrees * math.pi / 360);
+      camera.setUp(
+        Vector3(
+          math.cos(yaw) * math.sin(pitch),
+          math.cos(pitch),
+          math.sin(yaw) * math.sin(pitch),
+        ),
+      );
+    }
     if (notify) notifyListeners();
   }
 

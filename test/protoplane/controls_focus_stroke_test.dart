@@ -153,16 +153,18 @@ void main() {
       addTearDown(mobile.dispose);
       expect(pc.profile.reticle, ReticleMode.cursor);
       expect(mobile.profile.reticle, ReticleMode.centered);
+      expect(pc.reticle, ReticleMode.centered);
+      expect(mobile.reticle, ReticleMode.centered);
       const size = Size(800, 600), point = Offset(100, 120);
       pc.hover(PointerDeviceKind.mouse, point);
-      expect(pc.worldAim(size), point);
+      expect(pc.worldAim(size), const Offset(400, 300));
       pc.begin(PointerDeviceKind.touch, point);
       expect(pc.worldAim(size), const Offset(400, 300));
       pc.hover(PointerDeviceKind.mouse, const Offset(700, 500));
       expect(pc.worldAim(size), const Offset(400, 300));
       pc.end();
       pc.hover(PointerDeviceKind.mouse, point);
-      expect(pc.worldAim(size), point);
+      expect(pc.worldAim(size), const Offset(400, 300));
       for (final profile in [
         GameControlProfile.mobile,
         GameControlProfile.desktop,
@@ -187,12 +189,18 @@ void main() {
         );
         expect(profile.canActivate(kSecondaryMouseButton), isFalse);
       }
+      pc.exit();
+      expect(pc.showReticle, isTrue);
+      expect(pc.worldAim(const Size(300, 200)), const Offset(150, 100));
       expect(pc.craftingAim(point), point);
       expect(mobile.craftingAim(point), point);
     },
   );
   test('cursor reticle hides outside surface and clamps after resize', () {
-    final c = loadGameControls(platform: TargetPlatform.windows);
+    final c = loadGameControls(
+      platform: TargetPlatform.windows,
+      reticleOverride: null,
+    );
     addTearDown(c.dispose);
     c.hover(PointerDeviceKind.mouse, const Offset(600, 400));
     expect(c.showReticle, isTrue);

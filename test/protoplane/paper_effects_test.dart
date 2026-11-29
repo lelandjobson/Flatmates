@@ -15,7 +15,7 @@ import 'package:flatmates/rendering/scene/camera.dart';
 
 void main() {
   for (final size in [const Size(390, 844), const Size(844, 390)]) {
-    testWidgets('double-fill placement, holes, overlap and cleanup at $size', (
+    testWidgets('fly-in placement, holes, overlap and cleanup at $size', (
       tester,
     ) async {
       tester.view.physicalSize = size;

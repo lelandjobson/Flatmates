@@ -110,6 +110,9 @@ extension SurfaceConstruction on ProtoplaneController {
       issue: issue,
       stroke: List.of(path),
     );
+    if (!landscape.terrain.tiles.containsKey(id)) {
+      return ConstructionEvaluation(ConstructionTool.volume, null);
+    }
     if (!toolsFor(id).contains(ConstructionTool.volume) ||
         !_validSurfaceStroke(id, path, closed: true)) {
       return fail('Close the loop along connected pips');
@@ -185,7 +188,7 @@ extension SurfaceConstruction on ProtoplaneController {
   bool applyVolumeStroke(String id, List<Offset> path) {
     final e = evaluateVolumeStroke(id, path);
     if (!e.valid) {
-      report(e.issue!);
+      if (e.issue != null) report(e.issue!);
       return false;
     }
     final before = _snapshot();
@@ -289,7 +292,12 @@ extension SurfaceConstruction on ProtoplaneController {
         path.length < 4) {
       return fail('Trace a cut along connected wall pips');
     }
-    final p = planes[id]!, room = objects[p.owner]!;
+    final p = planes[id]!, room = objects[p.owner];
+    if (room == null ||
+        room.kind != CraftKind.room ||
+        p.roomFace?.startsWith('wall-') != true) {
+      return _evaluateMaterialCut(id, path);
+    }
     final panel = roomPanels(
       room,
       objectPlane(room),
@@ -350,12 +358,125 @@ extension SurfaceConstruction on ProtoplaneController {
     );
   }
 
+  ConstructionEvaluation _evaluateMaterialCut(String id, List<Offset> path) {
+    ConstructionEvaluation fail(String issue) => ConstructionEvaluation(
+      ConstructionTool.scissors,
+      null,
+      issue: issue,
+      stroke: List.of(path),
+    );
+    if (!near(path.first, path.last)) {
+      return fail('Close the cut boundary');
+    }
+    final cut = Region(simplifyRing(path.sublist(0, path.length - 1)));
+    if (!cut.valid) return fail('The cut must bound a simple region');
+    final surface = drawingSurfaceFor(id)!;
+    if (!drawingSupported(surface, cut)) {
+      return fail('Keep the cut on intact material');
+    }
+    final plane = planes[id]!, owner = objects[planes[id]!.owner];
+    if (owner != null &&
+        owner.kind != CraftKind.room &&
+        _hasDependents(owner.id)) {
+      return fail('Remove attached objects before cutting');
+    }
+    for (final child in objects.values) {
+      if (child.id == owner?.id) continue;
+      final support = objectPlane(child);
+      final onSurface = owner == null
+          ? surface.sources.contains(child.planeId) ||
+                support.supportSurfaceId == id ||
+                ((support.origin - surface.frame.origin)
+                            .dot(surface.frame.normal)
+                            .abs() <
+                        geometryEpsilon &&
+                    support.normal.dot(surface.frame.normal).abs() >
+                        1 - geometryEpsilon)
+          : support.owner == owner.id &&
+                (owner.kind != CraftKind.room ||
+                    support.roomFace == plane.roomFace);
+      if (onSurface &&
+          _inFrame(child.region, support, surface.frame).overlaps(cut)) {
+        return fail('Remove attached objects before cutting their support');
+      }
+    }
+    CraftObject preview;
+    CraftPlane frame;
+    if (owner?.kind == CraftKind.room) {
+      final panel = roomPanels(
+        owner!,
+        objectPlane(owner),
+      ).firstWhere((p) => p.key == plane.roomFace);
+      final local = _inFrame(cut, surface.frame, panel.frame);
+      if (panel.regions.expand((r) => r.subtract(local)).isEmpty) {
+        return fail('Keep part of the room surface intact');
+      }
+      preview = owner.copyWith(
+        openings: [
+          ...owner.openings,
+          RoomOpening(panel.key, local, 'opening', id: 'cut-$nextId'),
+        ],
+      );
+      frame = objectPlane(owner);
+    } else if (owner != null) {
+      frame = objectPlane(owner);
+      preview = owner;
+    } else {
+      frame = surface.frame;
+      preview = CraftObject(
+        id: 'material-cut-preview',
+        planeId: frame.id,
+        kind: CraftKind.paperSheet,
+        region: cut,
+        depth: .01,
+        drawingSpacing: 1,
+      );
+    }
+    return ConstructionEvaluation(
+      ConstructionTool.scissors,
+      ConstructionTarget(id, surface, path.first, cut, drawingSpacingFor(id)),
+      object: preview,
+      frame: frame,
+      replacementId: owner?.id,
+      stroke: List.of(path),
+      materialCut: cut,
+    );
+  }
+
+  bool _applyMaterialCut(ConstructionEvaluation evaluation) {
+    final before = _snapshot(), surface = evaluation.target!.surface;
+    final cut = evaluation.materialCut!;
+    final owner = objects[evaluation.replacementId];
+    if (owner?.kind == CraftKind.room) {
+      objects[owner!.id] = evaluation.object!;
+      nextId++;
+    } else if (owner != null) {
+      final local = _inFrame(cut, surface.frame, objectPlane(owner));
+      final pieces = owner.region.subtract(local);
+      objects.remove(owner.id);
+      for (final (index, piece) in pieces.indexed) {
+        final id = index == 0 ? owner.id : 'object-${nextId++}';
+        objects[id] = owner.copyWith(id: id, region: piece);
+      }
+    } else {
+      for (final id in surface.sources) {
+        if (!landscape.terrain.tiles.containsKey(id)) continue;
+        landscape.deplete(id, _inFrame(cut, surface.frame, planes[id]!));
+      }
+    }
+    _derivePlanes();
+    _record(before, committed: true);
+    _notifyPencil();
+    return true;
+  }
+
   bool cutSurfaceStroke(String id, List<Offset> path) {
     final evaluation = evaluateCutStroke(id, path);
     if (!evaluation.valid) {
       report(evaluation.issue!);
       return false;
     }
+    if (evaluation.materialCut != null) return _applyMaterialCut(evaluation);
     final room = objects[evaluation.replacementId]!;
     final opening = evaluation.object!.openings.last;
     final changes = _wallChange(room, opening)!;

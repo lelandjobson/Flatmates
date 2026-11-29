@@ -30,6 +30,7 @@ extension Construction on ProtoplaneController {
     String planeId,
     Offset point, {
     ConstructionPaper? paper,
+    bool replacePaper = false,
   }) {
     if (tool == ConstructionTool.fold &&
         objects[planes[planeId]?.owner]?.kind == CraftKind.room) {
@@ -109,17 +110,6 @@ extension Construction on ProtoplaneController {
         paper: selectedPaper,
       );
     }
-    final material =
-        (tool == ConstructionTool.volume || tool == ConstructionTool.fold)
-        ? owner?.material
-        : selectedPaper.material;
-    if (material != null && !material.allows(target.context)) {
-      return fail(
-        material == PaperMaterial.paperWhite
-            ? 'Building paper requires an outdoor surface'
-            : 'Cloth requires an indoor surface',
-      );
-    }
     if (tool == ConstructionTool.volume || tool == ConstructionTool.fold) {
       if (owner == null || owner.kind != CraftKind.paperSheet) {
         return fail('Aim at a building mat or cloth sheet');
@@ -141,21 +131,45 @@ extension Construction on ProtoplaneController {
         context: target.context,
         roomId: target.roomId,
       );
+      final roomResult =
+          !cloth &&
+          frame.normal.y > .99 &&
+          target.context == MaterialContext.outdoor;
       object = owner.copyWith(
-        kind: cloth ? CraftKind.inflatedCloth : CraftKind.room,
-        depth: cloth ? .05 : 1,
+        kind: cloth
+            ? CraftKind.inflatedCloth
+            : roomResult
+            ? CraftKind.room
+            : CraftKind.solidVolume,
+        depth: roomResult ? 1 : .05,
         drawingSpacing: .25,
       );
-    } else {
-      if (plane.owner == null &&
-          drawingFaceAt(point, surface: target.surface) == null) {
-        return fail('Draw a closed boundary before placing paper');
+    } else if (tool == ConstructionTool.paper &&
+        replacePaper &&
+        owner?.kind == CraftKind.paperSheet) {
+      replacement = owner!.id;
+      frame = objectPlane(owner);
+      final region = _inFrame(owner.region, frame, target.surface.frame);
+      target = ConstructionTarget(
+        planeId,
+        target.surface,
+        point,
+        region,
+        target.spacing,
+        context: target.context,
+        roomId: target.roomId,
+      );
+      final cost = owner.material == selectedPaper.material
+          ? 0
+          : (region.area * HousingBalance.unitsPerTile - geometryEpsilon)
+                .ceil();
+      if (balances[selectedPaper.material]! < cost) {
+        return fail('Buy more ${selectedPaper.name} paper');
       }
+      object = owner.copyWith(material: selectedPaper.material);
+    } else {
       if (!drawingSupported(target.surface, target.region)) {
         return fail('The region needs intact support');
-      }
-      if (plane.owner == null && target.region.area < 1 - geometryEpsilon) {
-        return fail('Draw a boundary of at least one tile');
       }
       final cost =
           (target.region.area * HousingBalance.unitsPerTile - geometryEpsilon)
@@ -172,6 +186,7 @@ extension Construction on ProtoplaneController {
         v: basis.v,
         region: target.region,
         owner: plane.owner,
+        supportSurfaceId: planeId,
         roomId: plane.roomId,
         roomFace: plane.roomFace,
         interior: plane.interior,
@@ -192,7 +207,13 @@ extension Construction on ProtoplaneController {
       return fail('The region needs intact support');
     }
     for (final old in objects.values) {
-      if (old.id == replacement) continue;
+      if (old.id == replacement ||
+          (tool == ConstructionTool.paper && old.id == plane.owner) ||
+          (replacement != null &&
+              old.kind == CraftKind.room &&
+              old.id == frame.owner)) {
+        continue;
+      }
       final occupied = object.kind == CraftKind.room
           ? object.copyWith(kind: CraftKind.solidVolume)
           : object;
@@ -219,6 +240,7 @@ extension Construction on ProtoplaneController {
       frame: frame,
       replacementId: replacement,
       paper: selectedPaper,
+      replacePaper: replacePaper,
     );
   }
 
@@ -237,6 +259,7 @@ extension Construction on ProtoplaneController {
       target.planeId,
       target.point,
       paper: evaluation.paper,
+      replacePaper: evaluation.replacePaper,
     );
     if (!fresh.valid ||
         fresh.replacementId != evaluation.replacementId ||
@@ -249,7 +272,9 @@ extension Construction on ProtoplaneController {
     }
     final before = _snapshot();
     if (fresh.tool == ConstructionTool.fold &&
-        fresh.object!.kind == CraftKind.room) {
+        fresh.object!.kind == CraftKind.room &&
+        fresh.object!.openings.isNotEmpty &&
+        objects[fresh.object!.id]?.kind == CraftKind.room) {
       final opening = fresh.object!.openings.last;
       final changes = _wallChange(
         objects[fresh.object!.id]!,
@@ -266,10 +291,13 @@ extension Construction on ProtoplaneController {
       _notifyPencil();
       return true;
     }
+    final priorMaterial = objects[fresh.replacementId]?.material;
     planes[fresh.frame!.id] = fresh.frame!;
     objects[fresh.object!.id] = fresh.object!;
-    if (fresh.replacementId == null) {
-      nextId++;
+    if (fresh.replacementId == null) nextId++;
+    if (fresh.tool == ConstructionTool.paper &&
+        (fresh.replacementId == null ||
+            priorMaterial != fresh.paper.material)) {
       balances[fresh.paper.material] =
           balances[fresh.paper.material]! -
           (fresh.target!.region.area * HousingBalance.unitsPerTile -
@@ -320,6 +348,10 @@ extension Construction on ProtoplaneController {
         }
       }
       drawingRevision++;
+    }
+    if (fresh.tool == ConstructionTool.paper) {
+      recentPapers.remove(fresh.paper);
+      recentPapers.insert(0, fresh.paper);
     }
     syncHousing();
     error = null;

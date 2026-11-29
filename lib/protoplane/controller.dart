@@ -49,6 +49,11 @@ class ProtoplaneController extends ChangeNotifier {
   List<CraftObject> _reviewObjects = const [];
   ConstructionTool? constructionTool;
   ConstructionPaper constructionPaper = ConstructionPaper.building;
+  final List<ConstructionPaper> recentPapers = [];
+  List<ConstructionPaper> get paperOrder => [
+    ...recentPapers,
+    ...ConstructionPaper.values.where((p) => !recentPapers.contains(p)),
+  ];
   FocusToolCard focusCard = FocusToolCard.drawing;
   DrawingImplement drawingImplement = DrawingImplement.pencil;
   DrawingImplement lastDrawingImplement = DrawingImplement.pencil;
@@ -1850,6 +1855,7 @@ class ProtoplaneController extends ChangeNotifier {
       for (final wall in walls)
         {'id': wall.id, 'rooms': wall.sides.map((s) => s.room).toList()},
     ],
+    'recentPapers': recentPapers.map((p) => p.name).toList(),
     'housing': housing.toJson(),
     'parcels': parcels.toJson(),
     'drawingGraphs': drawingGraphs.values.map((g) => g.toJson()).toList(),
@@ -1896,6 +1902,15 @@ class ProtoplaneController extends ChangeNotifier {
     }
     if (j['version'] >= 12 && j['housing'] is! Map) {
       throw const FormatException('Missing housing state');
+    }
+    recentPapers.clear();
+    for (final name in (j['recentPapers'] as List? ?? const [])) {
+      final paper = ConstructionPaper.values
+          .where((p) => p.name == name)
+          .firstOrNull;
+      if (paper != null && !recentPapers.contains(paper)) {
+        recentPapers.add(paper);
+      }
     }
     openingComplete = j['version'] >= 13 ? j['openingComplete'] == true : true;
     housing = HousingState.fromJson(j['version'] >= 12 ? j['housing'] : null);

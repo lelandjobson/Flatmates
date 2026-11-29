@@ -9,6 +9,7 @@ import '../rendering/scene/scene.dart';
 import 'completion.dart';
 import 'models.dart';
 import 'meshes.dart';
+import 'paper_fill_animation.dart';
 
 /// Material-specific overrides can be registered without changing gestures.
 class PaperEffectProfile {
@@ -70,6 +71,7 @@ class PaperEffects extends ChangeNotifier {
     required Duration duration,
     required bool shake,
     required bool reducedMotion,
+    PaperFillAnimation fillAnimation = PaperFillAnimation.flyIn,
   }) async {
     final generation = _generation;
     final ticket = _nextTicket++;
@@ -90,8 +92,7 @@ class PaperEffects extends ChangeNotifier {
     notifyListeners();
     if (completion.action == PaperAction.placement &&
         completion.paper.every((paper) => paper.kind != CraftKind.screen)) {
-      // Placement is a screen-directed double wipe, with no baking or shader
-      // startup delay. Existing removal/split effects keep their own behavior.
+      // Placements use cached paths, with no raster bake or shader startup.
       if (!_ticker.isActive) {
         _elapsed = Duration.zero;
         _ticker.start();
@@ -102,12 +103,26 @@ class PaperEffects extends ChangeNotifier {
           completion,
           [],
           _elapsed,
-          const Duration(milliseconds: 200),
+          reducedMotion
+              ? const Duration(milliseconds: 100)
+              : fillAnimation.duration,
           profile,
           0,
           0,
           false,
           reducedMotion,
+          fillAnimation: fillAnimation,
+          placements: [
+            for (final paper in completion.paper)
+              _Placement(
+                paper,
+                completion.frameFor(paper),
+                pixels:
+                    !reducedMotion &&
+                    fillAnimation == PaperFillAnimation.pixelFill,
+                random: random,
+              ),
+          ],
         ),
       );
       notifyListeners();
@@ -235,19 +250,61 @@ class _Effect {
     this.angle,
     this.axis,
     this.shake,
-    this.reduced,
-  );
+    this.reduced, {
+    this.fillAnimation = PaperFillAnimation.flyIn,
+    this.placements = const [],
+  });
   final PaperCompletion completion;
   final List<_Surface> surfaces;
   final Duration start, duration;
   final PaperEffectProfile profile;
   final double angle, axis;
   final bool shake, reduced;
+  final PaperFillAnimation fillAnimation;
+  final List<_Placement> placements;
   void dispose() {
     for (final surface in surfaces) {
       surface.dispose();
     }
   }
+}
+
+class _Placement {
+  _Placement(
+    this.paper,
+    this.frame, {
+    required bool pixels,
+    required math.Random random,
+  }) {
+    for (final ring in paper.region.rings) {
+      path.addPolygon(ring, true);
+    }
+    if (!pixels) return;
+    final bounds = paper.region.bounds;
+    if (bounds.isEmpty) return;
+    // Square pieces in paper coordinates become quads in perspective. Cap the
+    // grid at 32 × 32 even for very large sheets; no geometry or images are baked.
+    final cellSize = math.max(.04, math.max(bounds.width, bounds.height) / 32);
+    final columns = (bounds.width / cellSize).ceil().clamp(1, 32);
+    final rows = (bounds.height / cellSize).ceil().clamp(1, 32);
+    for (var y = 0; y < rows; y++) {
+      for (var x = 0; x < columns; x++) {
+        cells.add(
+          Rect.fromLTRB(
+            bounds.left + x * cellSize,
+            bounds.top + y * cellSize,
+            math.min(bounds.right, bounds.left + (x + 1) * cellSize),
+            math.min(bounds.bottom, bounds.top + (y + 1) * cellSize),
+          ),
+        );
+      }
+    }
+    cells.shuffle(random);
+  }
+  final CraftObject paper;
+  final CraftPlane frame;
+  final Path path = Path()..fillType = PathFillType.evenOdd;
+  final List<Rect> cells = [];
 }
 
 class _Polygon {
@@ -611,56 +668,71 @@ class PaperEffectsPainter extends CustomPainter {
               .clamp(0.0, 1.0);
       if (effect.completion.action == PaperAction.placement &&
           effect.surfaces.isEmpty) {
-        for (final paper in effect.completion.paper) {
-          final path = Path()..fillType = PathFillType.evenOdd;
-          for (final ring in paper.region.rings) {
-            final points = <Offset>[];
-            for (final point in ring) {
-              final screen = camera.projectToScreen(
-                effect.completion
-                    .frameFor(paper)
-                    .point(point, paper.depth + .003),
-                size,
-              );
-              if (screen != null) points.add(screen);
-            }
-            if (points.length >= 3) path.addPolygon(points, true);
+        for (final placement in effect.placements) {
+          final paper = placement.paper, frame = placement.frame;
+          final origin = frame.point(Offset.zero, paper.depth + .003);
+          final basis = Matrix4.identity()
+            ..setColumn(0, Vector4(frame.u.x, frame.u.y, frame.u.z, 0))
+            ..setColumn(1, Vector4(frame.v.x, frame.v.y, frame.v.z, 0))
+            ..setColumn(3, Vector4(origin.x, origin.y, origin.z, 1));
+          final view = camera.viewMatrix * basis;
+          if (paper.region.outer.any(
+            (p) => view.transformed3(Vector3(p.dx, p.dy, 0)).z > -camera.near,
+          )) {
+            continue;
           }
-          final bounds = path.getBounds();
+          final projection = viewport * vp * basis;
+          final bounds = placement.path
+              .transform(projection.storage)
+              .getBounds();
           if (bounds.isEmpty) continue;
+          var normal = frame.normal;
+          if (normal.dot(camera.position - origin) < 0) normal = -normal;
+          var shade = scene.globalIllumination;
+          for (final light in scene.lights) {
+            shade +=
+                math.max(0, normal.dot(-light.direction)) * light.intensity;
+          }
+          shade = shade.clamp(0, 1);
           final color = paperColors[paper.color] ?? paper.material.base;
+          final mesh = scene.meshes
+              .where((m) => m.id == paper.id || m.id.startsWith('${paper.id}-'))
+              .firstOrNull;
+          final opacity = mesh?.material.opacity ?? 1.0;
+          final fade =
+              effect.reduced || effect.fillAnimation == PaperFillAnimation.fade;
+          final paint = Paint()
+            ..color = Color.from(
+              alpha: color.a * opacity * (fade ? t : 1),
+              red: color.r * shade,
+              green: color.g * shade,
+              blue: color.b * shade,
+            )
+            ..colorFilter = craftedFilter;
           canvas.save();
-          canvas.clipPath(path);
-          if (effect.reduced) {
-            canvas.drawPath(
-              path,
-              Paint()
-                ..color = Color.lerp(Colors.white, color, t)!
-                ..colorFilter = craftedFilter,
-            );
+          if (!effect.reduced &&
+              effect.fillAnimation == PaperFillAnimation.flyIn) {
+            final remaining = 1 - Curves.easeOutCubic.transform(t);
+            final distance = (bounds.width * .6).clamp(80.0, 240.0);
+            canvas.translate(-distance * remaining, -18 * remaining);
+            canvas.translate(bounds.center.dx, bounds.center.dy);
+            canvas.rotate(-8 * math.pi / 180 * remaining);
+            canvas.translate(-bounds.center.dx, -bounds.center.dy);
+          }
+          canvas.transform(projection.storage);
+          if (!effect.reduced &&
+              effect.fillAnimation == PaperFillAnimation.pixelFill) {
+            canvas.clipPath(placement.path);
+            final revealed = Path();
+            final count = (placement.cells.length * t).floor();
+            for (var i = 0; i < count; i++) {
+              revealed.addRect(placement.cells[i]);
+            }
+            // One draw for the whole reveal; adjacent cells share edges without
+            // individual anti-aliased seams. The region clip preserves holes.
+            canvas.drawPath(revealed, paint..isAntiAlias = false);
           } else {
-            void fill(Color color, double progress, {ColorFilter? filter}) {
-              canvas.drawRect(
-                Rect.fromLTRB(
-                  bounds.left,
-                  bounds.bottom - bounds.height * progress,
-                  bounds.right,
-                  bounds.bottom,
-                ),
-                Paint()
-                  ..color = color
-                  ..colorFilter = filter,
-              );
-            }
-
-            fill(Colors.white, (t * 2).clamp(0.0, 1.0));
-            if (t >= .5) {
-              fill(
-                color,
-                ((t - .5) * 2).clamp(0.0, 1.0),
-                filter: craftedFilter,
-              );
-            }
+            canvas.drawPath(placement.path, paint);
           }
           canvas.restore();
         }

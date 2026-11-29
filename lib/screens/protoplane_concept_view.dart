@@ -1,14 +1,16 @@
 import '../protoplane/drawing_graph.dart';
+import '../protoplane/surface_attachments.dart';
 import '../asmr/asmr_desk_chrome.dart' show AsmrMarqueePainter;
 import '../gridcraft/edit.dart' show marqueePick;
 import '../protoplane/drawing_visibility.dart';
+import '../protoplane/paper_ink_projection.dart';
 import '../protoplane/construction.dart';
 import '../rendering/scene/scene_hit_tester.dart';
 import '../protoplane/construction_toolbar.dart';
+import '../protoplane/paper_swatch_picker.dart';
 import '../protoplane/parcels.dart';
 import '../protoplane/parcel_overlay.dart';
 import '../protoplane/geometry_benchmark.dart';
-import '../protoplane/adjacent_grid_indicators.dart';
 import '../protoplane/crumpled_paper.dart';
 import '../protoplane/focus_context.dart';
 import '../gestures/stroke_reversal.dart';
@@ -45,6 +47,7 @@ import '../protoplane/plane_navigation.dart';
 import '../rendering/surface_edge_shading.dart';
 import '../protoplane/storage.dart';
 import '../protoplane/stroke_preview.dart';
+import '../protoplane/stroke_ui_style.dart';
 import '../protoplane/wall_reveal.dart';
 import '../protoplane/dev_settings.dart';
 import '../ui/game/dev_tools_button.dart';
@@ -111,16 +114,20 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   bool _focusHadMultiple = false;
   ConstructionEvaluation? _constructionEvaluation;
   String? _createdEntityId, _aimedEntityName;
+  ({String planeId, Offset point})? _pendingPaper;
   Timer? _entityNameTimer, _residentTimer;
   String? _roomFocus;
   final Map<String, Set<String>> _sharedMeshRooms = {};
   String? _pinnedSurface;
-  bool _selecting = false, _selectObjects = false;
+  bool _selecting = false;
+  final bool _selectObjects = false;
   final List<_SurfacePick> _selection = [];
   Map<String, Path> _selectedPaths = {};
   String? _visiblePathsKey;
   Map<String, Path> _visiblePathsCache = {};
   final List<_SurfaceFocus> _surfaceFocus = [];
+  int? _surfaceContentsKey;
+  ({Set<String> surfaces, Set<String> objects})? _surfaceContents;
   Offset? _marqueeStart, _marqueeEnd;
   bool _surfaceMulti = false, _zoomExitConsumed = false;
   bool _isolateNavigation = false;
@@ -143,10 +150,13 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
     duration: const Duration(milliseconds: 350),
   );
   String? _currentRoom;
-  int _roomZoomLevel = 0;
+  int _roomZoomLevel = 1; // close, medium, intermediate, outer
   bool _roomFrameScheduled = false, _roomZoomConsumed = false;
   double _roomPinch = 1;
   Timer? _roomWheelTimer;
+  Size? _openingFrameSize;
+  final Set<int> _openingPointers = {};
+  bool _openingGestureBlocked = false;
   bool get _opening => !model.openingComplete && model.objects.isEmpty;
   bool get _surfaceDrawing =>
       model.constructionTool == ConstructionTool.volume ||
@@ -193,7 +203,66 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
       model.constructionTool == ConstructionTool.fold;
   bool get _cameraUnlocked =>
       !_opening && !_drawingFocused && _surfacePath.isEmpty;
-  void _updateFocusUi(VoidCallback action) => setState(action);
+  void _updateFocusUi(VoidCallback action) {
+    setState(action);
+    final active = _focusPath.isNotEmpty || _surfacePath.isNotEmpty;
+    if (active) {
+      _drawingGridSurface = _focusPath.isNotEmpty
+          ? model.activePlaneId
+          : _strokeSurface;
+      _drawingGrid = _focusPath.isNotEmpty
+          ? model.focusDrawingGrid
+          : model.surfaceGrid(_strokeSurface!);
+    }
+    if (active == _drawingGridVisible) return;
+    _drawingGridVisible = active;
+    if (active) {
+      _drawingGridFade.forward();
+    } else {
+      _drawingGridFade.reverse();
+    }
+  }
+
+  bool _drawingGridVisible = false;
+  String? _drawingGridSurface;
+  CraftGrid? _drawingGrid;
+  late final _drawingGridFade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 160),
+  )..addListener(_paintOccluderReveal);
+
+  final Map<String, (String, Set<String>)> _blockerCache = {};
+  late final _closeReveal = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  )..addListener(_paintOccluderReveal);
+
+  void _paintOccluderReveal() {
+    _applyHighlight();
+    _targetCacheKey = null;
+    _visiblePathsKey = null;
+    _updateEntityHover();
+    _paintChanged();
+  }
+
+  Set<String> _blockersFor(String? id) {
+    final plane = model.planes[id];
+    if (plane == null || viewport.isEmpty) return const {};
+    final key =
+        '${camera.position}/${camera.target}/${camera.up}/${camera.projection}/${camera.orthographicScale}/$viewport';
+    final old = _blockerCache[id];
+    if (old != null && old.$1 == key) return old.$2;
+    final result = drawingBlockers(scene, camera, viewport, plane);
+    _blockerCache[id!] = (key, result);
+    return result;
+  }
+
+  void _selectDrawingMode(DrawingMode mode) {
+    _cancelSurfaceGesture();
+    _cancelFocusStroke();
+    _updateFocusUi(() => devSettings.drawingMode = mode);
+  }
+
   late ProtoplaneController model;
   late ProtoplaneStorage storage;
   final devSettings = ProtoplaneSettings();
@@ -380,14 +449,6 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
     return best;
   }
 
-  Map<int, double> get _pencilDotSelection {
-    final selection = pencilDwell.dotSelection;
-    return {
-      for (final (i, p) in (model.grid?.nodes ?? <Offset>[]).indexed)
-        if ((selection[p] ?? 0) > .001) i: selection[p]!,
-    };
-  }
-
   Offset? _eraserPaperLast;
   final _eraserPaperSegments = <(Offset, Offset)>[];
   final pencilTextures = PencilTextureCache();
@@ -412,6 +473,33 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   Vector3? pullPlane, pullHit;
   _Hit? hover;
   String? previousHover;
+  String? _hoverSurface;
+  Map<String, double> _hoverSurfaceFrom = {};
+  late final _surfaceHoverFade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 150),
+    value: 1,
+  )..addListener(_paintChanged);
+
+  Map<String, double> get _surfaceHoverOpacities => {
+    for (final id in {..._hoverSurfaceFrom.keys, ?_hoverSurface})
+      id:
+          (_hoverSurfaceFrom[id] ?? 0) * (1 - _surfaceHoverFade.value) +
+          (id == _hoverSurface ? _surfaceHoverFade.value : 0),
+  };
+
+  void _setSurfaceHover(String? id) {
+    if (id == _hoverSurface) return;
+    _hoverSurfaceFrom = _surfaceHoverOpacities
+      ..removeWhere((_, opacity) => opacity <= 0);
+    _hoverSurface = id;
+    _surfaceHoverFade.forward(from: 0);
+  }
+
+  PointerDownEvent? _deferredSurfaceDown, _pendingSurfaceDown;
+  PointerUpEvent? _pendingSurfaceUp;
+  Timer? _surfaceTapTimer;
+  String? _surfaceTapId;
   DateTime? lastTap;
   Offset? lastTapAt;
   String? _lastPlane;
@@ -444,13 +532,15 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
     mapCamera = MapLookCameraController(
       camera: camera,
       vsync: this,
-      distance: _opening ? 2.5 : 8,
+      distance: _opening ? 4 : 8,
       lookAt: Vector3(.5, 0, -.5),
-      pitch: math.pi / 2,
+      orthographic: devSettings.orthographicView,
+      pitch: devSettings.viewTilt * math.pi / 2,
+      yawOffset: devSettings.viewRotationOffset,
       minPitch: math.pi / 2,
       maxPitch: math.pi / 2,
-      yaw: math.pi / 2,
-      minDistance: 1.5,
+      yaw: -3 * math.pi / 4,
+      minDistance: .1,
       maxDistance: 25,
       ladderZoom: false,
       strictZoomBounds: true,
@@ -645,7 +735,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   void _configureOrbit() {
     mapCamera.strictZoomBounds = true;
     mapCamera.setDistanceLimits(
-      1.5,
+      .1,
       devSettings.farthestDistance,
       applyPose: false,
     );
@@ -679,6 +769,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _toggleDevTools() {
+    if (_opening) return;
     _resetPointGestures();
     if (drawing || pulling || model.erasing || model.harvestPending) {
       model.cancelGesture();
@@ -712,6 +803,12 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _applyDevSettings() {
+    mapCamera.configureView(
+      orthographic: devSettings.orthographicView,
+      pitch: devSettings.viewTilt * math.pi / 2,
+      yawOffset: devSettings.viewRotationOffset,
+      applyPose: _surfaceFocus.isEmpty && !_drawingFocused,
+    );
     if (!loading) model.setParcelSize(devSettings.parcelSize);
     model.setImpliedProtoplanes(devSettings.impliedProtoplanes);
     _configureOrbit();
@@ -758,6 +855,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   Future<void> _load() async {
+    _openingFrameSize = null;
     setState(() {
       loading = true;
       saveError = null;
@@ -779,8 +877,8 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
         _pinnedSurface = model.startingTile;
         mapCamera.restorePose(
           lookAt: Vector3(.5, 0, -.5),
-          distance: 2.5,
-          yaw: math.pi / 2,
+          distance: 4,
+          yaw: -3 * math.pi / 4 + mapCamera.yawOffset,
         );
       } else {
         model.constructionTool = null;
@@ -876,9 +974,25 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
     );
   }
 
+  Set<String> _effectHiddenIds = {};
+
   void _effectsChanged() {
     if (_disposed) return;
     final hidden = paperEffects.hiddenIds;
+    if (hidden.length != _effectHiddenIds.length ||
+        !hidden.containsAll(_effectHiddenIds)) {
+      final fused = {
+        ...hidden,
+        ..._effectHiddenIds,
+      }.any((id) => model.surfaceFusion.canonical.containsKey('surface-$id'));
+      _effectHiddenIds = hidden;
+      // Rebuild only when an effect starts/ends, so a newly filled region is
+      // not already visible inside a fused neighboring sheet's mesh.
+      if (fused) {
+        _refreshScene();
+        return;
+      }
+    }
     for (final mesh in scene.meshes) {
       mesh.visible = !hidden.any(
         (id) => mesh.id == id || mesh.id.startsWith('$id-'),
@@ -1205,7 +1319,12 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
     final surfaceId = 'surface-${object.id}';
     final canonical = model.surfaceFusion.canonical[surfaceId];
     // Editing a constituent still displays its original support geometry.
-    if (canonical != null && model.editId == null) {
+    final animatingGroup =
+        canonical != null &&
+        _effectHiddenIds.any(
+          (id) => model.surfaceFusion.canonical['surface-$id'] == canonical,
+        );
+    if (canonical != null && model.editId == null && !animatingGroup) {
       if (canonical != surfaceId) return [];
       object = object.copyWith(region: model.planes[surfaceId]!.region);
     }
@@ -1273,6 +1392,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _refreshScene() {
+    _blockerCache.clear();
     _targetCacheKey = null;
     _applyPhaseLighting();
     pencilTextures.beginFrame();
@@ -1552,17 +1672,19 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _applyHighlight() {
+    if (camera.projection == ProjectionType.orthographic) {
+      camera.orthographicScale =
+          (camera.position - camera.target).length *
+          math.tan(camera.fovDegrees * math.pi / 360);
+    }
+    final drawingBlockers = _drawingGridFade.value > 0
+        ? _blockersFor(_drawingGridSurface)
+        : const <String>{};
+    final closeBlockers = _closeReveal.value > 0
+        ? _blockersFor('surface-$_currentRoom-floor-in-0')
+        : const <String>{};
     final focusedPanels = _focusedRoomPanels();
     for (final mesh in scene.meshes) {
-      final current =
-          mesh.id == hover?.id || mesh.id.startsWith('${hover?.id}-');
-      final old =
-          mesh.id == previousHover || mesh.id.startsWith('$previousHover-');
-      final strength = current
-          ? glow.value
-          : old
-          ? 1 - glow.value
-          : 0.0;
       final isLandscape =
           mesh.id.startsWith('ground-') || mesh.id.startsWith('terrain-wall-');
       final isCrafted =
@@ -1581,10 +1703,19 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
       var opacity = mesh.id.startsWith('friend_')
           ? 1.0
           : baseOpacity[mesh.id] ?? original.opacity;
-      if (isCrafted && !isLandscape) {
+      if (_surfaceFocus.isNotEmpty &&
+          _surfaceMeshVisible(mesh.id) &&
+          !mesh.id.startsWith('sticker-preview-')) {
+        opacity = devSettings.focusSurfaceOpacity;
+      } else if (isCrafted && !isLandscape) {
         opacity *= devSettings.craftedSurfaceOpacity;
       }
-      if (mesh.id.contains('-roof-')) opacity = 0;
+      if (mesh.id.contains('-roof-') && _roomZoomLevel != 3) opacity = 0;
+      final reveal = math.max(
+        drawingBlockers.contains(mesh.id) ? _drawingGridFade.value : 0.0,
+        closeBlockers.contains(mesh.id) ? _closeReveal.value : 0.0,
+      );
+      opacity *= 1 - reveal;
       if (_surfaceFocus.isNotEmpty && !_surfaceMeshVisible(mesh.id)) {
         opacity *= 1 - _roomReveal.value;
       }
@@ -1643,11 +1774,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
         opacity = start + (opacity - start) * t;
       }
       mesh.material = MaterialModel(
-        color: Color.lerp(
-          baseColors[mesh.id] ?? original.color,
-          (Colors.white),
-          strength * .72,
-        )!,
+        color: baseColors[mesh.id] ?? original.color,
         perFaceColors: mesh.geometry.faceColors,
         exactPerFaceColors: mesh.geometry.faceColors != null,
         opacity: opacity,
@@ -1709,6 +1836,10 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _focusPlane() {
+    if (_opening) {
+      _frameOpeningTile();
+      return;
+    }
     final plane = model.activePlane;
     if (plane == null || viewport.isEmpty) return;
     // Focus changes input ownership, never the incoming camera pose.
@@ -1896,6 +2027,44 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _down(PointerDownEvent e) {
+    if (_opening) {
+      _openingPointers.add(e.pointer);
+      if (_openingPointers.length > 1 ||
+          e.buttons != kPrimaryMouseButton ||
+          _openingGestureBlocked) {
+        _openingGestureBlocked = true;
+        _cancelSurfaceGesture();
+        pointers.clear();
+        controls.cancel();
+        _updateFocusUi(() {});
+        return;
+      }
+    }
+    if (_deferredSurfaceDown != null) {
+      _flushSurfaceTap();
+      final first = _deferredSurfaceDown!;
+      _deferredSurfaceDown = null;
+      _toolDown(first);
+    } else if (pointers.isEmpty &&
+        _focusTouches.isEmpty &&
+        e.buttons == kPrimaryMouseButton &&
+        !loading &&
+        !loadFailed &&
+        !devToolsOpen &&
+        !_parcelShopping &&
+        !_opening &&
+        !_surfaceTransition.isAnimating &&
+        _resolveConstructionTarget(aim: e.localPosition) != null) {
+      _surfaceTapTimer?.cancel();
+      _deferredSurfaceDown = e;
+      return;
+    }
+    _flushSurfaceTap();
+    _toolDown(e);
+  }
+
+  void _toolDown(PointerDownEvent e) {
+    if (pointers.isEmpty && _focusTouches.isEmpty) _zoomExitConsumed = false;
     if (_surfaceDown(e)) return;
     if (_focusPointerDown(e)) return;
     if (_disposed) return;
@@ -2034,6 +2203,23 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _move(PointerMoveEvent e) {
+    if (_opening && _openingGestureBlocked) return;
+    final pending = _deferredSurfaceDown;
+    if (pending != null && pending.pointer == e.pointer) {
+      if ((e.localPosition - pending.localPosition).distance <= 6) return;
+      _flushSurfaceTap();
+      _deferredSurfaceDown = null;
+      _toolDown(pending);
+    }
+    if (_zoomExitConsumed) {
+      if (pointers.containsKey(e.pointer)) {
+        pointers[e.pointer] = e.localPosition;
+      }
+      if (_focusTouches.containsKey(e.pointer)) {
+        _focusTouches[e.pointer] = e.localPosition;
+      }
+      return;
+    }
     if (_surfaceMove(e)) return;
     if (_focusPointerMove(e)) return;
     if (_disposed) return;
@@ -2082,11 +2268,9 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
       return;
     }
     if (pointers.length >= 2) {
-      if (_drawingFocused || _currentRoom != null) {
-        multiMoved.add(e.pointer);
-        if (pointers.length != 2 || multiMoved.length < 2) return;
-        multiMoved.clear();
-      }
+      multiMoved.add(e.pointer);
+      if (pointers.length != 2 || multiMoved.length < 2) return;
+      multiMoved.clear();
       final values = pointers.values.toList();
       final span = (values[0] - values[1]).distance;
       final ratio = lastSpan > 0 ? span / lastSpan : 1.0;
@@ -2102,20 +2286,18 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
         );
       }
       if (_surfaceFocus.isEmpty && _currentRoom != null && !devToolsOpen) {
-        if (swipe != null) _swipeRoom(swipe);
+        if (swipe != null) _rotateCorner(swipe);
         _roomPinch *= ratio;
         _stepRoomZoom(_roomPinch);
         lastSpan = span;
         previous = e.localPosition;
         return;
       }
-      if (swipe != null && _drawingFocused) {
+      if (swipe != null && _cameraUnlocked) {
+        _rotateCorner(swipe);
+      } else if (swipe != null && _drawingFocused) {
         _navigatePlane(swipe);
-      } else if (!planeSwipe.consumed &&
-          !transition.isAnimating &&
-          (_cameraUnlocked || planeSwipe.zooming)) {
-        _navigateMulti(ratio);
-      } else if (_cameraUnlocked && !transition.isAnimating) {
+      } else if (planeSwipe.zooming && !transition.isAnimating) {
         _navigateMulti(ratio);
       }
       if (_cameraUnlocked || planeSwipe.zooming) lastSpan = span;
@@ -2204,6 +2386,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
           duration: Duration(milliseconds: devSettings.effectDurationMs),
           shake: devSettings.screenShake,
           reducedMotion: reduced,
+          fillAnimation: devSettings.paperFillAnimation,
         ),
       );
       if (devSettings.haptics) {
@@ -2281,6 +2464,21 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _up(PointerUpEvent e) {
+    _openingPointers.remove(e.pointer);
+    if (_opening && _openingGestureBlocked) {
+      if (_openingPointers.isEmpty) _openingGestureBlocked = false;
+      return;
+    }
+    final pending = _deferredSurfaceDown;
+    if (pending != null && pending.pointer == e.pointer) {
+      _deferredSurfaceDown = null;
+      _surfaceTap(pending, e);
+      return;
+    }
+    _toolUp(e);
+  }
+
+  void _toolUp(PointerUpEvent e) {
     if (_surfaceUp(e)) return;
     if (_focusPointerUp(e)) return;
     if (_disposed) return;
@@ -2385,6 +2583,10 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _cancel(PointerCancelEvent e) {
+    _openingPointers.remove(e.pointer);
+    if (_openingPointers.isEmpty) _openingGestureBlocked = false;
+    _deferredSurfaceDown = null;
+    _discardSurfaceTap();
     _cancelSurfaceGesture();
     if (_focusPointerCancel(e)) return;
     if (_disposed) return;
@@ -2428,7 +2630,10 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _navigateMulti(double ratio) {
-    if (_cameraUnlocked) {
+    if (_opening) return;
+    if (_surfaceFocus.isNotEmpty) {
+      _moveIsolated(Offset.zero, scale: ratio);
+    } else if (_cameraUnlocked) {
       if ((ratio - 1).abs() > .004) mapCamera.zoomByScale(ratio);
     } else {
       _zoomCrafting(ratio);
@@ -2436,12 +2641,15 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _trackpadStart(PointerPanZoomStartEvent event) {
+    _discardSurfaceTap();
+    _deferredSurfaceDown = null;
     _cancelSurfaceGesture();
     if (_opening) return;
     _roomZoomConsumed = false;
+    _zoomExitConsumed = false;
     _roomPinch = 1;
     _backgroundTapTimer?.cancel();
-    if (_drawingFocused) return;
+    if (_drawingFocused && _surfaceFocus.isEmpty) return;
     if (devSettings.showGestureDebug) {
       gestureDebug.down(
         event.pointer,
@@ -2472,7 +2680,11 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
         gestureDebug.trackpadOrigin! + event.pan,
       );
     }
-    if (!trackpadActive || loading || loadFailed || transition.isAnimating) {
+    if (_zoomExitConsumed ||
+        !trackpadActive ||
+        loading ||
+        loadFailed ||
+        transition.isAnimating) {
       return;
     }
     controls.move(event.kind, event.localPosition);
@@ -2488,14 +2700,20 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
         event.rotation,
         PlaneSwipe.threshold(viewport),
       );
-      if (swipe != null) _swipeRoom(swipe);
+      if (swipe != null) _rotateCorner(swipe);
       _stepRoomZoom(event.scale);
       trackpadScale = event.scale;
       return;
     }
     if (_cameraUnlocked) {
-      mapCamera.pan(event.panDelta);
-      _navigateMulti(event.scale / trackpadScale);
+      final swipe = planeSwipe.updateTrackpad(
+        event.pan,
+        event.scale,
+        event.rotation,
+        PlaneSwipe.threshold(viewport),
+      );
+      if (swipe != null) _rotateCorner(swipe);
+      if (planeSwipe.zooming) _navigateMulti(event.scale / trackpadScale);
     } else {
       final swipe = planeSwipe.updateTrackpad(
         event.pan,
@@ -2535,6 +2753,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _tap(Offset point) {
+    if (_opening) return;
     if (_parcelShopping) {
       final parcel = _parcelAt(point);
       if (parcel != null) model.buyParcel(parcel);
@@ -2623,6 +2842,8 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
   }
 
   void _scroll(PointerSignalEvent e) {
+    _discardSurfaceTap();
+    _deferredSurfaceDown = null;
     if (_opening) return;
     if (_surfaceScroll(e)) return;
     _backgroundTapTimer?.cancel();
@@ -2693,6 +2914,12 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
                 if (mounted) _focusPlane();
               });
             }
+          }
+          if (_opening && !loading && _openingFrameSize != viewport) {
+            _openingFrameSize = viewport;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _opening) _frameOpeningTile();
+            });
           }
           _scheduleRoomFrame();
           _scheduleSafeZoneMeasure();
@@ -2784,7 +3011,11 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
                               subtilesPerTile: BedroomResidents.subtiles,
                               listenable: scene,
                             ),
-                            if (!_geometryBenchmark.active && !_parcelShopping)
+                            // Geographic fog is a screen overlay, so it must not
+                            // cover the isolated paper when the camera faces it.
+                            if (!_geometryBenchmark.active &&
+                                !_parcelShopping &&
+                                _surfaceFocus.isEmpty)
                               FogOverlay(
                                 key: const ValueKey('paper-fog'),
                                 model: model,
@@ -2859,23 +3090,6 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
                               ),
                             IgnorePointer(
                               child: CustomPaint(
-                                key: const ValueKey('adjacent-grid-overlay'),
-                                painter: AdjacentGridPainter(
-                                  model,
-                                  camera,
-                                  scene,
-                                  enabled:
-                                      _drawingFocused &&
-                                      !preview &&
-                                      !model.sharedLandscapeFocus,
-                                  opacity: Curves.easeInOutSine.transform(
-                                    contextFade.value,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            IgnorePointer(
-                              child: CustomPaint(
                                 key: const ValueKey('drawing-graph-overlay'),
                                 painter: _DrawingGraphPainter(
                                   model,
@@ -2887,63 +3101,12 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
                                   _constructionEvaluation,
                                   _focusLiveScreen,
                                   _roomFocus,
+                                  devSettings.drawingMode,
+                                  devSettings.strokeUi,
+                                  _paperInkOpacity,
                                 ),
                               ),
                             ),
-                            if (_drawingFocused)
-                              IgnorePointer(
-                                child: CustomPaint(
-                                  key: const ValueKey('craft-grid-overlay'),
-                                  painter: _GridPainter(
-                                    model,
-                                    camera,
-                                    preview: preview,
-                                    acetate: acetate.value,
-                                    outgoingGrid: outgoingGrid,
-                                    livePointer: drawing ? livePointer : null,
-                                    ready: _drawingReady,
-                                    segmentPulse: 1 - segmentGlow.value,
-                                    completedTrace: completedTrace,
-                                    traceOverride:
-                                        drawing ||
-                                            model.tool ==
-                                                CraftTool.lightPencil ||
-                                            model.tool == CraftTool.volume
-                                        ? null
-                                        : releasedTrace,
-                                    lineOpacity:
-                                        drawing ||
-                                            model.tool ==
-                                                CraftTool.lightPencil ||
-                                            model.tool == CraftTool.volume
-                                        ? 1
-                                        : 1 -
-                                              Curves.easeOut.transform(
-                                                releaseFade.value,
-                                              ),
-                                    whiteMix: drawing
-                                        ? closureWhite.value
-                                        : releasedWhite,
-                                    lineColor: model.tool == CraftTool.pencil
-                                        ? const Color(0xff00cfee)
-                                        : model.tool == CraftTool.scissors
-                                        ? devSettings.cutLineColor
-                                        : devSettings.lineColor,
-                                    dotSelection: model.tool == CraftTool.pencil
-                                        ? _pencilDotSelection
-                                        : dotSelection,
-                                    showGridLines: devSettings.gridLines,
-                                    tileGridOpacity:
-                                        devSettings.tileGridOpacity,
-                                    hover: hover?.id,
-                                    previousHover: previousHover,
-                                    hoverFade: glow.value,
-                                    focusFade: Curves.easeInOutSine.transform(
-                                      contextFade.value,
-                                    ),
-                                  ),
-                                ),
-                              ),
                             IgnorePointer(
                               child: CustomPaint(
                                 key: const ValueKey('pencil-ink-overlay'),
@@ -2987,19 +3150,6 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
                     ),
                   ),
                 ),
-                if (!_drawingFocused &&
-                    !_surfaceDrawing &&
-                    !_selecting &&
-                    !_opening &&
-                    controls.showReticle)
-                  Positioned.fill(
-                    child: ViewCrosshair(
-                      position: controls.worldAim(viewport),
-                      selectable: _placingConstruction
-                          ? _constructionEvaluation?.valid == true
-                          : hover != null,
-                    ),
-                  ),
                 SafeArea(
                   child: Padding(
                     padding: const EdgeInsets.all(12),
@@ -3014,16 +3164,35 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
                         key: _headerKey,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (!_opening) _housingHud(),
-                          if (_opening)
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton(
-                                onPressed: _toggleDevTools,
-                                child: const Text('devtools'),
+                          if (!loading &&
+                              !loadFailed &&
+                              !devToolsOpen &&
+                              _aimedEntityName != null)
+                            Center(
+                              child: IgnorePointer(
+                                child: Container(
+                                  margin: const EdgeInsets.only(bottom: 6),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 7,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xdd202020),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    _aimedEntityName!,
+                                    key: const ValueKey('hover-material-name'),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(color: Colors.white),
+                                  ),
+                                ),
                               ),
                             ),
-                          if (model.error == null && saveError == null)
+                          if (!_opening) _housingHud(),
+                          if (!_opening &&
+                              model.error == null &&
+                              saveError == null)
                             _bedroomStatus(),
                           if (model.error != null || saveError != null)
                             Padding(
@@ -3074,7 +3243,47 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
                     ),
                   ),
                 ),
-                if (!loading && !loadFailed && !devToolsOpen)
+                if (!loading &&
+                    !loadFailed &&
+                    !devToolsOpen &&
+                    !_opening &&
+                    _surfaceFocus.isEmpty)
+                  for (final clockwise in [false, true])
+                    Positioned(
+                      bottom: 12 + MediaQuery.paddingOf(context).bottom,
+                      left: clockwise
+                          ? null
+                          : 12 + MediaQuery.paddingOf(context).left,
+                      right: clockwise
+                          ? 12 + MediaQuery.paddingOf(context).right
+                          : null,
+                      child: Material(
+                        color: const Color(0xdd202020),
+                        borderRadius: BorderRadius.circular(16),
+                        child: IconButton(
+                          key: ValueKey(
+                            clockwise
+                                ? 'rotate-clockwise'
+                                : 'rotate-counterclockwise',
+                          ),
+                          tooltip: clockwise
+                              ? 'Rotate clockwise'
+                              : 'Rotate counterclockwise',
+                          onPressed: () => _rotateIsometric(clockwise),
+                          style: IconButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(48, 48),
+                          ),
+                          icon: Icon(
+                            clockwise ? Icons.rotate_right : Icons.rotate_left,
+                          ),
+                        ),
+                      ),
+                    ),
+                if (!loading &&
+                    !loadFailed &&
+                    !devToolsOpen &&
+                    _surfaceFocus.isNotEmpty)
                   Positioned(
                     bottom: 12 + MediaQuery.paddingOf(context).bottom,
                     left: 12,
@@ -3086,18 +3295,19 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
                         child: ConstructionToolbar(
                           key: const ValueKey('construction-toolbar'),
                           selected: model.constructionTool,
-                          available: _availableSurfaceTools,
-                          selectionControls: _selectionControls(),
+                          drawingMode: devSettings.drawingMode,
+                          onDrawingMode: _selectDrawingMode,
                           paper: model.constructionPaper,
+                          paperOrder: model.paperOrder,
                           entityName:
                               model
                                   .objects[_createdEntityId]
                                   ?.constructionName ??
-                              _surfaceContextName ??
-                              _aimedEntityName,
+                              _surfaceContextName,
                           onPaper: (paper) {
                             model.constructionPaper = paper;
                             _constructionPreviewKey = null;
+                            _placeConstruction();
                             _previewConstruction();
                             setState(() {});
                           },
@@ -3166,7 +3376,55 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
                       safeZone: _safeZone,
                     ),
                   ),
+                if (_pendingPaper != null && !devToolsOpen) ...[
+                  Positioned.fill(
+                    child: GestureDetector(
+                      key: const ValueKey('dismiss-paper-choice'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _pendingPaper = null),
+                    ),
+                  ),
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: 80 + MediaQuery.paddingOf(context).bottom,
+                    child: Center(
+                      child: SizedBox(
+                        width: 320,
+                        child: PaperSwatchPicker(
+                          key: const ValueKey('closed-loop-paper-choice'),
+                          papers: model.paperOrder,
+                          selected: model.constructionPaper,
+                          stock:
+                              model.balances[model.constructionPaper.material],
+                          price: model.constructionPaper.material.purchasePrice,
+                          onBuy: () =>
+                              model.buyPaper(model.constructionPaper.material),
+                          onSelected: _fillPendingPaper,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
                 if (loading) const Center(child: CircularProgressIndicator()),
+                Positioned.fill(
+                  child: ViewCrosshair(
+                    key: const ValueKey('persistent-reticle'),
+                    visible: model.constructionTool == null || _cameraUnlocked,
+                    position: controls.worldAim(viewport),
+                    selectable: _placingConstruction
+                        ? _constructionEvaluation?.valid == true
+                        : hover != null,
+                    diameter: devSettings.strokeUi.reticleSize,
+                    strokeWidth: devSettings.strokeUi.reticleStroke,
+                    color: devSettings.strokeUi.reticleColor.withValues(
+                      alpha: devSettings.strokeUi.reticleOpacity,
+                    ),
+                    shadowOpacity: devSettings.strokeUi.shadowOpacity,
+                    shadowBlur: devSettings.strokeUi.shadowBlur,
+                    shadowOffset: devSettings.strokeUi.shadowOffset,
+                  ),
+                ),
               ],
             ),
           );
@@ -3264,6 +3522,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
 
   @override
   void dispose() {
+    _surfaceTapTimer?.cancel();
     _entityNameTimer?.cancel();
     _roomWheelTimer?.cancel();
     _residentTimer?.cancel();
@@ -3294,6 +3553,9 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
     focusZoom.dispose();
     acetate.dispose();
     glow.dispose();
+    _surfaceHoverFade.dispose();
+    _drawingGridFade.dispose();
+    _closeReveal.dispose();
     extrusion.dispose();
     segmentGlow.dispose();
     closureWhite.dispose();
@@ -3334,386 +3596,6 @@ double _distanceToSegment(Offset p, Offset a, Offset b) {
     1.0,
   );
   return (p - (a + d * t)).distance;
-}
-
-class _GridPainter extends CustomPainter {
-  _GridPainter(
-    this.model,
-    this.camera, {
-    required this.preview,
-    required this.acetate,
-    this.livePointer,
-    this.segmentPulse = 0,
-    this.ready = false,
-    this.completedTrace = const [],
-    this.traceOverride,
-    this.lineOpacity = 1,
-    this.whiteMix = 0,
-    Color? lineColor,
-    Map<int, double>? dotSelection,
-    this.outgoingGrid,
-    this.hover,
-    this.previousHover,
-    this.showGridLines = false,
-    this.tileGridOpacity = .12,
-    this.hoverFade = 1,
-    this.focusFade = 1,
-  }) : _lineColor = lineColor,
-       _dotSelection = dotSelection;
-  final ProtoplaneController model;
-  final Camera camera;
-  final bool preview;
-  final double acetate;
-  final Offset? livePointer;
-  final double segmentPulse;
-  final bool ready;
-  final List<Offset> completedTrace;
-  final List<Offset>? traceOverride;
-  final double lineOpacity, whiteMix;
-  final Color? _lineColor;
-  Color get lineColor => _lineColor ?? const Color(0xff7fff00);
-  final Map<int, double>? _dotSelection;
-  Map<int, double> get dotSelection => _dotSelection ?? const {};
-  final CraftGrid? outgoingGrid;
-  final String? hover, previousHover;
-  final double hoverFade, focusFade;
-  final bool showGridLines;
-  final double tileGridOpacity;
-  void drawDot(
-    Canvas canvas,
-    CraftPlane plane,
-    Offset local,
-    Size size,
-    double lift,
-    double radius,
-    Paint paint,
-    String style,
-  ) {
-    final center = camera.projectToScreen(plane.point(local, lift), size);
-    final u = camera.projectToScreen(
-      plane.point(local + const Offset(.01, 0), lift),
-      size,
-    );
-    final v = camera.projectToScreen(
-      plane.point(local + const Offset(0, .01), lift),
-      size,
-    );
-    if (center == null || u == null || v == null) return;
-    // Retain legibility while letting the plane's perspective flatten the glyph.
-    final scale = math.max((u - center).distance, (v - center).distance) / .01;
-    if (scale < 1e-6) return;
-    final r = radius / scale;
-    final points = <Offset>[];
-    if (style == 'square') {
-      points.addAll([
-        Offset(-r, -r),
-        Offset(r, -r),
-        Offset(r, r),
-        Offset(-r, r),
-      ]);
-    } else {
-      final count = style == 'star' ? 10 : 32;
-      for (var i = 0; i < count; i++) {
-        final angle = -math.pi / 2 + i * math.pi * 2 / count;
-        final length = style == 'star' ? (i.isEven ? r * 1.4 : r * .6) : r;
-        points.add(Offset(math.cos(angle) * length, math.sin(angle) * length));
-      }
-    }
-    final path = Path();
-    for (var i = 0; i < points.length; i++) {
-      final point = camera.projectToScreen(
-        plane.point(local + points[i], lift),
-        size,
-      );
-      if (point == null) return;
-      if (i == 0) {
-        path.moveTo(point.dx, point.dy);
-      } else {
-        path.lineTo(point.dx, point.dy);
-      }
-    }
-    canvas.drawPath(path..close(), paint);
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (model.activePlane != null && model.tool == CraftTool.eraser) return;
-    Path projected(
-      CraftPlane plane,
-      List<Offset> points, {
-      double lift = .005,
-      bool close = false,
-    }) {
-      final path = Path();
-      var first = true;
-      for (final p in points) {
-        final screen = camera.projectToScreen(plane.point(p, lift), size);
-        if (screen == null) continue;
-        if (first) {
-          path.moveTo(screen.dx, screen.dy);
-          first = false;
-        } else {
-          path.lineTo(screen.dx, screen.dy);
-        }
-      }
-      if (close) path.close();
-      return path;
-    }
-
-    if (model.activePlane == null) {
-      for (final p in model.planes.values) {
-        if (p.id.startsWith('surface-') ||
-            (model.isPlane(p.id) && !p.id.startsWith('ground-'))) {
-          continue;
-        }
-        final regions = model.surfaceRegions(p);
-        if (regions.isEmpty) continue;
-        canvas.save();
-        if (model.landscape.terrain.tiles.containsKey(p.id) == true) {
-          final clip = Path()..fillType = PathFillType.evenOdd;
-          for (final r in regions) {
-            for (final ring in r.rings) {
-              clip.addPath(projected(p, ring, close: true), Offset.zero);
-            }
-          }
-          canvas.clipPath(clip);
-        }
-        canvas.drawPath(
-          projected(p, p.region.outer, close: true),
-          Paint()
-            ..color = p.id == hover
-                ? ((Colors.white))
-                : ((const Color(0x66666666)))
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = p.id == hover ? 2 : 1
-            ..color = (p.id == hover ? Colors.white : const Color(0xff555555))
-                .withValues(alpha: p.id == hover ? .45 : tileGridOpacity),
-        );
-        canvas.restore();
-      }
-      void dots(String? id, double opacity) {
-        if (id == null || opacity <= 0) return;
-        final surface = model.planes['surface-$id'] ?? model.planes[id];
-        if (surface == null || surface.grids.isEmpty) return;
-        final hoverGrid = surface.grids.first;
-        for (final (nodeIndex, node) in hoverGrid.nodes.indexed) {
-          if (!surface.region.contains(node)) continue;
-          final point = camera.projectToScreen(surface.point(node, .008), size);
-          if (point == null) continue;
-          canvas.drawCircle(
-            point,
-            6,
-            Paint()
-              ..color = ((Colors.white)).withValues(alpha: .22 * opacity)
-              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
-          );
-          drawDot(
-            canvas,
-            surface,
-            node,
-            size,
-            .008,
-            3.5,
-            Paint()..color = ((Color.fromRGBO(210, 210, 210, opacity))),
-            hoverGrid.dotStyle(nodeIndex),
-          );
-        }
-      }
-
-      dots(previousHover, 1 - hoverFade);
-      dots(hover, hoverFade);
-      return;
-    }
-    final plane = model.activePlane!, grid = model.grid!;
-    if (preview) return;
-    if (acetate < .5 && outgoingGrid != null) {
-      final t = acetate * 2;
-      canvas.save();
-      canvas.translate(-t * size.width * .15, -t * 30);
-      for (final edge in showGridLines ? outgoingGrid!.edges : <GridEdge>[]) {
-        canvas.drawPath(
-          projected(
-            plane,
-            edge.points(outgoingGrid!.nodes),
-            lift: .008 + t * .18,
-          ),
-          Paint()
-            ..color = Color.fromRGBO(130, 146, 176, (1 - t) * .4)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 5
-            ..strokeCap = StrokeCap.round,
-        );
-      }
-      canvas.restore();
-    }
-    final progress = Curves.easeOutCubic.transform(
-      ((acetate - .35) / .65).clamp(0.0, 1.0),
-    );
-    final lift = .008 + (1 - progress) * .18;
-    canvas.save();
-    canvas.translate((1 - progress) * size.width * .13, -(1 - progress) * 20);
-    final outline = projected(
-      plane,
-      plane.region.outer,
-      lift: lift,
-      close: true,
-    );
-    canvas.drawPath(
-      outline,
-      Paint()..color = Color.fromRGBO(190, 190, 190, .015 * progress),
-    );
-    canvas.drawPath(
-      outline,
-      Paint()
-        ..color = Color.fromRGBO(85, 85, 85, tileGridOpacity * progress)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
-    );
-    for (final edge in showGridLines ? grid.edges : <GridEdge>[]) {
-      canvas.drawPath(
-        projected(plane, edge.points(grid.nodes), lift: lift),
-        Paint()
-          ..color = Color.fromRGBO(62, 73, 94, .65 * progress * focusFade)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 6
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
-    }
-    for (final (nodeIndex, p) in grid.nodes.indexed) {
-      if (!plane.region.contains(p)) continue;
-      final selection = dotSelection[nodeIndex] ?? 0;
-      final radius = 3.5 + 3.5 * selection;
-      final fillRadius = 1.75 + 3.75 * selection;
-      final screen = camera.projectToScreen(plane.point(p, lift), size);
-      if (screen == null) continue;
-      if (selection > .001) {
-        canvas.drawCircle(
-          screen,
-          radius + 2,
-          Paint()
-            ..color = lineColor.withValues(alpha: .45 * selection * progress)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
-        );
-      }
-      drawDot(
-        canvas,
-        plane,
-        p,
-        size,
-        lift,
-        radius,
-        Paint()..color = const Color(0xff181818),
-        grid.dotStyle(nodeIndex),
-      );
-      drawDot(
-        canvas,
-        plane,
-        p,
-        size,
-        lift,
-        fillRadius,
-        Paint()
-          ..color = Color.lerp(
-            const Color(0xffd2d2d2),
-            lineColor,
-            selection,
-          )!.withValues(alpha: progress),
-        grid.dotStyle(nodeIndex),
-      );
-    }
-    final completion =
-        model.trace.isEmpty && segmentPulse > 0 && completedTrace.isNotEmpty;
-    final trace = traceOverride ?? (completion ? completedTrace : model.trace);
-    final strokeColor = Color.lerp(lineColor, Colors.white, whiteMix)!;
-    canvas.saveLayer(
-      null,
-      Paint()..color = Colors.white.withValues(alpha: lineOpacity),
-    );
-    if (trace.length > 1) {
-      final valid = completion || ready;
-      final color = strokeColor;
-      final path = projected(plane, trace, lift: lift + .001);
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = strokeColor.withValues(alpha: valid ? .65 : .18)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = valid ? 19 : 11
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
-      );
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 6
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
-      if (!valid && segmentPulse > 0 && model.draft.path.length >= 2) {
-        final nodes = model.draft.path;
-        final edge = grid.connection(nodes[nodes.length - 2], nodes.last)!;
-        final latest = projected(
-          plane,
-          edge.points(grid.nodes, reversed: edge.a != nodes[nodes.length - 2]),
-          lift: lift + .002,
-        );
-        canvas.drawPath(
-          latest,
-          Paint()
-            ..color = strokeColor.withValues(alpha: .4 * segmentPulse)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 12
-            ..strokeCap = StrokeCap.round
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
-        );
-      }
-    }
-    if (livePointer != null) {
-      final partial = liveStrokePreview(
-        grid: grid,
-        path: model.draft.path,
-        pointer: livePointer!,
-        unproject: (p) => _strokeLocal(camera, plane, p, size, lift + .001),
-      );
-      if (partial.length > 1) {
-        final path = projected(plane, partial, lift: lift + .001);
-        final color = strokeColor;
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = color.withValues(alpha: .25)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 11
-            ..strokeCap = StrokeCap.round
-            ..strokeJoin = StrokeJoin.round
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
-        );
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = color
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 6
-            ..strokeCap = StrokeCap.round
-            ..strokeJoin = StrokeJoin.round,
-        );
-        final tip = camera.projectToScreen(
-          plane.point(partial.last, lift + .001),
-          size,
-        );
-        if (tip != null) canvas.drawCircle(tip, 4, Paint()..color = color);
-      }
-    }
-    canvas.restore();
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _GridPainter oldDelegate) => true;
 }
 
 class _MotifThumbnail extends CustomPainter {

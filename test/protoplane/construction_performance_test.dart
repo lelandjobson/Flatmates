@@ -35,7 +35,7 @@ void main() {
       )!,
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('surface-focus')), findsOneWidget);
+    expect(find.byKey(const ValueKey('surface-focus')), findsNothing);
     for (final tool in ['navigation', 'paper']) {
       if (tool == 'paper') {
         await tester.tap(find.byKey(const ValueKey('construction-paper')));

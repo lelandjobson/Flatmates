@@ -27,6 +27,32 @@ class _SurfaceFocus {
 }
 
 extension _SurfaceView on _ProtoplaneConceptViewState {
+  void _frameOpeningTile() {
+    if (!_opening || viewport.isEmpty) return;
+    final plane = model.planes[model.startingTile]!;
+    final bounds = plane.region.bounds;
+    final center = plane.point(bounds.center);
+    final span = math.max(bounds.width, bounds.height);
+    final distance =
+        span *
+        viewport.height /
+        (2 *
+            math.tan(camera.fovDegrees * math.pi / 360) *
+            viewport.shortestSide *
+            .7);
+    mapCamera.pauseForHandoff();
+    transition.stop();
+    focusZoom.stop();
+    camera.setPosition(center + plane.normal * distance);
+    camera.setTarget(center);
+    camera.setUp(plane.v);
+    camera.orthographicScale =
+        distance * math.tan(camera.fovDegrees * math.pi / 360);
+    _targetCacheKey = null;
+    scene.markNeedsPaint();
+    _updateFocusUi(() {});
+  }
+
   void _paintDoorSwing() {
     for (final room in model.objects.values.where(
       (o) => o.kind == CraftKind.room,
@@ -153,7 +179,7 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     }
     if (scale != 1) {
       final next = offset.length / scale;
-      if (next > frame.distance * 1.35 && !_zoomExitConsumed) {
+      if (scale < 1 && next > frame.distance && !_zoomExitConsumed) {
         _zoomExitConsumed = true;
         _popSurfaceFocus();
         return;
@@ -174,21 +200,8 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
   String? get _workingSurface =>
       _pinnedSurface ??
       (_opening ? model.startingTile : _constructionTarget()?.planeId);
-  Set<ConstructionTool> get _availableSurfaceTools {
-    if (_opening) return const {ConstructionTool.volume};
-    if (_parcelShopping) return const {};
-    if (_selection.length > 1 ||
-        (_surfaceFocus.isNotEmpty && _surfaceFocus.last.inspect)) {
-      return const {};
-    }
-    if (_selection.length == 1 && _selection.single.planes.length != 1) {
-      return const {};
-    }
-    return model.toolsFor(_workingSurface);
-  }
-
   String? get _surfaceContextName {
-    if (_surfaceFocus.isEmpty && _roomZoomLevel == 2) return null;
+    if (_surfaceFocus.isEmpty && _roomZoomLevel == 3) return null;
     if (_surfaceFocus.isNotEmpty && _surfaceFocus.last.picks.length > 1) {
       return '${_surfaceFocus.last.picks.length} selected';
     }
@@ -197,57 +210,32 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     return room?.roomName ?? (room == null ? null : 'Room');
   }
 
-  List<Widget> _selectionControls() => _opening
-      ? const []
-      : [
-          IconButton(
-            key: const ValueKey('surface-select'),
-            tooltip: 'Select',
-            isSelected: _selecting,
-            onPressed: () {
-              _cancelSurfaceGesture();
-              _cancelFocusStroke();
-              _updateFocusUi(() {
-                _selecting = !_selecting;
-                model.constructionTool = null;
-                model.activePlaneId = null;
-              });
-            },
-            icon: const Icon(Icons.select_all, color: Colors.white),
-          ),
-          if (_selecting)
-            IconButton(
-              key: const ValueKey('selection-kind'),
-              tooltip: _selectObjects ? 'Objects' : 'Faces',
-              onPressed: () {
-                _updateFocusUi(() {
-                  _selectObjects = !_selectObjects;
-                  _selection.clear();
-                  _pinnedSurface = null;
-                });
-              },
-              icon: Icon(
-                _selectObjects ? Icons.view_in_ar : Icons.crop_square,
-                color: Colors.white,
-              ),
-            ),
-          if (_selection.isNotEmpty)
-            IconButton(
-              key: const ValueKey('surface-focus'),
-              tooltip: 'Focus',
-              onPressed: _focusSelection,
-              icon: const Icon(Icons.visibility, color: Colors.white),
-            ),
-          if (_surfaceFocus.isNotEmpty)
-            IconButton(
-              key: const ValueKey('surface-back'),
-              tooltip: 'Back',
-              onPressed: _popSurfaceFocus,
-              icon: const Icon(Icons.arrow_back, color: Colors.white),
-            ),
-        ];
+  ({Set<String> surfaces, Set<String> objects}) get _focusedSurfaceContents {
+    final picks = _surfaceFocus.last.picks;
+    final key = Object.hash(
+      Object.hashAll(model.objects.values),
+      Object.hashAll(model.planes.values),
+      Object.hashAll(picks),
+    );
+    if (_surfaceContentsKey != key || _surfaceContents == null) {
+      _surfaceContentsKey = key;
+      _surfaceContents = surfaceAttachments(
+        model,
+        picks.expand((p) => p.planes),
+        objectIds: picks.where((p) => p.object).map((p) => p.id),
+      );
+    }
+    return _surfaceContents!;
+  }
+
   bool _surfaceMeshVisible(String mesh) {
     if (_surfaceFocus.isEmpty) return true;
+    if (_focusedSurfaceContents.objects.any(
+          (id) => mesh == id || mesh.startsWith('$id-'),
+        ) ||
+        _focusedSurfaceContents.surfaces.contains(mesh)) {
+      return true;
+    }
     if (_sharedMeshRooms[mesh] != null &&
         _surfaceFocus.last.picks.any(
           (p) => p.object && _sharedMeshRooms[mesh]!.contains(p.id),
@@ -265,7 +253,12 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
             mesh.contains('-${p.roomFace}-')) {
           return true;
         }
-        if (mesh == id || mesh == p.owner && p.roomFace == null) return true;
+        if (mesh == id ||
+            (p.owner != null &&
+                model.objects[p.owner]?.kind != CraftKind.room &&
+                (mesh == p.owner || mesh.startsWith('${p.owner}-')))) {
+          return true;
+        }
         if (p.owner != null &&
             p.roomFace != null &&
             mesh.startsWith('${p.owner}-${p.roomFace}-')) {
@@ -279,10 +272,40 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     return false;
   }
 
+  double _paperInkOpacity(CraftPlane plane) {
+    if (!_surfaceAllowed(plane) ||
+        plane.normal.dot(camera.position - plane.origin) <= 0) {
+      return 0;
+    }
+    // Landscape meshes are intentionally omitted: their owned surface regions
+    // remain drawable support. Actual paper still follows its mesh visibility.
+    if (model.landscape.terrain.tiles.containsKey(plane.id)) {
+      return model.ownsTerrainTile(plane.id) ? 1 : 0;
+    }
+    var opacity = 0.0;
+    for (final mesh in scene.meshes) {
+      if (!mesh.visible || mesh.id.startsWith('sticker-preview-')) continue;
+      final supports =
+          mesh.id == plane.id ||
+          (plane.owner != null &&
+              model.objects[plane.owner]?.kind != CraftKind.room &&
+              (mesh.id == plane.owner ||
+                  mesh.id.startsWith('${plane.owner}-'))) ||
+          (plane.owner != null &&
+              plane.roomFace != null &&
+              mesh.id.startsWith('${plane.owner}-${plane.roomFace}-')) ||
+          (_sharedMeshRooms[mesh.id]?.contains(plane.roomId) == true &&
+              mesh.id.contains('-${plane.roomFace}-'));
+      if (supports) opacity = math.max(opacity, mesh.material.opacity);
+    }
+    return opacity.clamp(0, 1);
+  }
+
   bool _surfaceAllowed(CraftPlane p) {
     if (_opening) return p.id == model.startingTile;
     if (p.roomFace == 'roof') return false;
     if (_surfaceFocus.isEmpty) return true;
+    if (_focusedSurfaceContents.surfaces.contains(p.id)) return true;
     return _surfaceFocus.last.picks.any(
       (pick) =>
           pick.planes.contains(p.id) ||
@@ -292,7 +315,7 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
 
   Map<String, Path> _visibleSurfacePaths() {
     final key =
-        '${camera.position}/${camera.target}/${camera.up}/$viewport/${Object.hashAll(model.planes.values)}/${_surfaceFocus.map((f) => f.picks.map((p) => p.id).join(",")).join("/")}/$_roomFocus/${_roomReveal.value}';
+        '${camera.position}/${camera.target}/${camera.up}/${camera.projection}/${camera.orthographicScale}/$viewport/${Object.hashAll(model.planes.values)}/${_surfaceFocus.map((f) => f.picks.map((p) => p.id).join(",")).join("/")}/$_roomFocus/${_roomReveal.value}/${_closeReveal.value}/${_drawingGridFade.value}';
     if (_visiblePathsKey == key) return _visiblePathsCache;
     final result = <String, Path>{};
     for (final p in model.planes.values) {
@@ -398,9 +421,50 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     _updateFocusUi(() {});
   }
 
-  void _focusSelection() {
-    if (_selection.isEmpty) return;
-    final picks = List<_SurfacePick>.of(_selection);
+  void _discardSurfaceTap() {
+    _surfaceTapTimer?.cancel();
+    _pendingSurfaceDown = null;
+    _pendingSurfaceUp = null;
+    _surfaceTapId = null;
+  }
+
+  void _flushSurfaceTap() {
+    final down = _pendingSurfaceDown, up = _pendingSurfaceUp;
+    _discardSurfaceTap();
+    if (down == null || up == null || !mounted) return;
+    _toolDown(down);
+    _toolUp(up);
+  }
+
+  void _surfaceTap(PointerDownEvent down, PointerUpEvent up) {
+    final target = _resolveConstructionTarget(aim: up.localPosition);
+    final previous = _pendingSurfaceUp;
+    if (target != null &&
+        previous != null &&
+        up.timeStamp - previous.timeStamp <=
+            const Duration(milliseconds: 330) &&
+        target.planeId == _surfaceTapId &&
+        (up.localPosition - previous.localPosition).distance < 30) {
+      _discardSurfaceTap();
+      _backgroundTapTimer?.cancel();
+      _focusSelection([
+        _SurfacePick(target.planeId, [target.planeId], false),
+      ]);
+      return;
+    }
+    _flushSurfaceTap();
+    _pendingSurfaceDown = down;
+    _pendingSurfaceUp = up;
+    _surfaceTapId = target?.planeId;
+    // Commit a single tap only after the focus gesture can no longer claim it.
+    _surfaceTapTimer = Timer(
+      const Duration(milliseconds: 330),
+      _flushSurfaceTap,
+    );
+  }
+
+  void _focusSelection(List<_SurfacePick> picks) {
+    if (picks.isEmpty) return;
     if (_surfaceFocus.isNotEmpty &&
         _surfaceFocus.last.picks.map((p) => p.id).join('|') ==
             picks.map((p) => p.id).join('|')) {
@@ -443,10 +507,19 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     );
     _cancelSurfaceGesture();
     _cancelFocusStroke();
-    model.constructionTool = null;
-    model.activePlaneId = null;
     _roomFocus = null;
     _pinnedSurface = planes.length == 1 ? planes.single.id : null;
+    if (model.constructionTool == null && _pinnedSurface != null) {
+      final tools = model.toolsFor(_pinnedSurface!);
+      if (tools.isNotEmpty) {
+        model.constructionTool = tools.contains(ConstructionTool.pencil)
+            ? ConstructionTool.pencil
+            : tools.first;
+      }
+    }
+    model.activePlaneId = model.constructionTool == null
+        ? null
+        : _pinnedSurface;
     _selecting = false;
     final direction = inspect
         ? (camera.position - camera.target).normalized()
@@ -497,6 +570,7 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
   void _popSurfaceFocus() {
     if (_surfaceFocus.isEmpty) return;
     final frame = _surfaceFocus.removeLast();
+    _pendingPaper = null;
     _cancelSurfaceGesture();
     _cancelFocusStroke();
     _selection
@@ -507,19 +581,23 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     _pinnedSurface = model.planes.containsKey(frame.pinned)
         ? frame.pinned
         : null;
-    model.constructionTool = model.toolsFor(_pinnedSurface).contains(frame.tool)
-        ? frame.tool
-        : null;
     model.activePlaneId = model.constructionTool == null
         ? null
         : _pinnedSurface;
     _roomFocus = frame.room;
     final current = _Pose(camera);
     if (_surfaceFocus.isEmpty) {
+      model.constructionTool = null;
+      model.activePlaneId = null;
+      _pinnedSurface = null;
+      _selection.clear();
+      _selecting = false;
+      _constructionEvaluation = null;
+      _constructionPreviewKey = null;
       mapCamera.restorePose(
         lookAt: frame.before.target,
         distance: (frame.before.position - frame.before.target).length,
-        yaw: math.pi / 2,
+        yaw: -3 * math.pi / 4 + mapCamera.yawOffset,
       );
     }
     camera.setPosition(current.position);
@@ -550,7 +628,6 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     if (_pinnedSurface != null &&
         model.constructionTool != null &&
         !model.toolsFor(_pinnedSurface).contains(model.constructionTool)) {
-      model.constructionTool = null;
       model.activePlaneId = null;
       _cancelSurfaceGesture();
     }
@@ -562,10 +639,10 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
         _roomReveal.value = 0;
         mapCamera.restorePose(
           lookAt: Vector3(.5, 0, -.5),
-          distance: 2.5,
-          yaw: math.pi / 2,
+          distance: 4,
+          yaw: -3 * math.pi / 4 + mapCamera.yawOffset,
         );
-        camera.setUp(Vector3(0, 0, -1));
+        if (!devSettings.orthographicView) camera.setUp(Vector3(0, 0, -1));
       }
       model.constructionTool = ConstructionTool.volume;
       model.activePlaneId = model.startingTile;
@@ -586,7 +663,7 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     if (_surfaceFocus.isEmpty) return false;
     final d = (camera.position - camera.target).length;
     final next = d * math.exp(event.scrollDelta.dy * .002);
-    if (next > _surfaceFocus.last.distance * 1.35) {
+    if (event.scrollDelta.dy > 0 && next > _surfaceFocus.last.distance) {
       _zoomExitConsumed = true;
       _popSurfaceFocus();
       _zoomExitTimer?.cancel();
@@ -698,7 +775,12 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     // by existing walls. Volume validation still rejects occupied regions.
     var distance = 24.0;
     Offset? best;
-    for (final node in grid.nodes) {
+    for (final (index, node) in grid.nodes.indexed) {
+      if (devSettings.drawingMode == DrawingMode.gridStick &&
+          _surfacePath.isNotEmpty) {
+        final last = grid.nodes.indexWhere((n) => near(n, _surfacePath.last));
+        if (index != last && grid.connection(last, index) == null) continue;
+      }
       final at = camera.projectToScreen(
         surface.frame.point(node, .009),
         viewport,
@@ -785,6 +867,15 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     return true;
   }
 
+  void _finishVolumeCreation({required bool opening}) {
+    final room = model.objects.values.last;
+    model.constructionTool = null;
+    model.activePlaneId = null;
+    _roomZoomLevel = 1;
+    _roomZoomConsumed = false;
+    _frameRoom(room, animate: !opening);
+  }
+
   bool _surfaceUp(PointerUpEvent e) {
     if (!_drawingFocused &&
         _surfaceFocus.isNotEmpty &&
@@ -845,12 +936,7 @@ extension _SurfaceView on _ProtoplaneConceptViewState {
     }
     if (applied) {
       if (tool == ConstructionTool.volume) {
-        final room = model.objects.values.last;
-        model.constructionTool = null;
-        model.activePlaneId = null;
-        _roomZoomLevel = 0;
-        _roomZoomConsumed = false;
-        _frameRoom(room, animate: !opening);
+        _finishVolumeCreation(opening: opening);
       }
     } else if (path.isNotEmpty) {
       _fadingSurfacePath = path;
@@ -880,18 +966,102 @@ class _SurfaceGesturePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = state;
-    for (final path in s._selectedPaths.values) {
-      canvas.drawPath(
-        path,
-        Paint()..color = Colors.lightBlueAccent.withValues(alpha: .18),
+    final surfaces = {
+      ...s._surfaceHoverOpacities,
+      if (s._opening) s.model.startingTile: 1.0,
+      if (s._surfaceFocus.isNotEmpty && s.model.constructionTool != null)
+        for (final pick in s._surfaceFocus.last.picks)
+          for (final id in pick.planes) id: 1.0,
+      if (s._drawingGridSurface != null && s._drawingGridFade.value > 0)
+        s._drawingGridSurface!: 1.0,
+    };
+    for (final entry in surfaces.entries) {
+      if (entry.value <= 0) continue;
+      final surface = s.model.drawingSurfaceFor(entry.key);
+      if (surface == null) continue;
+      Offset? project(Offset p) =>
+          s.camera.projectToScreen(surface.frame.point(p, .009), size);
+      final mask = drawingOcclusion(s.scene, s.camera, size, surface.frame);
+      canvas.save();
+      canvas.clipPath(
+        Path.combine(
+          PathOperation.difference,
+          Path()..addRect(Offset.zero & size),
+          mask,
+        ),
       );
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = Colors.lightBlueAccent
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
-      );
+      for (final region
+          in s._opening
+              ? s.model.surfaceRegions(s.model.planes[s.model.startingTile]!)
+              : surface.regions) {
+        for (final ring in region.rings) {
+          final points = ring.map(project).toList();
+          if (points.any((p) => p == null)) continue;
+          canvas.drawPath(
+            Path()..addPolygon(points.cast<Offset>(), true),
+            Paint()
+              ..color = Colors.white.withValues(alpha: entry.value)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2,
+          );
+        }
+      }
+      final grid =
+          entry.key == s._drawingGridSurface &&
+              s._drawingGrid != null &&
+              s._drawingGridFade.value > 0
+          ? s._drawingGrid!
+          : (entry.key == s.model.activePlaneId && s._drawingFocused
+                ? s.model.focusDrawingGrid!
+                : s.model.surfaceGrid(entry.key));
+      if (entry.key == s._drawingGridSurface && s._drawingGridFade.value > 0) {
+        for (final edge in grid.edges) {
+          final points = edge.points(grid.nodes).map(project).toList();
+          if (points.any((p) => p == null)) continue;
+          final path = Path()..addPolygon(points.cast<Offset>(), false);
+          canvas.drawPath(
+            path,
+            Paint()
+              ..color = Colors.white.withValues(
+                alpha: .25 * s._drawingGridFade.value,
+              )
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2.5,
+          );
+          canvas.drawPath(
+            path,
+            Paint()
+              ..color = const Color(
+                0xff252525,
+              ).withValues(alpha: .3 * s._drawingGridFade.value)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1,
+          );
+        }
+      }
+      // The locked opening also shows its four pips before any interaction.
+      final focusedGrid =
+          (s._opening && entry.key == s.model.startingTile) ||
+          (s._surfaceFocus.isNotEmpty &&
+              s.model.constructionTool != null &&
+              s._surfaceFocus.last.picks.any(
+                (pick) => pick.planes.contains(entry.key),
+              ));
+      if (focusedGrid ||
+          (entry.key == s._drawingGridSurface &&
+              s._drawingGridFade.value > 0)) {
+        for (final node in grid.nodes) {
+          if (!surface.regions.any((r) => r.contains(node))) continue;
+          final p = project(node);
+          if (p == null) continue;
+          s.devSettings.strokeUi.paintPip(
+            canvas,
+            p,
+            opacity: focusedGrid ? 1 : s._drawingGridFade.value,
+          );
+        }
+      }
+      canvas.restore();
     }
     if (s._marqueeStart != null && s._marqueeEnd != null) {
       AsmrMarqueePainter(
@@ -910,17 +1080,6 @@ class _SurfaceGesturePainter extends CustomPainter {
     final surface = s.model.drawingSurfaceFor(id)!;
     Offset? project(Offset p) =>
         s.camera.projectToScreen(surface.frame.point(p, .009), size);
-    final mask = drawingOcclusion(s.scene, s.camera, size, surface.frame);
-    for (final node in s.model.surfaceGrid(id).nodes) {
-      final p = project(node);
-      if (p == null ||
-          (s.model.constructionTool != ConstructionTool.volume &&
-              mask.contains(p))) {
-        continue;
-      }
-      canvas.drawCircle(p, 5, Paint()..color = const Color(0xffece8dd));
-      canvas.drawCircle(p, 2.5, Paint()..color = const Color(0xff333333));
-    }
     final tip = s._surfaceLiveScreen == null
         ? null
         : _strokeLocal(
@@ -930,13 +1089,28 @@ class _SurfaceGesturePainter extends CustomPainter {
             size,
             .009,
           );
+    final grid = s.model.surfaceGrid(id);
+    final partial = s._surfacePath.isEmpty || s._surfaceLiveScreen == null
+        ? <Offset>[]
+        : s.devSettings.drawingMode == DrawingMode.gridStick
+        ? gridStickPreview(
+            grid: grid,
+            path: s._surfacePath
+                .map((p) => grid.nodes.indexWhere((n) => near(n, p)))
+                .toList(),
+            pointer: s._surfaceLiveScreen!,
+            project: project,
+            allowBacktracking: true,
+          )
+        : tip == null
+        ? <Offset>[]
+        : [s._surfacePath.last, tip];
     final points = s._surfacePath.isNotEmpty
         ? [
             ...s._surfacePath,
-            if (tip != null &&
-                !(s._surfacePath.length > 2 &&
-                    near(s._surfacePath.first, s._surfacePath.last)))
-              tip,
+            if (!(s._surfacePath.length > 2 &&
+                near(s._surfacePath.first, s._surfacePath.last)))
+              ...partial.skip(1),
           ]
         : s._fadingSurfacePath;
     for (var i = 1; i < points.length; i++) {

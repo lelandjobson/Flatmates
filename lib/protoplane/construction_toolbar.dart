@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/gestures.dart';
+import 'paper_swatch_picker.dart';
+export 'construction_material_wheel.dart';
 import 'construction.dart';
+import 'stroke_preview.dart';
 
 class ConstructionToolbar extends StatelessWidget {
   const ConstructionToolbar({
@@ -10,16 +12,18 @@ class ConstructionToolbar extends StatelessWidget {
     required this.paper,
     required this.onPaper,
     this.entityName,
+    this.paperOrder = ConstructionPaper.values,
     this.stock,
     this.price,
     this.onBuy,
-    this.available = const {...ConstructionTool.values},
-    this.selectionControls = const [],
+    this.drawingMode = DrawingMode.gridStick,
+    this.onDrawingMode,
   });
-  final Set<ConstructionTool> available;
-  final List<Widget> selectionControls;
+  final DrawingMode drawingMode;
+  final ValueChanged<DrawingMode>? onDrawingMode;
   final ConstructionTool? selected;
   final ValueChanged<ConstructionTool> onSelect;
+  final List<ConstructionPaper> paperOrder;
   final ConstructionPaper paper;
   final ValueChanged<ConstructionPaper> onPaper;
   final String? entityName;
@@ -61,7 +65,8 @@ class ConstructionToolbar extends StatelessWidget {
             ? Padding(
                 key: const ValueKey('paper-palette'),
                 padding: const EdgeInsets.only(bottom: 6),
-                child: ConstructionMaterialWheel(
+                child: PaperSwatchPicker(
+                  papers: paperOrder,
                   selected: paper,
                   onSelected: onPaper,
                   stock: stock,
@@ -78,12 +83,26 @@ class ConstructionToolbar extends StatelessWidget {
           alignment: WrapAlignment.center,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            ...selectionControls,
-            for (final tool in ConstructionTool.values.where(
-              available.contains,
-            ))
+            if (onDrawingMode != null)
+              PopupMenuButton<DrawingMode>(
+                key: const ValueKey('drawing-mode'),
+                tooltip: drawingMode.label,
+                initialValue: drawingMode,
+                onSelected: onDrawingMode,
+                icon: Icon(
+                  drawingMode == DrawingMode.gridStick
+                      ? Icons.grid_4x4
+                      : Icons.polyline,
+                  color: Colors.white,
+                ),
+                itemBuilder: (_) => [
+                  for (final mode in DrawingMode.values)
+                    PopupMenuItem(value: mode, child: Text(mode.label)),
+                ],
+              ),
+            for (final tool in ConstructionTool.values)
               Padding(
-                padding: const EdgeInsets.all(6),
+                padding: const EdgeInsets.all(2),
                 child: IconButton(
                   key: ValueKey('construction-${tool.name}'),
                   tooltip: switch (tool) {
@@ -119,223 +138,3 @@ class ConstructionToolbar extends StatelessWidget {
 }
 
 /// Five visible slots; short material lists have finite ends.
-class ConstructionMaterialWheel extends StatefulWidget {
-  const ConstructionMaterialWheel({
-    super.key,
-    required this.selected,
-    required this.onSelected,
-    this.stock,
-    this.price,
-    this.onBuy,
-  });
-  final ConstructionPaper selected;
-  final ValueChanged<ConstructionPaper> onSelected;
-  final int? stock, price;
-  final VoidCallback? onBuy;
-  @override
-  State<ConstructionMaterialWheel> createState() =>
-      _ConstructionMaterialWheelState();
-}
-
-class _ConstructionMaterialWheelState extends State<ConstructionMaterialWheel> {
-  bool get wraps => ConstructionPaper.values.length >= 5;
-  late final controller = FixedExtentScrollController(
-    initialItem:
-        (wraps ? ConstructionPaper.values.length * 1000 : 0) +
-        widget.selected.index,
-  );
-  int itemFor(ConstructionPaper paper) {
-    if (!wraps) return paper.index;
-    final count = ConstructionPaper.values.length;
-    final current = controller.selectedItem;
-    var delta = (paper.index - current % count) % count;
-    if (delta > count / 2) delta -= count;
-    return current + delta;
-  }
-
-  @override
-  void didUpdateWidget(ConstructionMaterialWheel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (controller.hasClients &&
-        controller.selectedItem % ConstructionPaper.values.length !=
-            widget.selected.index) {
-      controller.jumpToItem(itemFor(widget.selected));
-    }
-  }
-
-  void centerItem(int index) {
-    if (!wraps) index = index.clamp(0, ConstructionPaper.values.length - 1);
-    if (MediaQuery.disableAnimationsOf(context)) {
-      controller.jumpToItem(index);
-    } else {
-      controller.animateToItem(
-        index,
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOut,
-      );
-    }
-  }
-
-  void cycle(int direction) => centerItem(controller.selectedItem + direction);
-  ListWheelChildDelegate materialDelegate(double width) {
-    final children = [
-      for (final paper in ConstructionPaper.values)
-        RotatedBox(
-          quarterTurns: 1,
-          child: GestureDetector(
-            key: ValueKey('paper-material-${paper.name}'),
-            behavior: HitTestBehavior.opaque,
-            onTap: () => centerItem(itemFor(paper)),
-            child: Center(
-              child: Container(
-                width: width / 5 - 12,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: paper.material.base,
-                  borderRadius: BorderRadius.circular(3),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Colors.black38,
-                      blurRadius: 4,
-                      offset: Offset(0, 3),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-    ];
-    return wraps
-        ? ListWheelChildLoopingListDelegate(children: children)
-        : ListWheelChildListDelegate(children: children);
-  }
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Material(
-    color: const Color(0xdd202020),
-    borderRadius: BorderRadius.circular(14),
-    child: SizedBox(
-      height: 64,
-      child: Column(
-        children: [
-          SizedBox(
-            height: 24,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    widget.selected == ConstructionPaper.building
-                        ? 'Building'
-                        : 'Cloth',
-                    key: const ValueKey('paper-material-name'),
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
-                  ),
-                  if (widget.stock != null) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      '${widget.stock} units',
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    InkWell(
-                      key: const ValueKey('buy-paper'),
-                      onTap: widget.onBuy,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 4,
-                        ),
-                        child: Text(
-                          '+16 / ${widget.price} coins',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) => Semantics(
-                label: 'Paper material',
-                value: widget.selected == ConstructionPaper.building
-                    ? 'Building'
-                    : 'Cloth',
-                increasedValue: widget.selected == ConstructionPaper.building
-                    ? 'Cloth'
-                    : 'Building',
-                decreasedValue: widget.selected == ConstructionPaper.building
-                    ? 'Cloth'
-                    : 'Building',
-                onIncrease:
-                    wraps ||
-                        widget.selected.index <
-                            ConstructionPaper.values.length - 1
-                    ? () => cycle(1)
-                    : null,
-                onDecrease: wraps || widget.selected.index > 0
-                    ? () => cycle(-1)
-                    : null,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    RotatedBox(
-                      quarterTurns: 3,
-                      child: ListWheelScrollView.useDelegate(
-                        key: const ValueKey('paper-material-wheel'),
-                        controller: controller,
-                        itemExtent: constraints.maxWidth / 5,
-                        diameterRatio: 100,
-                        perspective: .001,
-                        useMagnifier: true,
-                        magnification: 1.1,
-                        overAndUnderCenterOpacity: .38,
-                        physics: const FixedExtentScrollPhysics(),
-                        scrollBehavior: const MaterialScrollBehavior().copyWith(
-                          dragDevices: PointerDeviceKind.values.toSet(),
-                          scrollbars: false,
-                        ),
-                        onSelectedItemChanged: (index) => widget.onSelected(
-                          ConstructionPaper.values[index %
-                              ConstructionPaper.values.length],
-                        ),
-                        childDelegate: materialDelegate(constraints.maxWidth),
-                      ),
-                    ),
-                    IgnorePointer(
-                      child: Container(
-                        width: constraints.maxWidth / 5,
-                        height: 38,
-                        decoration: BoxDecoration(
-                          border: Border.all(color: Colors.white38),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}

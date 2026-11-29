@@ -51,6 +51,14 @@ List<RoomPanel> _buildRoomPanels(CraftObject room, CraftPlane source) {
       [room.region],
     ),
   ];
+  for (var i = 0; i < result.length; i++) {
+    final panel = result[i];
+    var pieces = panel.regions;
+    for (final opening in room.openings.where((o) => o.wall == panel.key)) {
+      pieces = pieces.expand((r) => r.subtract(opening.region)).toList();
+    }
+    result[i] = RoomPanel(panel.key, panel.frame, pieces);
+  }
   for (final (ringIndex, raw) in room.region.rings.indexed) {
     final ring = simplifyRing(raw);
     final area = edges(

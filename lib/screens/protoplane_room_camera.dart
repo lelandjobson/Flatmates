@@ -2,7 +2,8 @@ part of 'protoplane_concept_view.dart';
 
 extension _RoomCamera on _ProtoplaneConceptViewState {
   void _scheduleRoomFrame({bool force = false}) {
-    if (_opening ||
+    if (loading ||
+        _opening ||
         viewport.isEmpty ||
         _surfaceFocus.isNotEmpty ||
         (!force && _currentRoom != null) ||
@@ -23,45 +24,16 @@ extension _RoomCamera on _ProtoplaneConceptViewState {
   }
 
   void _frameRoom(CraftObject room, {bool animate = true}) {
+    transition.stop();
+    focusZoom.stop();
+    worldPose = null;
+    from = to = null;
     _surfaceTransition.stop();
     _surfaceFocus.clear();
     _isolateNavigation = false;
     _currentRoom = room.id;
-    final neighbors = {room.id};
-    if (_roomZoomLevel == 1) {
-      for (final wall in model.walls.where(
-        (w) => w.shared && w.sides.any((s) => s.room == room.id),
-      )) {
-        neighbors.addAll(wall.sides.map((s) => s.room));
-      }
-    }
-    final points = [
-      for (final id in neighbors)
-        for (final p in model.objects[id]!.region.outer)
-          model.objectPlane(model.objects[id]!).point(p),
-    ];
-    final xs = points.map((p) => p.x), zs = points.map((p) => p.z);
-    final bounds = Rect.fromLTRB(
-      xs.reduce(math.min),
-      zs.reduce(math.min),
-      xs.reduce(math.max),
-      zs.reduce(math.max),
-    );
-    final center = Vector3(bounds.center.dx, points.first.y, bounds.center.dy);
-    final usable = Size(
-      math.max(100, viewport.width - 48),
-      math.max(100, viewport.height - 190),
-    );
-    final tan = math.tan(camera.fovDegrees * math.pi / 360);
-    final distance = _roomZoomLevel == 2
-        ? (devSettings.parcelZoomNear + devSettings.parcelZoomFar) / 2
-        : 1 +
-              math.max(
-                    bounds.width * viewport.height / (2 * tan * usable.width),
-                    bounds.height * viewport.height / (2 * tan * usable.height),
-                  ) *
-                  1.12 *
-                  (_roomZoomLevel == 1 ? 1.4 : 1);
+    final center = model.objectPlane(room).point(room.region.bounds.center);
+    final distance = _roomZoomDistance(room, _roomZoomLevel);
     _cancelSurfaceGesture();
     _cancelFocusStroke();
     model.constructionTool = null;
@@ -72,6 +44,7 @@ extension _RoomCamera on _ProtoplaneConceptViewState {
     _pinnedSurface = null;
     _roomFocus = null;
     _roomReveal.value = 0;
+    _setCloseReveal();
     camera.setUp(Vector3(0, 0, -1));
     if (animate && !MediaQuery.disableAnimationsOf(context)) {
       mapCamera.animateLookAt(center);
@@ -80,7 +53,7 @@ extension _RoomCamera on _ProtoplaneConceptViewState {
       mapCamera.restorePose(
         lookAt: center,
         distance: distance,
-        yaw: math.pi / 2,
+        yaw: mapCamera.yaw,
       );
     }
     _constructionPreviewKey = null;
@@ -89,59 +62,86 @@ extension _RoomCamera on _ProtoplaneConceptViewState {
     _updateFocusUi(() {});
   }
 
+  double _roomZoomDistance(CraftObject room, int level) {
+    final frame = model.objectPlane(room);
+    final right = camera.right;
+    final up = right.cross(camera.forward).normalized();
+    final points = room.region.outer.map(frame.point).toList();
+    final xs = points.map((p) => p.dot(right));
+    final ys = points.map((p) => p.dot(up));
+    final span = math.max(
+      xs.reduce(math.max) - xs.reduce(math.min),
+      ys.reduce(math.max) - ys.reduce(math.min),
+    );
+    final medium =
+        span *
+        viewport.height /
+        (2 *
+            math.tan(camera.fovDegrees * math.pi / 360) *
+            viewport.shortestSide *
+            .75);
+    final outer = math.max(
+      medium * 2,
+      (devSettings.parcelZoomNear + devSettings.parcelZoomFar) / 2,
+    );
+    return switch (level) {
+      0 => medium / 2,
+      1 => medium,
+      2 => medium + (outer - medium) / 3,
+      _ => outer,
+    };
+  }
+
+  void _setCloseReveal() {
+    if (_roomZoomLevel == 0) {
+      _closeReveal.forward();
+    } else {
+      _closeReveal.reverse();
+    }
+  }
+
   void _stepRoomZoom(double scale) {
     if (_roomZoomConsumed || _surfaceFocus.isNotEmpty || _currentRoom == null) {
       return;
     }
     if (scale > .85 && scale < 1.18) return;
-    final next = (_roomZoomLevel + (scale < 1 ? 1 : -1)).clamp(0, 2);
+    final next = (_roomZoomLevel + (scale < 1 ? 1 : -1)).clamp(0, 3);
     _roomZoomConsumed = true;
     if (next == _roomZoomLevel) return;
     _roomZoomLevel = next;
-    _frameRoom(model.objects[_currentRoom]!);
+    _setCloseReveal();
+    // Zoom around the current reticle; framing a room is a separate action.
+    mapCamera.animateDistance(
+      _roomZoomDistance(model.objects[_currentRoom]!, next),
+    );
+    _refreshScene();
+    _updateFocusUi(() {});
   }
 
-  void _swipeRoom(Offset swipe) {
-    if (_roomZoomConsumed ||
-        _surfaceFocus.isNotEmpty ||
-        _currentRoom == null ||
-        swipe.distance < 1) {
-      return;
+  void _rotateIsometric(bool clockwise) {
+    _discardSurfaceTap();
+    _deferredSurfaceDown = null;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      mapCamera.restorePose(
+        lookAt: mapCamera.lookAt,
+        distance: mapCamera.distance,
+        yaw: mapLookNextCornerYaw(
+          mapCamera.yaw,
+          clockwise ? -1 : 1,
+          rest: mapCamera.cornerYaw,
+        ),
+      );
+    } else if (clockwise) {
+      mapCamera.rotateClockwise();
+    } else {
+      mapCamera.rotateCounterClockwise();
     }
-    if (_roomZoomLevel == 2) {
-      _roomZoomConsumed = true;
-      final step = model.parcels.size.toDouble();
-      final shift = swipe.dx.abs() > swipe.dy.abs()
-          ? Vector3(-swipe.dx.sign * step, 0, 0)
-          : Vector3(0, 0, -swipe.dy.sign * step);
-      mapCamera.animateLookAt(camera.target + shift);
-      return;
-    }
-    final current = model.objects[_currentRoom]!;
-    final origin = model
-        .objectPlane(current)
-        .point(current.region.bounds.center);
-    final right = camera.forward.cross(camera.up).normalized();
-    final direction = (right * (-swipe.dx) + camera.up * swipe.dy).normalized();
-    final candidates = <String>{};
-    for (final wall in model.walls.where(
-      (w) => w.shared && w.sides.any((s) => s.room == current.id),
-    )) {
-      candidates.addAll(wall.sides.map((s) => s.room));
-    }
-    CraftObject? best;
-    var score = .5;
-    for (final id in candidates.where((id) => id != current.id)) {
-      final room = model.objects[id]!;
-      final delta =
-          model.objectPlane(room).point(room.region.bounds.center) - origin;
-      final dot = delta.normalized().dot(direction);
-      if (dot > score) {
-        score = dot;
-        best = room;
-      }
-    }
+  }
+
+  void _rotateCorner(Offset swipe) {
+    if (_roomZoomConsumed || swipe.distance < 1) return;
     _roomZoomConsumed = true;
-    if (best != null) _frameRoom(best);
+    final delta = swipe.dx.abs() >= swipe.dy.abs() ? swipe.dx : swipe.dy;
+    _rotateIsometric(delta > 0);
   }
 }

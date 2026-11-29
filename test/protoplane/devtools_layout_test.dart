@@ -49,7 +49,7 @@ void main() {
         expect(rect.height, lessThanOrEqualTo(460));
         expect(rect.left, greaterThanOrEqualTo(20));
         expect(rect.right, lessThanOrEqualTo(size.width - 20));
-        for (final tab in ['Lighting', 'Camera', 'Style', 'Crafting']) {
+        for (final tab in ['Lighting', 'Camera', 'Style', 'Crafting', 'UI']) {
           await tester.ensureVisible(find.text(tab));
           await tester.tap(find.text(tab));
           await tester.pumpAndSettle();

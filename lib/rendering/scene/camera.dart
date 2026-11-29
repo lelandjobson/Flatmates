@@ -152,11 +152,8 @@ class Camera extends Transformable {
     final minY = margin;
     final maxX = math.max(margin, viewport.width - margin);
     final maxY = math.max(margin, viewport.height - margin);
-    final onScreen = !behind &&
-        sx >= minX &&
-        sx <= maxX &&
-        sy >= minY &&
-        sy <= maxY;
+    final onScreen =
+        !behind && sx >= minX && sx <= maxX && sy >= minY && sy <= maxY;
     if (!onScreen) {
       sx = sx.clamp(minX, maxX);
       sy = sy.clamp(minY, maxY);
@@ -182,7 +179,12 @@ class Camera extends Transformable {
     final direction = farPoint - nearPoint;
     if (direction.length2 < 1e-12) return null;
     direction.normalize();
-    return CameraRay(origin: Vector3.copy(position), direction: direction);
+    return CameraRay(
+      origin: projection == ProjectionType.orthographic
+          ? nearPoint
+          : Vector3.copy(position),
+      direction: direction,
+    );
   }
 
   /// Intersect [unprojectRay] with the Y = 0 ground plane.
