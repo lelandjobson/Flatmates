@@ -29,6 +29,7 @@ import '../screens/test_3d_map_view.dart';
 import '../screens/flatgram_view.dart';
 import '../screens/tilewalk_view.dart';
 import '../screens/line_puzzle_view.dart';
+import '../screens/pipeline_crafting_view.dart';
 
 /// Swap between '/dev-routes' and '/' to start at the dev menu or title screen.
 const kInitialLocation = '/dev-routes';
@@ -36,6 +37,11 @@ const kInitialLocation = '/dev-routes';
 final router = GoRouter(
   initialLocation: kInitialLocation,
   routes: [
+    GoRoute(
+      path: '/pipeline-crafting',
+      name: 'pipeline_crafting',
+      builder: (context, state) => const PipelineCraftingView(),
+    ),
     GoRoute(
       path: '/dev-routes',
       name: 'dev_routes',

@@ -9,8 +9,11 @@ PapercutSheet? applyPapercutCut(
   PapercutSheet sheet,
   List<Offset> stroke, {
   bool recordStroke = true,
+  double minPieceArea = 1,
+  double pointTolerance = 0.2,
+  bool includePreviousCuts = false,
 }) {
-  final cleaned = _cleanStroke(stroke);
+  final cleaned = _cleanStroke(stroke, minDistance: pointTolerance);
   if (cleaned.length < 2) return null;
 
   final nextPieces = <PapercutPiece>[];
@@ -23,7 +26,12 @@ PapercutSheet? applyPapercutCut(
       continue;
     }
     hit = true;
-    final faces = _solidFaces(piece, clipped);
+    final faces = _solidFaces(piece, [
+      if (includePreviousCuts)
+        for (final previous in sheet.cutStrokes)
+          ..._clipStroke(previous, piece),
+      ...clipped,
+    ], minArea: minPieceArea);
     if (faces.length <= 1) {
       nextPieces.add(piece);
       continue;
@@ -124,10 +132,10 @@ PapercutSheet? applyPapercutCrease(
   return sheet.copyWith(creases: [...sheet.creases, crease]);
 }
 
-List<Offset> _cleanStroke(List<Offset> stroke) {
+List<Offset> _cleanStroke(List<Offset> stroke, {double minDistance = 0.2}) {
   final cleaned = <Offset>[];
   for (final point in stroke) {
-    if (cleaned.isEmpty || (cleaned.last - point).distance > 0.2) {
+    if (cleaned.isEmpty || (cleaned.last - point).distance > minDistance) {
       cleaned.add(point);
     }
   }

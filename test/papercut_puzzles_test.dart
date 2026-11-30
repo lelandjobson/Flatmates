@@ -35,7 +35,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('dev menu', () {
-    test('keeps every route and lists only papercut puzzles', () {
+    test('keeps gameplay routes and registers the crafting development routes', () {
       final names = router.configuration.routes
           .whereType<GoRoute>()
           .map((route) => route.name)
@@ -45,14 +45,20 @@ void main() {
         containsAll(['gameview', 'legacy_crafting', 'papercut_puzzles']),
       );
       expect(kDevMenuRouteNames, {
+        'pipeline_crafting',
+        'flatgram',
+        'tilewalk',
+        'line_puzzle',
         'papercut_puzzles',
         'craft_editor',
+        'blueprint_examination',
         'grid_puzzles',
         'dynamic_grid_puzzles',
         'mixed_crafting_view',
         'puzzle_editor',
         'tool_animations',
       });
+      expect(names, containsAll(kDevMenuRouteNames));
     });
   });
 

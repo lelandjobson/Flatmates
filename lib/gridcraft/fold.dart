@@ -573,6 +573,9 @@ PapercutSheet? foldSheet({
   List<List<Offset>> blueprintPieces = const [],
   Offset cutShift = Offset.zero,
   String? pieceId,
+  double minPieceArea = 1,
+  double pointTolerance = 0.2,
+  bool includePreviousCuts = false,
 }) {
   if (facing == FoldFacing.unfolded) return null;
   final side = sideOfLine(flapPoint, spanA, spanB);
@@ -599,6 +602,9 @@ PapercutSheet? foldSheet({
     [spanA + shift, spanB + shift],
     recordStroke: false,
     onlyPieceId: pieceId,
+    minPieceArea: minPieceArea,
+    pointTolerance: pointTolerance,
+    includePreviousCuts: includePreviousCuts,
   );
   if (split == null) return null;
   final next = split;
@@ -1635,6 +1641,9 @@ PapercutSheet? cutThroughFolds(
   List<List<Offset>> blueprintPieces = const [],
   bool recordStroke = true,
   String? onlyPieceId,
+  double minPieceArea = 1,
+  double pointTolerance = 0.2,
+  bool includePreviousCuts = false,
 }) {
   if (visualStroke.length < 2) return null;
   final targets = <String>[
@@ -1654,7 +1663,8 @@ PapercutSheet? cutThroughFolds(
     for (final chain in chains) {
       final next = thickCut > 0
           ? _thickCutOne(current, id, chain, thickCut, blueprintPieces)
-          : _cutOne(current, id, chain);
+          : _cutOne(current, id, chain, minPieceArea: minPieceArea,
+              pointTolerance: pointTolerance, includePreviousCuts: includePreviousCuts);
       if (next == null) continue;
       any = true;
       current = next;
@@ -1787,13 +1797,19 @@ List<List<Offset>> _modelChains(
 PapercutSheet? _cutOne(
   PapercutSheet sheet,
   String id,
-  List<Offset> modelStroke,
-) {
+  List<Offset> modelStroke, {
+  double minPieceArea = 1,
+  double pointTolerance = 0.2,
+  bool includePreviousCuts = false,
+}) {
   final index = sheet.pieces.indexWhere((piece) => piece.id == id);
   if (index < 0) return null;
   final piece = sheet.pieces[index];
-  final alone = PapercutSheet(pieces: [piece], nextPieceId: sheet.nextPieceId);
-  final cut = applyPapercutCut(alone, modelStroke, recordStroke: false);
+  final alone = PapercutSheet(pieces: [piece], nextPieceId: sheet.nextPieceId,
+    cutStrokes: sheet.cutStrokes);
+  final cut = applyPapercutCut(alone, modelStroke, recordStroke: false,
+    minPieceArea: minPieceArea, pointTolerance: pointTolerance,
+    includePreviousCuts: includePreviousCuts);
   if (cut == null) return null;
   if (cut.pieces.length == 1 && cut.pieces.single.id == piece.id) return sheet;
   final pieces = [...sheet.pieces]..removeAt(index);

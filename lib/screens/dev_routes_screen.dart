@@ -6,6 +6,7 @@ import '../ui/fm_screen.dart';
 
 /// Route names listed in the dev menu. Every other [GoRoute] stays registered.
 const kDevMenuRouteNames = {
+  'pipeline_crafting',
   'flatgram',
   'tilewalk',
   'line_puzzle',
