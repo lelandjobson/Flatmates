@@ -35,23 +35,27 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('dev menu', () {
-    test('keeps supported routes and lists the protoplane view', () {
-      final names = router.configuration.routes
-          .whereType<GoRoute>()
-          .map((route) => route.name)
-          .toSet();
-      expect(
-        names,
-        containsAll([
-          'protoplane_concept',
-          'legacy_crafting',
-          'papercut_puzzles',
-          'craft_room',
-        ]),
-      );
-      expect(names, isNot(contains('gameview')));
-      expect(kDevMenuRouteNames, {'protoplane_concept'});
-    });
+    test(
+      'keeps supported routes and lists the protoplane and pipeline views',
+      () {
+        final names = router.configuration.routes
+            .whereType<GoRoute>()
+            .map((route) => route.name)
+            .toSet();
+        expect(
+          names,
+          containsAll([
+            'protoplane_concept',
+            'legacy_crafting',
+            'papercut_puzzles',
+            'craft_room',
+          ]),
+        );
+        expect(names, isNot(contains('gameview')));
+        expect(kDevMenuRouteNames, {'protoplane_concept', 'pipeline_crafting'});
+        expect(names, containsAll(kDevMenuRouteNames));
+      },
+    );
   });
 
   group('sheet scale', () {

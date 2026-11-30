@@ -9,17 +9,31 @@ PapercutSheet? applyPapercutCut(
   PapercutSheet sheet,
   List<Offset> stroke, {
   bool recordStroke = true,
-}) => applyPapercutCuts(sheet, [stroke], recordStroke: recordStroke);
+  double minPieceArea = 1,
+  double pointTolerance = 0.2,
+  bool includePreviousCuts = false,
+}) => applyPapercutCuts(
+  sheet,
+  [stroke],
+  recordStroke: recordStroke,
+  minPieceArea: minPieceArea,
+  pointTolerance: pointTolerance,
+  includePreviousCuts: includePreviousCuts,
+);
 
 /// As [applyPapercutCut], for [strokes] cut together.
 PapercutSheet? applyPapercutCuts(
   PapercutSheet sheet,
   List<List<Offset>> strokes, {
   bool recordStroke = true,
+  double minPieceArea = 1,
+  double pointTolerance = 0.2,
+  bool includePreviousCuts = false,
 }) {
   final cleaned = [
     for (final stroke in strokes)
-      if (_cleanStroke(stroke) case final points when points.length >= 2)
+      if (_cleanStroke(stroke, minDistance: pointTolerance) case final points
+          when points.length >= 2)
         points,
   ];
   if (cleaned.isEmpty) return null;
@@ -36,7 +50,12 @@ PapercutSheet? applyPapercutCuts(
       continue;
     }
     hit = true;
-    final faces = _solidFaces(piece, clipped);
+    final faces = _solidFaces(piece, [
+      if (includePreviousCuts)
+        for (final previous in sheet.cutStrokes)
+          ..._clipStroke(previous, piece),
+      ...clipped,
+    ], minArea: minPieceArea);
     if (faces.length <= 1) {
       nextPieces.add(piece);
       continue;
@@ -137,10 +156,10 @@ PapercutSheet? applyPapercutCrease(
   return sheet.copyWith(creases: [...sheet.creases, crease]);
 }
 
-List<Offset> _cleanStroke(List<Offset> stroke) {
+List<Offset> _cleanStroke(List<Offset> stroke, {double minDistance = 0.2}) {
   final cleaned = <Offset>[];
   for (final point in stroke) {
-    if (cleaned.isEmpty || (cleaned.last - point).distance > 0.2) {
+    if (cleaned.isEmpty || (cleaned.last - point).distance > minDistance) {
       cleaned.add(point);
     }
   }

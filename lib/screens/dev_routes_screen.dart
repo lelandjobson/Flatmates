@@ -5,8 +5,8 @@ import '../router/app_router.dart';
 import '../ui/fm_screen.dart';
 
 /// Route names listed in the dev menu. Every other [GoRoute] stays registered.
-/// Keep the menu focused on the protoplane prototype.
-const kDevMenuRouteNames = {'protoplane_concept'};
+/// Keep the menu focused on the protoplane and pipeline prototypes.
+const kDevMenuRouteNames = {'protoplane_concept', 'pipeline_crafting'};
 
 class DevRoutesScreen extends StatelessWidget {
   const DevRoutesScreen({super.key});
