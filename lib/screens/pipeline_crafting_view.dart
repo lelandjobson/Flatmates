@@ -6,6 +6,9 @@ import 'package:go_router/go_router.dart';
 
 import '../papercut/models.dart';
 import '../pipeline/blueprints.dart';
+import '../pipeline/connections.dart';
+import '../pipeline/controls.dart';
+import '../pipeline/pipe_view.dart';
 import '../pipeline/engine.dart';
 import '../pipeline/examples.dart';
 import '../pipeline/model.dart';
@@ -34,7 +37,6 @@ class _PipelineCraftingViewState extends State<PipelineCraftingView>
   int _runGeneration = 0;
   String? _activeNode;
   String? _storageError;
-  final List<PipelineDefinition> _undo = [], _redo = [];
   Future<void> _writes = Future.value();
   late final AnimationController _flow;
 
@@ -114,9 +116,8 @@ class _PipelineCraftingViewState extends State<PipelineCraftingView>
 
   void _replace(PipelineDefinition definition) {
     if (_running) return;
+    definition = resolvePendingConnections(definition);
     setState(() {
-      _undo.add(_definition.clone());
-      _redo.clear();
       _definition = definition;
       _evaluation = evaluatePipeline(_definition);
     });
@@ -127,18 +128,6 @@ class _PipelineCraftingViewState extends State<PipelineCraftingView>
     final next = _definition.clone();
     edit(next);
     _replace(next);
-  }
-
-  void _history(bool redo) {
-    if (_running) return;
-    final from = redo ? _redo : _undo;
-    if (from.isEmpty) return;
-    setState(() {
-      (redo ? _undo : _redo).add(_definition.clone());
-      _definition = from.removeLast();
-      _evaluation = evaluatePipeline(_definition);
-    });
-    _saveDraft();
   }
 
   Future<void> _openCell(Cell cell) async {
@@ -154,7 +143,7 @@ class _PipelineCraftingViewState extends State<PipelineCraftingView>
               const ListTile(title: Text('Place a module')),
               for (final kind in ModuleKind.values)
                 ListTile(
-                  leading: Icon(_icon(kind)),
+                  leading: Icon(pipelineModuleIcon(kind)),
                   title: Text(kind.label),
                   subtitle: Text(switch (kind) {
                     ModuleKind.paper => 'Buy one rectangular sheet per run',
@@ -202,10 +191,15 @@ class _PipelineCraftingViewState extends State<PipelineCraftingView>
               onTap: () => Navigator.pop(context, 'open'),
             ),
             ListTile(
+              leading: const Icon(Icons.alt_route),
+              title: const Text('Connections'),
+              onTap: () => Navigator.pop(context, 'connections'),
+            ),
+            ListTile(
               leading: const Icon(Icons.delete_outline),
-              title: const Text('Remove module'),
+              title: const Text('Clear module'),
               subtitle: const Text(
-                'Connections are removed; undo is available.',
+                'Incoming pipes stay open until reconnected.',
               ),
               onTap: () => Navigator.pop(context, 'remove'),
             ),
@@ -217,98 +211,102 @@ class _PipelineCraftingViewState extends State<PipelineCraftingView>
     if (action == 'open') {
       _openCell(node.cell);
     }
-    if (action == 'remove') {
-      _edit((d) {
-        d.nodes.removeWhere((n) => n.id == node.id);
-        final removed = d.links
-            .where((l) => l.from == node.id || l.to == node.id)
-            .toList();
-        for (final l in removed) {
-          d.node(l.from)?.outputs.removeWhere((_, p) => p == l.port);
-        }
-        d.links.removeWhere((l) => l.from == node.id || l.to == node.id);
-      });
+    if (action == 'connections') {
+      final port = await showModalBottomSheet<Port>(
+        context: context,
+        builder: (context) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final port in Port.values)
+                ListTile(
+                  title: Text('${port.label} connection'),
+                  onTap: () => Navigator.pop(context, port),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (mounted && port != null) _connect(node, port);
+    }
+    if (action == 'remove') _clearModule(node);
+  }
+
+  void _clearModule(PipelineNode node) {
+    if (_running) return;
+    _replace(clearPipelineModule(_definition, node.id));
+  }
+
+  void _applyConnection(ConnectionChoice choice) {
+    if (_running) return;
+    try {
+      _replace(
+        choice.disconnect
+            ? disconnectPipeline(_definition, choice.link)
+            : connectPipeline(_definition, choice.link),
+      );
+    } on FormatException catch (e) {
+      _message(e.message.toString());
     }
   }
 
   Future<void> _connect(PipelineNode node, Port port) async {
     if (_running) return;
-    final cell = neighbor(node.cell, port);
-    final target = _definition.at(cell);
-    final existing = _definition.links
-        .where(
-          (l) =>
-              (l.from == node.id && l.port == port) ||
-              (l.to == node.id && l.port.opposite == port),
-        )
-        .firstOrNull;
-    final outside = !_definition.cells.contains(cell);
-    if (existing == null && target == null && !outside) {
-      _message('Place a module in this neighboring cell first.');
+    final choices = connectionChoices(_definition, node, port);
+    if (choices.isEmpty) {
+      _message('This port cannot connect in that direction.');
       return;
     }
-    final action = await showModalBottomSheet<String>(
+    final choice = await showModalBottomSheet<ConnectionChoice>(
       context: context,
       builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
           children: [
-            ListTile(title: Text('${node.kind.label} · ${port.label} port')),
-            if (existing != null)
+            ListTile(title: Text('${node.kind.label} · ${port.label}')),
+            for (final option in choices)
               ListTile(
-                leading: const Icon(Icons.link_off),
-                title: const Text('Disconnect'),
-                onTap: () => Navigator.pop(context, 'remove'),
-              ),
-            if (existing == null && target != null) ...[
-              ListTile(
-                leading: const Icon(Icons.arrow_forward),
-                title: Text('Send to ${target.kind.label}'),
-                onTap: () => Navigator.pop(context, 'send'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.arrow_back),
-                title: Text('Receive from ${target.kind.label}'),
-                onTap: () => Navigator.pop(context, 'receive'),
-              ),
-            ],
-            if (existing == null && outside && node.kind == ModuleKind.craft)
-              ListTile(
-                leading: const Icon(Icons.inventory_2_outlined),
-                title: const Text('Export craft to inventory'),
-                onTap: () => Navigator.pop(context, 'send'),
-              ),
-            if (existing == null && outside && node.kind != ModuleKind.craft)
-              const ListTile(
-                title: Text('Only Craft modules export to inventory.'),
+                minTileHeight: 56,
+                title: Text(option.label(_definition)),
+                onTap: () => Navigator.pop(context, option),
               ),
           ],
         ),
       ),
     );
-    if (!mounted || action == null) return;
-    final next = _definition.clone();
-    if (action == 'remove') {
-      next.links.removeWhere(
-        (l) => l.from == existing!.from && l.port == existing.port,
-      );
-      next
-          .node(existing!.from)
-          ?.outputs
-          .removeWhere((_, p) => p == existing.port);
-    } else {
-      next.links.add(
-        action == 'send'
-            ? PipelineLink(node.id, port, target?.id)
-            : PipelineLink(target!.id, port.opposite, node.id),
-      );
-    }
-    final errors = validateGraph(next);
-    if (errors.isNotEmpty) {
-      _message(errors.first);
+    if (mounted && choice != null) _applyConnection(choice);
+  }
+
+  Future<void> _gap(List<ConnectionChoice> choices, Offset position) async {
+    if (_running || choices.isEmpty) return;
+    // Border ports retain an explicit direction chooser. Interior crossings
+    // cycle their two physical pipes directly from the matrix.
+    if (choices.length == 1) {
+      _applyConnection(choices.single);
       return;
     }
-    _replace(next);
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final local = overlay.globalToLocal(position);
+    final choice = await showMenu<ConnectionChoice>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(local.dx, local.dy, 1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        for (final option in choices)
+          PopupMenuItem<ConnectionChoice>(
+            value: option,
+            height: 56,
+            child: Text(
+              option.label(_definition),
+              style: const TextStyle(fontSize: 15),
+            ),
+          ),
+      ],
+    );
+    if (mounted && choice != null) _applyConnection(choice);
   }
 
   Future<void> _run() async {
@@ -580,7 +578,10 @@ class _PipelineCraftingViewState extends State<PipelineCraftingView>
                 context.goNamed('dev_routes');
               },
       ),
-      title: const Text('Pipeline crafting'),
+      title: const Tooltip(
+        message: 'Pipeline crafting',
+        child: Icon(Icons.account_tree_outlined),
+      ),
       backgroundColor: kPapercutBackground,
       actions: [
         IconButton(
@@ -613,135 +614,156 @@ class _PipelineCraftingViewState extends State<PipelineCraftingView>
     ),
     content: _loading
         ? const Center(child: CircularProgressIndicator())
-        : Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _definition.name,
-                        style: const TextStyle(fontSize: 18),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Undo',
-                      onPressed: _running || _undo.isEmpty
-                          ? null
-                          : () => _history(false),
-                      icon: const Icon(Icons.undo),
-                    ),
-                    IconButton(
-                      tooltip: 'Redo',
-                      onPressed: _running || _redo.isEmpty
-                          ? null
-                          : () => _history(true),
-                      icon: const Icon(Icons.redo),
-                    ),
-                  ],
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16),
-                child: Text(
-                  'Tap a module to program it. Tap its edge or corner to connect. Long-press to remove.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white60, fontSize: 12),
-                ),
-              ),
-              Expanded(
-                child: Center(
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 680),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: LayoutBuilder(
-                          builder: (context, constraints) =>
-                              _matrix(constraints.biggest),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              if (_storageError != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Text(
-                    _storageError!,
-                    maxLines: 3,
-                    style: const TextStyle(color: kPapercutPink, fontSize: 12),
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.all(12),
+        : LayoutBuilder(
+            builder: (context, viewport) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: viewport.maxHeight),
                 child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      '${_evaluation.timing.parallelTurns} turns per batch · ${_evaluation.timing.workTurns} work turns',
-                      style: const TextStyle(
-                        color: kPapercutGreen,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${_account.money} money  ·  Paper −${_evaluation.cost}  ·  Recycling +${_evaluation.refund}',
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        if (!_evaluation.valid)
-                          TextButton.icon(
-                            onPressed: _showIssues,
-                            icon: const Icon(
-                              Icons.info_outline,
-                              color: kPapercutPink,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          // Fit both dimensions, with room for the controls.
+                          // Compact windows can scroll vertically while the
+                          // board always fits and remains centered horizontally.
+                          final side = math.min(
+                            constraints.maxWidth,
+                            math.max(336.0, viewport.maxHeight - 210),
+                          );
+                          return SizedBox(
+                            height: math.max(side, viewport.maxHeight - 180),
+                            child: Center(
+                              child: SizedBox.square(
+                                key: const Key('pipeline-matrix-camera'),
+                                dimension: side,
+                                child: SizedBox.expand(
+                                  key: const Key('pipeline-matrix-board'),
+                                  child: _matrix(Size.square(side)),
+                                ),
+                              ),
                             ),
-                            label: const Text('Needs attention'),
-                          ),
-                        FilledButton.icon(
-                          key: const Key('pipeline-run'),
-                          onPressed: _running
-                              ? (_committing ? null : _cancel)
-                              : (_evaluation.valid && _accountReady
-                                    ? _run
-                                    : null),
-                          icon: Icon(_running ? Icons.stop : Icons.play_arrow),
-                          label: Text(
-                            _committing
-                                ? 'Saving batch…'
-                                : _running
-                                ? 'Cancel batch'
-                                : 'Run one batch',
-                          ),
-                        ),
-                      ],
+                          );
+                        },
+                      ),
                     ),
-                    if (_running)
+                    if (_storageError != null)
                       Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: LinearProgressIndicator(
-                          value: _committing
-                              ? null
-                              : (_evaluation.order.indexOf(_activeNode ?? '') +
-                                        _flow.value) /
-                                    math.max(1, _evaluation.order.length),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          _storageError!,
+                          maxLines: 3,
+                          style: const TextStyle(
+                            color: kPapercutPink,
+                            fontSize: 12,
+                          ),
                         ),
                       ),
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        children: [
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            children: [
+                              PipelineQuantity(
+                                Icons.timer_outlined,
+                                '${_evaluation.timing.parallelTurns}',
+                                'Turns per batch',
+                                color: kPapercutGreen,
+                              ),
+                              PipelineQuantity(
+                                Icons.precision_manufacturing_outlined,
+                                '${_evaluation.timing.workTurns}',
+                                'Work turns',
+                                color: kPapercutGreen,
+                              ),
+                            ],
+                          ),
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            children: [
+                              PipelineQuantity(
+                                Icons.monetization_on_outlined,
+                                '${_account.money}',
+                                'Money',
+                              ),
+                              PipelineQuantity(
+                                Icons.note_add_outlined,
+                                '−${_evaluation.cost}',
+                                'Paper cost',
+                              ),
+                              PipelineQuantity(
+                                Icons.recycling,
+                                '+${_evaluation.refund}',
+                                'Recycling refund',
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              if (!_evaluation.valid)
+                                IconButton(
+                                  tooltip: 'Needs attention',
+                                  onPressed: _showIssues,
+                                  icon: const Icon(
+                                    Icons.info_outline,
+                                    color: kPapercutPink,
+                                  ),
+                                ),
+                              Tooltip(
+                                message: _committing
+                                    ? 'Saving batch'
+                                    : _running
+                                    ? 'Cancel batch'
+                                    : 'Run one batch',
+                                child: FilledButton(
+                                  key: const Key('pipeline-run'),
+                                  style: FilledButton.styleFrom(
+                                    minimumSize: const Size(96, 56),
+                                  ),
+                                  onPressed: _running
+                                      ? (_committing ? null : _cancel)
+                                      : (_evaluation.valid && _accountReady
+                                            ? _run
+                                            : null),
+                                  child: Icon(
+                                    _committing
+                                        ? Icons.hourglass_top
+                                        : _running
+                                        ? Icons.stop
+                                        : Icons.play_arrow,
+                                    size: 30,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_running)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: LinearProgressIndicator(
+                                value: _committing
+                                    ? null
+                                    : (_evaluation.order.indexOf(
+                                                _activeNode ?? '',
+                                              ) +
+                                              _flow.value) /
+                                          math.max(1, _evaluation.order.length),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
-            ],
+            ),
           ),
   );
 
@@ -751,230 +773,251 @@ class _PipelineCraftingViewState extends State<PipelineCraftingView>
     final xs = cells.map((c) => c.x).toList()..sort();
     final ys = cells.map((c) => c.y).toList()..sort();
     final columns = xs.last - xs.first + 1, rows = ys.last - ys.first + 1;
-    final step = math.min(size.width / columns, size.height / rows);
-    final origin = Offset(
-      (size.width - columns * step) / 2,
-      (size.height - rows * step) / 2,
+    const gap = 36.0, border = 24.0;
+    final tile = math.min(
+      (size.width - border * 2 - gap * (columns - 1)) / columns,
+      (size.height - border * 2 - gap * (rows - 1)) / rows,
     );
     final rects = <Cell, Rect>{
       for (final c in cells)
         c: Rect.fromLTWH(
-          origin.dx + (c.x - xs.first) * step + 12,
-          origin.dy + (c.y - ys.first) * step + 12,
-          step - 24,
-          step - 24,
+          border + (c.x - xs.first) * (tile + gap),
+          border + (c.y - ys.first) * (tile + gap),
+          tile,
+          tile,
         ),
     };
+    final groups = <Cell, List<(Cell, Cell)>>{};
+    final anchors = <Cell, Offset>{};
+    final candidates = <(Cell, Cell)>[];
+    for (final cell in cells) {
+      for (final port in [Port.e, Port.se, Port.s, Port.sw]) {
+        final other = neighbor(cell, port);
+        if (!cells.contains(other)) continue;
+        final a = _definition.at(cell), b = _definition.at(other);
+        if (a == null && b == null) continue;
+        final group = (x: cell.x + other.x, y: cell.y + other.y);
+        groups.putIfAbsent(group, () => []).add((cell, other));
+        anchors[group] = (rects[cell]!.center + rects[other]!.center) / 2;
+        candidates.add((cell, other));
+      }
+    }
     return Stack(
       children: [
         Positioned.fill(
-          child: CustomPaint(
-            painter: _PipePainter(_definition, rects, _activeNode, _flow.value),
+          child: PipelinePipes(
+            definition: _definition,
+            rects: rects,
+            active: _activeNode,
+            progress: _flow.value,
+            candidates: [
+              ...candidates,
+              for (final node in _definition.nodes)
+                if (Port.values.any(
+                  (p) => !cells.contains(neighbor(node.cell, p)),
+                ))
+                  (
+                    node.cell,
+                    neighbor(node.cell, _borderPort(rects[node.cell]!, size)),
+                  ),
+            ],
           ),
         ),
-        for (final c in cells)
-          Positioned.fromRect(rect: rects[c]!, child: _tile(c, rects[c]!.size)),
+        for (final cell in cells)
+          Positioned.fromRect(rect: rects[cell]!, child: _tile(cell)),
+        for (final entry in groups.entries)
+          Positioned.fromRect(
+            rect: Rect.fromCenter(
+              center: anchors[entry.key]!,
+              width: 48,
+              height: 48,
+            ),
+            child: _connectionPad(
+              'gap-${entry.key.x}-${entry.key.y}',
+              entry.value.length > 1
+                  ? 'Cycle corner pipes: A, B, both, none'
+                  : 'Toggle pipe',
+              () {
+                final pairs = entry.value.toList()
+                  ..sort((a, b) => a.$1.x.compareTo(b.$1.x));
+                _replace(cyclePipelineConnections(_definition, pairs));
+              },
+            ),
+          ),
+        for (final node in _definition.nodes)
+          if (Port.values.any((p) => !cells.contains(neighbor(node.cell, p))))
+            Positioned.fromRect(
+              rect: Rect.fromCenter(
+                center: _borderAnchor(rects[node.cell]!, size),
+                width: 48,
+                height: 48,
+              ),
+              child: _connectionButton('border-${node.id}', [
+                for (final port in Port.values)
+                  if (!cells.contains(neighbor(node.cell, port)))
+                    ...connectionChoices(_definition, node, port),
+              ], border: true),
+            ),
       ],
     );
   }
 
-  Widget _tile(Cell cell, Size size) {
+  Widget _connectionButton(
+    String key,
+    List<ConnectionChoice> choices, {
+    bool border = false,
+  }) {
+    return _connectionPad(
+      key,
+      border ? 'Border connections' : 'Module connection',
+      () => _gap(choices, _lastPipeTouch),
+      enabled: choices.isNotEmpty,
+    );
+  }
+
+  Offset _lastPipeTouch = Offset.zero;
+  Widget _connectionPad(
+    String key,
+    String label,
+    VoidCallback action, {
+    bool enabled = true,
+  }) => Semantics(
+    button: true,
+    label: label,
+    onTap: _running || !enabled ? null : action,
+    child: Tooltip(
+      message: label,
+      child: GestureDetector(
+        key: ValueKey(key),
+        behavior: HitTestBehavior.opaque,
+        onTapUp: _running || !enabled
+            ? null
+            : (details) {
+                _lastPipeTouch = details.globalPosition;
+                action();
+              },
+        child: const SizedBox.expand(),
+      ),
+    ),
+  );
+
+  Widget _tile(Cell cell) {
     final node = _definition.at(cell);
-    if (node == null) {
-      return Material(
-        color: Colors.white.withValues(alpha: 0.025),
-        shape: RoundedRectangleBorder(
-          side: const BorderSide(color: Colors.white12),
-          borderRadius: BorderRadius.circular(4),
+    final result = node == null ? null : _evaluation.nodes[node.id];
+    final active = node?.id == _activeNode && node != null;
+    return Material(
+      color: kPapercutBackground,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(
+          color: active
+              ? kPapercutGreen
+              : result?.errors.isNotEmpty == true
+              ? kPapercutPink
+              : Colors.white30,
+          width: active ? 2 : 1,
         ),
-        child: InkWell(
-          onTap: () => _openCell(cell),
-          child: const Center(child: Icon(Icons.add, color: Colors.white24)),
-        ),
-      );
-    }
-    final state = _evaluation.nodes[node.id];
-    final error = state?.errors.isNotEmpty == true;
-    final active = _activeNode == node.id;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Positioned.fill(
-          child: Material(
-            color: kPapercutBackground,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(4),
-              side: BorderSide(
-                color: active
-                    ? kPapercutGreen
-                    : error
-                    ? kPapercutPink.withValues(alpha: 0.65)
-                    : Colors.white38,
-                width: active ? 2 : 1,
-              ),
-            ),
-            child: InkWell(
-              onTap: () => _openCell(cell),
-              onLongPress: () => _manageNode(node),
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 24),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(_icon(node.kind), size: 13, color: Colors.white70),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            node.kind.label,
-                            style: const TextStyle(fontSize: 11),
-                            overflow: TextOverflow.ellipsis,
+      ),
+      child: InkWell(
+        key: ValueKey('module-${cell.x}-${cell.y}'),
+        onTap: _running ? null : () => _openCell(cell),
+        onLongPress: node == null || _running ? null : () => _manageNode(node),
+        child: node == null
+            ? const Center(
+                child: Icon(Icons.add, color: Colors.white38, size: 28),
+              )
+            : LayoutBuilder(
+                builder: (context, constraints) {
+                  final target = (constraints.maxWidth / 2).clamp(28.0, 44.0);
+                  return Stack(
+                    children: [
+                      Positioned.fill(
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(8, 7, 32, 0),
+                              child: Tooltip(
+                                message: node.kind.label,
+                                child: Icon(
+                                  pipelineModuleIcon(node.kind),
+                                  size: 22,
+                                  semanticLabel: node.kind.label,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: IgnorePointer(
+                                child: CustomPaint(
+                                  size: Size.infinite,
+                                  painter: PipelinePaperPainter(
+                                    papers: result?.pieces ?? [],
+                                    grid: false,
+                                    showLabels: false,
+                                    blueprint: node.kind == ModuleKind.craft
+                                        ? blueprintById(node.blueprintId)
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Positioned(
+                        top: 0,
+                        right: 0,
+                        child: ClipOval(
+                          child: SizedBox.square(
+                            dimension: target,
+                            child: IconButton(
+                              key: ValueKey('clear-${node.id}'),
+                              tooltip: 'Clear module',
+                              padding: EdgeInsets.zero,
+                              onPressed: _running
+                                  ? null
+                                  : () => _clearModule(node),
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                size: 19,
+                                color: Colors.white54,
+                              ),
+                            ),
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: IgnorePointer(
-                      child: CustomPaint(
-                        size: Size.infinite,
-                        painter: PipelinePaperPainter(
-                          papers: state?.pieces ?? [],
-                          grid: false,
-                          showLabels: false,
-                          blueprint: node.kind == ModuleKind.craft
-                              ? blueprintById(node.blueprintId)
-                              : null,
-                        ),
                       ),
-                    ),
-                  ),
-                  if (size.height >= 125)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 24),
-                      child: Text(
-                        node.kind == ModuleKind.craft
-                            ? blueprintById(node.blueprintId)?.name ?? ''
-                            : '${state?.pieces.length ?? 0} pieces',
-                        style: const TextStyle(
-                          fontSize: 10,
-                          color: Colors.white54,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  if (size.height < 125) const SizedBox(height: 20),
-                ],
+                    ],
+                  );
+                },
               ),
-            ),
-          ),
-        ),
-        for (final port in Port.values)
-          Positioned(
-            left: (size.width - 22) / 2 + port.dx * (size.width - 22) / 2,
-            top: (size.height - 22) / 2 + port.dy * (size.height - 22) / 2,
-            child: SizedBox(
-              width: 22,
-              height: 22,
-              child: Material(
-                color: kPapercutBackground,
-                borderRadius: BorderRadius.circular(4),
-                child: InkWell(
-                  onTap: () => _connect(node, port),
-                  child: Tooltip(
-                    message: '${port.label} connection',
-                    child: Icon(
-                      Icons.circle_outlined,
-                      size: 11,
-                      color:
-                          _definition.links.any(
-                            (l) =>
-                                l.from == node.id && l.port == port ||
-                                l.to == node.id && l.port.opposite == port,
-                          )
-                          ? kPapercutGreen
-                          : Colors.white30,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
+      ),
     );
   }
 }
 
-IconData _icon(ModuleKind kind) => switch (kind) {
-  ModuleKind.paper => Icons.note_add_outlined,
-  ModuleKind.cut => Icons.content_cut,
-  ModuleKind.fold => Icons.flip,
-  ModuleKind.craft => Icons.dashboard_outlined,
-};
+Offset _borderAnchor(Rect rect, Size size) {
+  final distances = [
+    rect.top,
+    size.width - rect.right,
+    size.height - rect.bottom,
+    rect.left,
+  ];
+  final side = distances.indexOf(distances.reduce(math.min));
+  return switch (side) {
+    0 => Offset(rect.center.dx, 24),
+    1 => Offset(size.width - 24, rect.center.dy),
+    2 => Offset(rect.center.dx, size.height - 24),
+    _ => Offset(24, rect.center.dy),
+  };
+}
 
-class _PipePainter extends CustomPainter {
-  _PipePainter(this.definition, this.rects, this.active, this.progress);
-  final PipelineDefinition definition;
-  final Map<Cell, Rect> rects;
-  final String? active;
-  final double progress;
-  Offset _port(Rect r, Port p) =>
-      r.center + Offset(p.dx * r.width / 2, p.dy * r.height / 2);
-  @override
-  void paint(Canvas canvas, Size size) {
-    for (final link in definition.links) {
-      final from = definition.node(link.from);
-      if (from == null || rects[from.cell] == null) continue;
-      final start = _port(rects[from.cell]!, link.port);
-      final to = link.to == null ? null : definition.node(link.to!);
-      final end = to == null
-          ? start + Offset(link.port.dx * 28.0, link.port.dy * 28.0)
-          : _port(rects[to.cell]!, link.port.opposite);
-      final color = link.from == active ? kPapercutGreen : Colors.white38;
-      // A dark under-stroke makes diagonal crossings visibly independent.
-      canvas.drawLine(
-        start,
-        end,
-        Paint()
-          ..color = kPapercutBackground
-          ..strokeWidth = 7,
-      );
-      canvas.drawLine(
-        start,
-        end,
-        Paint()
-          ..color = color
-          ..strokeWidth = 2,
-      );
-      final delta = end - start;
-      final direction = delta / delta.distance;
-      final normal = Offset(-direction.dy, direction.dx);
-      final middle = Offset.lerp(start, end, 0.6)!;
-      canvas.drawPath(
-        Path()
-          ..moveTo(middle.dx, middle.dy)
-          ..lineTo(
-            (middle - direction * 6 + normal * 3).dx,
-            (middle - direction * 6 + normal * 3).dy,
-          )
-          ..lineTo(
-            (middle - direction * 6 - normal * 3).dx,
-            (middle - direction * 6 - normal * 3).dy,
-          )
-          ..close(),
-        Paint()..color = color,
-      );
-      if (active == link.from) {
-        final point = Offset.lerp(start, end, progress)!;
-        canvas.drawRect(
-          Rect.fromCenter(center: point, width: 7, height: 7),
-          Paint()..color = kPapercutYellow,
-        );
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _PipePainter oldDelegate) => true;
+Port _borderPort(Rect rect, Size size) {
+  final distances = [
+    rect.top,
+    size.width - rect.right,
+    size.height - rect.bottom,
+    rect.left,
+  ];
+  return [Port.n, Port.e, Port.s, Port.w][distances.indexOf(
+    distances.reduce(math.min),
+  )];
 }

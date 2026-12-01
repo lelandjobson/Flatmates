@@ -136,17 +136,24 @@ class PipelineNode {
   );
 }
 
-/// A null destination is an explicit craft export to the border.
+/// A null destination is a border export unless [pending] marks a naked pipe.
 class PipelineLink {
-  const PipelineLink(this.from, this.port, this.to);
+  const PipelineLink(this.from, this.port, this.to, {this.pending = false});
   final String from;
   final Port port;
   final String? to;
-  Map<String, dynamic> toJson() => {'from': from, 'port': port.name, 'to': to};
+  final bool pending;
+  Map<String, dynamic> toJson() => {
+    'from': from,
+    'port': port.name,
+    'to': to,
+    if (pending) 'pending': true,
+  };
   factory PipelineLink.fromJson(Map<String, dynamic> j) => PipelineLink(
     j['from'] as String,
     Port.values.byName(j['port'] as String),
     j['to'] as String?,
+    pending: j['pending'] as bool? ?? false,
   );
 }
 

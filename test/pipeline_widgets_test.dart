@@ -4,6 +4,7 @@ import 'package:flatmates/pipeline/engine.dart';
 import 'package:flatmates/pipeline/examples.dart';
 import 'package:flatmates/pipeline/model.dart';
 import 'package:flatmates/pipeline/painter.dart';
+import 'package:flatmates/pipeline/routing_view.dart';
 import 'package:flatmates/pipeline/store.dart';
 import 'package:flatmates/screens/pipeline_crafting_view.dart';
 import 'package:flatmates/screens/pipeline_node_editor.dart';
@@ -48,6 +49,14 @@ class MemoryStore extends PipelineStore {
 
 Widget app(Widget child) => MaterialApp(theme: ThemeData.dark(), home: child);
 
+Future<void> editorMenu(WidgetTester tester, String item) async {
+  await tester.tap(find.byTooltip('More tools'));
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.text(item).last);
+  await tester.tap(find.text(item).last);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('cutting and port assignment work through the workspace', (
     tester,
@@ -66,6 +75,7 @@ void main() {
     PipelinePaperPainter painter() =>
         tester.widget<CustomPaint>(surface).painter! as PipelinePaperPainter;
     Future<void> tapWorld(Offset point) async {
+      await tester.ensureVisible(surface);
       await tester.tapAt(
         tester.getTopLeft(surface) +
             painter().project(point, tester.getSize(surface)),
@@ -75,23 +85,33 @@ void main() {
 
     await tapWorld(const Offset(3, 2));
     expect(painter().selected.length, 1);
-    await tester.tap(find.text('Scissors'));
+    await tester.ensureVisible(find.byTooltip('Scissors'));
+    await tester.tap(find.byTooltip('Scissors'));
     await tester.pumpAndSettle();
-    await tapWorld(const Offset(0, 1));
-    await tapWorld(const Offset(6, 1));
+    final origin = tester.getTopLeft(surface), size = tester.getSize(surface);
+    final cut = await tester.startGesture(
+      origin + painter().project(const Offset(0, 1), size),
+    );
+    await cut.moveTo(origin + painter().project(const Offset(6, 1), size));
+    await cut.up();
+    await tester.pumpAndSettle();
     expect(painter().papers.length, 2);
-    await tester.tap(find.text('E\n0 →'));
-    await tester.pumpAndSettle();
     await tapWorld(const Offset(3, 0.5));
+    await tester.tap(find.byTooltip('Link pieces'));
+    await tester.pump(const Duration(milliseconds: 350));
+    final route = await tester.startGesture(
+      origin + painter().project(const Offset(3, .5), size),
+    );
+    await route.moveTo(origin + pipelinePipPosition(Port.e, size));
+    await route.up();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(painter().assignments.length, 1);
     expect(painter().assignments.values.single, Port.e);
     await tester.tap(find.byTooltip('Undo'));
     await tester.pumpAndSettle();
     expect(painter().assignments, isEmpty);
-    await tester.tap(find.byTooltip('Redo'));
-    await tester.pumpAndSettle();
+    await editorMenu(tester, 'Redo');
     expect(painter().assignments.length, 1);
-    expect(tester.takeException(), isNull);
   });
   testWidgets('phone matrix runs exactly one batch and persists rewards', (
     tester,
@@ -104,11 +124,12 @@ void main() {
     await tester.pumpWidget(app(PipelineCraftingView(store: store)));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.byKey(const Key('pipeline-run')));
     await tester.tap(find.byKey(const Key('pipeline-run')));
     await tester.pumpAndSettle();
     expect(store.account.money, 982);
     expect(store.account.inventory.values.single.quantity, 1);
-    expect(find.textContaining('982 money'), findsOneWidget);
+    expect(find.text('982'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets(
@@ -117,9 +138,10 @@ void main() {
       final store = MemoryStore();
       await tester.pumpWidget(app(PipelineCraftingView(store: store)));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('pipeline-run')));
       await tester.tap(find.byKey(const Key('pipeline-run')));
       await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text('Cancel batch'));
+      await tester.tap(find.byTooltip('Cancel batch'));
       await tester.pumpAndSettle();
       expect(store.account.money, 1000);
       expect(store.account.inventory, isEmpty);
@@ -132,11 +154,12 @@ void main() {
       final store = MemoryStore()..failAccountSave = true;
       await tester.pumpWidget(app(PipelineCraftingView(store: store)));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('pipeline-run')));
       await tester.tap(find.byKey(const Key('pipeline-run')));
       await tester.pumpAndSettle();
       expect(store.account.money, 1000);
       expect(store.account.inventory, isEmpty);
-      expect(find.textContaining('1000 money'), findsOneWidget);
+      expect(find.text('1000'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -151,17 +174,23 @@ void main() {
       app(PipelineNodeEditor(definition: deskExample(), nodeId: 'paper')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Scissors'), findsNothing);
-    expect(find.text('Fold'), findsNothing);
+    expect(find.byTooltip('Scissors'), findsNothing);
+    expect(find.byTooltip('Fold'), findsNothing);
+    await tester.tap(find.byTooltip('Paper settings'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byType(DropdownButton<int>).first);
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('7').last);
     await tester.tap(find.text('7').last);
     await tester.pumpAndSettle();
-    expect(find.text('28 money / run'), findsOneWidget);
+    expect(find.text('28'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close settings'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Undo'));
     await tester.pumpAndSettle();
-    expect(find.text('24 money / run'), findsOneWidget);
+    await tester.tap(find.byTooltip('Paper settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('24'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets('craft port selection and assembly toggle use actual pieces', (
@@ -171,12 +200,11 @@ void main() {
       app(PipelineNodeEditor(definition: deskExample(), nodeId: 'craft')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Standard craft ready'), findsOneWidget);
-    expect(find.text('Scissors'), findsNothing);
-    await tester.tap(find.text('Assemble'));
+    expect(find.byTooltip('Blueprint'), findsOneWidget);
+    expect(find.byTooltip('Scissors'), findsNothing);
+    await tester.tap(find.byTooltip('Assemble'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Paper pieces'));
-    await tester.pumpAndSettle();
+    await editorMenu(tester, 'Paper pieces');
     await tester.tap(find.byType(Checkbox).first);
     await tester.pumpAndSettle();
     expect(find.text('Recycling'), findsOneWidget);

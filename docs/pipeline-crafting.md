@@ -2,7 +2,7 @@
 
 Open **pipeline_crafting → /pipeline-crafting** in Dev Routes. This is a separate
 development experience with its own account, inventory, blueprints, and saves.
-Its paper palette, dot lattice, scissors glyph, and blueprint outlines follow
+Its paper palette, contextual grid, scissors glyph, and blueprint outlines follow
 the mixed-crafting experiment. Capitalism II is only a connection-mechanics reference.
 
 ## Playing
@@ -10,22 +10,55 @@ the mixed-crafting experiment. Capitalism II is only a connection-mechanics refe
 - The first visit opens a programmed desk workshop. The menu offers a blank
   pipeline, eleven example workshops (ten crafts plus a folded rug), and named save/load.
 - Tap an empty square to place Add Paper, Cut, Fold, or Craft. Tap a module to edit
-  it. Long-press a module to remove it; matrix undo restores the module and links.
-- Tap a side/corner socket to connect adjacent modules or disconnect a link.
-  Diagonals are supported. Connections have one direction and cannot form loops.
-- In a workspace, tap a connected output socket, then tap paper pieces to assign
-  them. Tapping an input highlights its incoming pieces. The Layers button lists
-  individual pieces when they are stacked. Paper not routed or assembled is recycled.
-- Select pieces and drag to move. The rotation slider turns the selection. Grid
-  snapping is optional. Pinch to zoom and drag empty space to pan.
-- Scissors record a cut between two taps. Select the paper first. Fold records
-  two crease endpoints, followed by a tap on the flap side. Unfold opens a fold
-  on selected paper. Each node records multiple operations.
+  it. The trash icon clears that module. Incoming pipes stay open, and Run remains
+  blocked until they are reconnected or removed. The matrix has no undo/redo controls.
+- Tap a pipe between squares to connect or disconnect modules. Each crossing
+  cycles through A (\), B (/), both, and neither. Illegal states are skipped; existing
+  directions are preserved, and new pipes choose a legal direction. Long-press a
+  module for the Connections menu when you want an explicit direction.
+- Pipes have two edges with a gap between them. Active pipes fade to orange fill
+  and pale orange neon edges. Crossings overlap with an opaque background sleeve,
+  keeping the two pipes visibly separate. Invisible 48-pixel pads receive taps.
+- The matrix and workspace use icons and numeric counters. Tooltips, accessibility
+  labels, and workspace help explain the controls; menus retain descriptive names.
+- New connections take all currently unassigned pieces, leaving existing routes and
+  assembly choices intact. You can connect toward an empty square: its unfinished
+  pipe appears amber and blocks Run until a compatible module is placed or the pipe
+  is removed. Removing a destination preserves its incoming pipes as unfinished ends.
+- The module matrix centers and fits the window; it has no pan or zoom. Compact
+  screens scroll vertically to keep controls and connection targets easy to tap.
+- Operation views open onto the paper. Drag a piece to select and move it directly.
+  Tap a piece to reveal its action menu; Rotate opens a contextual angle slider.
+  Unfold appears in that menu for Fold modules. Paper size and color live in Paper
+  settings; the workspace no longer shows a permanent transform toolbar.
+- Select paper and tap Link in its action menu to reveal little edge/corner pips.
+  Drag the paper to a pip, or drag a pip onto paper, to assign the selection. Inputs
+  cannot receive outputs. A canceled drag changes nothing; Unlink removes the
+  selected assignments without deleting the pipe. More tools → Paper pieces can
+  select stacked pieces individually.
+- Used input/output pips stay visible outside linking mode. Sparse dotted lines
+  show paper routes: links being edited animate in orange; other routes are faded
+  and stationary. The small pips have a 48-pixel-diameter drop target.
+- Piece-level routing changes only the selection. Connecting from the matrix still
+  assigns all currently unassigned pieces. Unrouted, unassembled paper is recycled.
+- In Cut, enable Scissors and drag a line across the grid to cut. No prior selection
+  is needed; a selection limits the affected pieces. Paper missed by the line is
+  unchanged. In Fold, drag a crease, then tap the flap side. A second finger cancels
+  an unfinished operation and controls the camera instead.
+- Inside workspaces, pinch or use the mouse wheel to zoom. The grid subdivides or
+  coarsens in powers of two, following the older crafting workstation. Snapping and
+  the scale bar use that same spacing; the bar spans exactly one cell and labels
+  its size in units. Snap, fit, and optional zoom buttons are in More tools.
+- In Craft, dragging empty space measures distances, snapping first to nearby paper
+  or blueprint vertices and otherwise to grid points. Measure also lets a ruler
+  start over paper. Measurements are temporary and consume no turns. Blueprint
+  zoom remains enabled; two fingers pan and zoom without altering pieces.
 - Craft nodes show a selected blueprint. Arrange the pieces manually, then use
   Assemble to mark the pieces to consume. A single outward border connection
   exports the craft to the test inventory.
-- Done or Back applies workspace changes. Undo/redo is available in both views.
-  The operation list allows removing a broken step and clearing missing assignments.
+- Done or Back applies workspace changes. Undo/redo remains available inside workspaces.
+  More tools → Recorded operations allows removing a broken step and clearing
+  missing assignments.
 - Run replays one batch. Cancel during animation spends nothing. Each successful
   run buys the source sheets, refunds scrap, and adds the completed crafts together.
 
@@ -80,7 +113,7 @@ than a fixed nine-node representation.
 Run the focused tests with:
 
 ```sh
-flutter test test/pipeline_test.dart test/pipeline_widgets_test.dart
+flutter test test/pipeline_test.dart test/pipeline_widgets_test.dart test/pipeline_mobile_test.dart test/pipeline_gestures_test.dart test/pipeline_routing_test.dart
 ```
 
 Regression coverage for the reused tooling includes `mixed_craft_test.dart`,
