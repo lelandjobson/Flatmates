@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:flatmates/papercut/paper.dart';
 import 'package:flatmates/pipeline/blueprints.dart';
+import 'package:flatmates/pipeline/connections.dart';
 import 'package:flatmates/pipeline/engine.dart';
 import 'package:flatmates/pipeline/examples.dart';
 import 'package:flatmates/pipeline/geometry.dart';
@@ -31,6 +32,165 @@ PipelinePaper paper(
 );
 
 void main() {
+  test(
+    'corner cycle skips impossible axes and preserves other output assignments',
+    () {
+      final a = PipelineNode(
+        id: 'a',
+        cell: (x: 0, y: 0),
+        kind: ModuleKind.paper,
+      );
+      final b = PipelineNode(
+        id: 'b',
+        cell: (x: 1, y: 1),
+        kind: ModuleKind.paper,
+      );
+      final c = PipelineNode(
+        id: 'c',
+        cell: (x: 1, y: 0),
+        kind: ModuleKind.paper,
+      );
+      final d = PipelineNode(id: 'd', cell: (x: 0, y: 1), kind: ModuleKind.cut);
+      var definition = PipelineDefinition(nodes: [a, b, c, d]);
+      definition = connectPipeline(
+        definition,
+        const PipelineLink('a', Port.s, 'd'),
+      );
+      final pairs = [(a.cell, b.cell), (c.cell, d.cell)];
+      definition = cyclePipelineConnections(definition, pairs);
+      expect(definition.links.map((l) => l.from), unorderedEquals(['a', 'c']));
+      expect(definition.node('a')!.outputs, {'a:paper': Port.s});
+      expect(definition.node('c')!.outputs, {'c:paper': Port.sw});
+      definition = cyclePipelineConnections(definition, pairs);
+      expect(definition.links.single.from, 'a');
+      expect(definition.node('a')!.outputs, {'a:paper': Port.s});
+      expect(definition.node('c')!.outputs, isEmpty);
+    },
+  );
+
+  test(
+    'corner cycle preserves an existing reverse direction and rejects cycles',
+    () {
+      var d = PipelineDefinition(
+        nodes: [
+          PipelineNode(id: 'a', cell: (x: 0, y: 0), kind: ModuleKind.cut),
+          PipelineNode(id: 'b', cell: (x: 1, y: 1), kind: ModuleKind.fold),
+          PipelineNode(id: 'c', cell: (x: 1, y: 0), kind: ModuleKind.cut),
+          PipelineNode(id: 'd', cell: (x: 0, y: 1), kind: ModuleKind.fold),
+        ],
+        links: [
+          const PipelineLink('b', Port.n, 'c'),
+          const PipelineLink('d', Port.n, 'a'),
+          const PipelineLink('c', Port.sw, 'd'),
+        ],
+      );
+      final pairs = [
+        (d.node('a')!.cell, d.node('b')!.cell),
+        (d.node('c')!.cell, d.node('d')!.cell),
+      ];
+      d = cyclePipelineConnections(d, pairs);
+      // A → B would close a loop. The opposite direction is valid.
+      expect(validateGraph(d), isEmpty);
+      expect(d.links.any((l) => l.from == 'b' && l.to == 'a'), isTrue);
+      expect(d.links.any((l) => l.from == 'c' && l.to == 'd'), isTrue);
+      expect(d.links.length, 4);
+    },
+  );
+
+  test(
+    'new connections assign leftovers without stealing routed or assembled paper',
+    () {
+      final d = deskExample();
+      d.nodes.add(
+        PipelineNode(id: 'extra', cell: (x: 1, y: 2), kind: ModuleKind.fold),
+      );
+      final existing = Map.of(d.node('cut')!.outputs);
+      final connected = connectPipeline(
+        d,
+        const PipelineLink('cut', Port.s, 'extra'),
+      );
+      expect(connected.node('cut')!.outputs.length, 4);
+      for (final entry in existing.entries) {
+        expect(connected.node('cut')!.outputs[entry.key], entry.value);
+      }
+      expect(
+        connected.node('cut')!.outputs.values.where((p) => p == Port.s).length,
+        1,
+      );
+      final craftOut = connectPipeline(
+        d,
+        const PipelineLink('craft', Port.s, null, pending: true),
+      );
+      expect(craftOut.node('craft')!.assembly, d.node('craft')!.assembly);
+      expect(craftOut.node('craft')!.outputs, isEmpty);
+    },
+  );
+  test(
+    'naked connections preserve assignments, serialize and block settlement',
+    () {
+      final d = PipelineDefinition(
+        nodes: [
+          PipelineNode(id: 'paper', cell: (x: 0, y: 0), kind: ModuleKind.paper),
+        ],
+      );
+      final connected = connectPipeline(
+        d,
+        const PipelineLink('paper', Port.e, null, pending: true),
+      );
+      expect(validateGraph(connected), isEmpty);
+      expect(connected.node('paper')!.outputs, {'paper:paper': Port.e});
+      final restored = connected.clone();
+      expect(restored.links.single.pending, isTrue);
+      final result = evaluatePipeline(restored);
+      expect(result.valid, isFalse);
+      expect(
+        result.nodes['paper']!.errors.single,
+        contains('Naked E connection'),
+      );
+      expect(result.refund, 0);
+      expect(
+        () => PipelineAccount().settle('naked', result, restored.revision),
+        throwsFormatException,
+      );
+      restored.nodes.add(
+        PipelineNode(id: 'fold', cell: (x: 1, y: 0), kind: ModuleKind.fold),
+      );
+      final resolved = resolvePendingConnections(restored);
+      expect(resolved.links.single.pending, isFalse);
+      expect(resolved.links.single.to, 'fold');
+      expect(evaluatePipeline(resolved).valid, isTrue);
+      expect(resolved.node('paper')!.outputs, {'paper:paper': Port.e});
+      expect(
+        disconnectPipeline(
+          connected,
+          connected.links.single,
+        ).node('paper')!.outputs,
+        isEmpty,
+      );
+    },
+  );
+  test('incompatible new neighbor leaves an open connection blocked', () {
+    final d = PipelineDefinition(
+      nodes: [
+        PipelineNode(id: 'a', cell: (x: 0, y: 0), kind: ModuleKind.paper),
+      ],
+      links: [const PipelineLink('a', Port.e, null, pending: true)],
+    );
+    d.nodes.add(
+      PipelineNode(id: 'b', cell: (x: 1, y: 0), kind: ModuleKind.paper),
+    );
+    final unresolved = resolvePendingConnections(d);
+    expect(unresolved.links.single.pending, isTrue);
+    expect(evaluatePipeline(unresolved).valid, isFalse);
+    expect(
+      connectionChoices(
+        unresolved,
+        unresolved.node('a')!,
+        Port.e,
+      ).single.disconnect,
+      isTrue,
+    );
+  });
   test('three cuts cost three turns; source and craft add a turn each', () {
     final d = deskExample();
     var result = evaluatePipeline(d);

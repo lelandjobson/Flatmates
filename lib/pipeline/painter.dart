@@ -8,6 +8,7 @@ import '../gridcraft/tool_flight.dart';
 import '../papercut/models.dart';
 import 'blueprints.dart';
 import 'geometry.dart';
+import 'grid.dart';
 import 'model.dart';
 
 Path regionPath(PaperRegion region) {
@@ -60,6 +61,7 @@ class PipelinePaperPainter extends CustomPainter {
     this.toolPoints = const [],
     this.folder = false,
     this.toolProgress = 1,
+    this.measurement = const [],
   });
   final List<PipelinePaper> papers;
   final PipelineBlueprint? blueprint;
@@ -75,6 +77,7 @@ class PipelinePaperPainter extends CustomPainter {
   final List<Offset> toolPoints;
   final bool folder;
   final double toolProgress;
+  final List<Offset> measurement;
   Rect get _bounds => pipelineSceneBounds(papers, blueprint);
   Offset get _center => grid ? center : _bounds.center;
   double scale(Size size) =>
@@ -95,23 +98,31 @@ class PipelinePaperPainter extends CustomPainter {
     if (grid) {
       final left = unproject(Offset.zero, size);
       final right = unproject(Offset(size.width, size.height), size);
-      final stride = s < 14 ? 2 : 1;
+      final spacing = pipelineGridSpacing(s);
+      final paint = Paint()..strokeWidth = .6;
       for (
-        var x = (left.dx / stride).floor() * stride;
-        x <= right.dx;
-        x += stride
+        var i = (left.dx / spacing).floor();
+        i <= (right.dx / spacing).ceil();
+        i++
       ) {
-        for (
-          var y = (left.dy / stride).floor() * stride;
-          y <= right.dy;
-          y += stride
-        ) {
-          canvas.drawCircle(
-            project(Offset(x.toDouble(), y.toDouble()), size),
-            1.2,
-            Paint()..color = Colors.white.withValues(alpha: 0.22),
-          );
-        }
+        paint.color = Colors.white.withValues(alpha: i % 4 == 0 ? .18 : .07);
+        canvas.drawLine(
+          project(Offset(i * spacing, left.dy), size),
+          project(Offset(i * spacing, right.dy), size),
+          paint,
+        );
+      }
+      for (
+        var i = (left.dy / spacing).floor();
+        i <= (right.dy / spacing).ceil();
+        i++
+      ) {
+        paint.color = Colors.white.withValues(alpha: i % 4 == 0 ? .18 : .07);
+        canvas.drawLine(
+          project(Offset(left.dx, i * spacing), size),
+          project(Offset(right.dx, i * spacing), size),
+          paint,
+        );
       }
     }
     canvas.translate(size.width / 2 + pan.dx, size.height / 2 + pan.dy);
@@ -159,21 +170,38 @@ class PipelinePaperPainter extends CustomPainter {
         if (grid) {
           canvas.save();
           canvas.clipPath(path);
-          final bounds = path.getBounds();
-          final paint = Paint()
-            ..color = Colors.black.withValues(alpha: 0.12)
-            ..strokeWidth = 0.5 / s;
-          for (var x = bounds.left.ceil(); x < bounds.right; x++) {
+          final viewport = Rect.fromPoints(
+            unproject(Offset.zero, size),
+            unproject(Offset(size.width, size.height), size),
+          );
+          final bounds = path.getBounds().intersect(viewport);
+          final spacing = pipelineGridSpacing(s);
+          final paint = Paint()..strokeWidth = .6 / s;
+          for (
+            var i = (bounds.left / spacing).ceil();
+            i <= (bounds.right / spacing).floor();
+            i++
+          ) {
+            paint.color = Colors.black.withValues(
+              alpha: i % 4 == 0 ? .22 : .12,
+            );
             canvas.drawLine(
-              Offset(x.toDouble(), bounds.top),
-              Offset(x.toDouble(), bounds.bottom),
+              Offset(i * spacing, bounds.top),
+              Offset(i * spacing, bounds.bottom),
               paint,
             );
           }
-          for (var y = bounds.top.ceil(); y < bounds.bottom; y++) {
+          for (
+            var i = (bounds.top / spacing).ceil();
+            i <= (bounds.bottom / spacing).floor();
+            i++
+          ) {
+            paint.color = Colors.black.withValues(
+              alpha: i % 4 == 0 ? .22 : .12,
+            );
             canvas.drawLine(
-              Offset(bounds.left, y.toDouble()),
-              Offset(bounds.right, y.toDouble()),
+              Offset(bounds.left, i * spacing),
+              Offset(bounds.right, i * spacing),
               paint,
             );
           }
@@ -209,7 +237,7 @@ class PipelinePaperPainter extends CustomPainter {
           text: TextSpan(
             text: from == null ? label : '${from.label} → $label',
             style: const TextStyle(
-              fontSize: 11,
+              fontSize: 14,
               color: Color(0xff1a1a2e),
               fontWeight: FontWeight.w600,
             ),
@@ -229,6 +257,56 @@ class PipelinePaperPainter extends CustomPainter {
         );
         text.paint(canvas, at - Offset(text.width / 2, text.height / 2));
       }
+    }
+    if (measurement.length == 2) {
+      final a = project(measurement[0], size),
+          b = project(measurement[1], size);
+      final delta = b - a;
+      final normal = delta.distance > .01
+          ? Offset(-delta.dy, delta.dx) / delta.distance
+          : const Offset(0, -1);
+      final paint = Paint()
+        ..color = kPapercutGreen
+        ..strokeWidth = 1.5;
+      canvas.drawLine(a, b, paint);
+      for (final point in [a, b]) {
+        canvas.drawLine(point - normal * 6, point + normal * 6, paint);
+        canvas.drawCircle(point, 3, Paint()..color = kPapercutGreen);
+      }
+      final units = (measurement[1] - measurement[0]).distance;
+      final label = units
+          .toStringAsFixed(2)
+          .replaceFirst(RegExp(r'\.?0+$'), '');
+      final text = TextPainter(
+        text: TextSpan(
+          text: '${label.isEmpty ? '0' : label} u',
+          style: const TextStyle(
+            fontSize: 15,
+            color: kPapercutGreen,
+            fontFamily: 'Roboto',
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final mid = (a + b) / 2 + normal * 18;
+      final at = Offset(
+        (mid.dx - text.width / 2).clamp(
+          4.0,
+          math.max(4.0, size.width - text.width - 4),
+        ),
+        (mid.dy - text.height / 2).clamp(
+          4.0,
+          math.max(4.0, size.height - text.height - 4),
+        ),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          (at & text.size).inflate(4),
+          const Radius.circular(4),
+        ),
+        Paint()..color = kPapercutBackground,
+      );
+      text.paint(canvas, at);
     }
     if (toolPoints.isNotEmpty) {
       final a = project(toolPoints.first, size);

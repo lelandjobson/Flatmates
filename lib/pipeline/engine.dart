@@ -90,6 +90,12 @@ List<String> validateGraph(PipelineDefinition definition) {
       errors.add('${from.id}: a port has more than one connection.');
     }
     final cell = neighbor(from.cell, link.port);
+    if (link.pending) {
+      if (link.to != null) {
+        errors.add('An unfinished connection cannot have a destination.');
+      }
+      continue;
+    }
     if (link.to == null) {
       if (definition.cells.contains(cell) || from.kind != ModuleKind.craft) {
         errors.add('Only a Craft port facing outside the board can export.');
@@ -210,6 +216,11 @@ PipelineEvaluation evaluatePipeline(PipelineDefinition d) {
       }
     }
     final available = {for (final p in evaluated.pieces) p.id: p};
+    for (final link in d.links.where((l) => l.from == id && l.pending)) {
+      evaluated.errors.add(
+        'Naked ${link.port.label} connection: place a compatible module or disconnect it.',
+      );
+    }
     for (final piece in evaluated.pieces) {
       for (final input in evaluated.inputs) {
         if (piece.id == input.id || piece.id.startsWith('${input.id}/')) {
@@ -230,7 +241,12 @@ PipelineEvaluation evaluatePipeline(PipelineDefinition d) {
     }
     for (final entry in node.outputs.entries) {
       final link = d.links
-          .where((l) => l.from == id && l.port == entry.value && l.to != null)
+          .where(
+            (l) =>
+                l.from == id &&
+                l.port == entry.value &&
+                (l.to != null || l.pending),
+          )
           .firstOrNull;
       if (link == null) {
         evaluated.errors.add(
@@ -257,7 +273,9 @@ PipelineEvaluation evaluatePipeline(PipelineDefinition d) {
           evaluated.errors.add(evaluated.craft!.reason);
         }
       }
-      final exports = d.links.where((l) => l.from == id && l.to == null).length;
+      final exports = d.links
+          .where((l) => l.from == id && l.to == null && !l.pending)
+          .length;
       if (exports != 1) {
         evaluated.errors.add(
           'Connect exactly one outward port to export the craft.',

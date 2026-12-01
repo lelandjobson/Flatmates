@@ -1,17 +1,22 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 
 import '../papercut/models.dart';
 import '../pipeline/blueprints.dart';
+import '../pipeline/connections.dart';
+import '../pipeline/controls.dart';
 import '../pipeline/engine.dart';
 import '../pipeline/geometry.dart';
+import '../pipeline/grid.dart';
 import '../pipeline/model.dart';
 import '../pipeline/painter.dart';
+import '../pipeline/routing_view.dart';
 import '../pipeline/timing.dart';
 import '../ui/fm_screen.dart';
 
-enum _EditorTool { select, cut, fold }
+enum _EditorTool { select, cut, fold, measure }
 
 class PipelineNodeEditor extends StatefulWidget {
   const PipelineNodeEditor({
@@ -32,16 +37,26 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
   final List<PipelineDefinition> _undo = [], _redo = [];
   final Set<String> _selected = {};
   _EditorTool _tool = _EditorTool.select;
-  Port? _assignPort;
-  bool _assemble = false;
+  bool _linking = false;
+  Port? _routeFromPort;
+  Offset? _routePreview;
+  bool _assemble = false, _routing = false, _rotating = false;
+  bool _drawing = false, _measuring = false;
+  final Set<int> _pointers = {};
+  Offset? _pointerStart;
+  double _gestureSpacing = 1;
+  List<Offset> _measurement = [], _measurementBeforeGesture = [];
   bool _snap = true;
-  bool _labels = true;
+  bool _labels = false;
   final List<Offset> _stroke = [];
   List<Offset> _animationStroke = [];
   late final AnimationController _animation;
   Offset _pan = Offset.zero;
   Offset _center = const Offset(3, 3);
-  double _zoom = 1, _gestureZoom = 1;
+  double _zoom = 1, _gestureZoom = 1, _gestureScale = 1;
+  Offset _pinchAnchor = Offset.zero;
+  int _pointerCount = 0;
+  Size? _viewportSize;
   Offset? _gestureStart;
   Offset _drag = Offset.zero;
   bool _moving = false;
@@ -99,7 +114,6 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
       _redo.clear();
       action();
       _evaluation = evaluatePipeline(_definition);
-      if (_node.kind == ModuleKind.paper) _fitPaper();
       _selected.removeWhere((id) => !_result.pieces.any((p) => p.id == id));
     });
   }
@@ -113,6 +127,10 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
       _evaluation = evaluatePipeline(_definition);
       _selected.clear();
       _stroke.clear();
+      _measurement.clear();
+      _rotating = false;
+      _routing = false;
+      _routePreview = null;
     });
   }
 
@@ -131,8 +149,71 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
     return Offset((xs.first + xs.last) / 2, (ys.first + ys.last) / 2);
   }
 
-  Offset _snapped(Offset p) =>
-      _snap ? Offset((p.dx * 4).round() / 4, (p.dy * 4).round() / 4) : p;
+  Offset _snapped(Offset p, {double? spacing}) {
+    if (!_snap) return p;
+    final step =
+        spacing ??
+        pipelineGridSpacing(
+          _painter().scale(_viewportSize ?? const Size(360, 400)),
+        );
+    return Offset((p.dx / step).round() * step, (p.dy / step).round() * step);
+  }
+
+  Offset _measurementSnap(Offset p, Size size) {
+    final vertices = <Offset>[
+      for (final paper in _result.pieces)
+        for (final region in paperRegions(paper))
+          for (final ring in region.rings) ...ring,
+      if (blueprintById(_node.blueprintId) case final blueprint?)
+        for (final region in blueprint.parts)
+          for (final ring in region.rings) ...ring,
+    ];
+    Offset? best;
+    var distance = 14 / _painter().scale(size);
+    for (final vertex in vertices) {
+      final candidate = (vertex - p).distance;
+      if (candidate < distance) {
+        best = vertex;
+        distance = candidate;
+      }
+    }
+    final step = pipelineGridSpacing(_painter().scale(size));
+    return best ??
+        Offset((p.dx / step).round() * step, (p.dy / step).round() * step);
+  }
+
+  void _commitLine(CommandKind kind, List<Offset> points) {
+    final id = _id();
+    final targets = <String>[];
+    for (final paper in _result.pieces) {
+      if (_selected.isNotEmpty && !_selected.contains(paper.id)) continue;
+      try {
+        applyCommand(
+          [paper],
+          PipelineCommand(
+            id: id,
+            kind: kind,
+            targets: [paper.id],
+            points: points,
+          ),
+          _node.kind,
+        );
+        targets.add(paper.id);
+      } on FormatException {
+        /* Unintersected paper is left alone. */
+      }
+    }
+    if (targets.isEmpty) {
+      _message(
+        'Draw across paper to ${kind == CommandKind.cut ? 'cut' : 'fold'} it.',
+      );
+      return;
+    }
+    _command(
+      PipelineCommand(id: id, kind: kind, targets: targets, points: points),
+    );
+  }
+
   void _fitPaper() {
     final bounds = pipelineSceneBounds(
       _result.pieces,
@@ -140,7 +221,34 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
     );
     _center = bounds.center;
     _pan = Offset.zero;
-    _zoom = math.min(1, 8 / math.max(1, math.max(bounds.width, bounds.height)));
+    final viewport = _viewportSize ?? const Size(360, 400);
+    final available = Size(
+      math.max(40, viewport.width - 136),
+      math.max(40, viewport.height - 136),
+    );
+    _zoom =
+        (math.min(
+                  available.width / math.max(1, bounds.width),
+                  available.height / math.max(1, bounds.height),
+                ) /
+                (math.min(viewport.width, viewport.height) / 11))
+            .clamp(0.05, 8.0);
+  }
+
+  void _zoomAt(double zoom, Offset focal, Size size) {
+    final anchor = _painter().unproject(focal, size);
+    _zoom = zoom.clamp(0.05, 8.0);
+    _pan =
+        focal -
+        size.center(Offset.zero) -
+        (anchor - _center) * _painter().scale(size);
+  }
+
+  void _cameraStep(double factor) {
+    final size = _viewportSize;
+    if (size != null) {
+      setState(() => _zoomAt(_zoom * factor, size.center(Offset.zero), size));
+    }
   }
 
   PipelinePaperPainter _painter() => PipelinePaperPainter(
@@ -159,6 +267,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
     toolPoints: _animationStroke.isNotEmpty ? _animationStroke : _stroke,
     folder: _tool == _EditorTool.fold,
     toolProgress: _animation.isAnimating ? _animation.value : 1,
+    measurement: _measurement,
   );
   PipelinePaper? _hit(Offset p) => _result.pieces.reversed
       .where((paper) => paperRegions(paper).any((r) => r.contains(p)))
@@ -187,56 +296,36 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
 
   void _tap(Offset world) {
     if (_animation.isAnimating) return;
-    if (_tool != _EditorTool.select) {
-      if (_selected.isEmpty) {
-        final hit = _hit(world);
-        if (hit != null) setState(() => _selected.add(hit.id));
-        _message(
-          'Select paper first, then mark the ${_tool == _EditorTool.cut ? 'cut endpoints' : 'crease endpoints and flap side'}.',
-        );
-        return;
-      }
-      setState(() => _stroke.add(_snapped(world)));
-      final needed = _tool == _EditorTool.cut ? 2 : 3;
-      if (_stroke.length == needed) {
-        _command(
-          PipelineCommand(
-            id: _id(),
-            kind: _tool == _EditorTool.cut ? CommandKind.cut : CommandKind.fold,
-            targets: _selected.toList(),
-            points: List.of(_stroke),
-          ),
-        );
-        setState(() => _stroke.clear());
-      }
+    if (_tool == _EditorTool.fold && _stroke.length == 2) {
+      _commitLine(CommandKind.fold, [..._stroke, _snapped(world)]);
+      setState(() => _stroke.clear());
       return;
     }
+    if (_tool == _EditorTool.measure) return;
     final hit = _hit(world);
     if (hit == null) {
-      setState(() => _selected.clear());
+      setState(() {
+        _selected.clear();
+        _rotating = false;
+        _routing = false;
+        _measurement.clear();
+      });
       return;
     }
     _pick(hit);
+    if (!_routing && !_assemble) setState(() => _tool = _EditorTool.select);
   }
 
   void _pick(PipelinePaper hit) {
-    if (_assignPort != null || _assemble) {
+    if (_assemble) {
       _edit(() {
-        if (_assemble) {
-          if (!_node.assembly.remove(hit.id)) _node.assembly.add(hit.id);
-          _node.outputs.remove(hit.id);
-        } else {
-          if (_node.outputs[hit.id] == _assignPort) {
-            _node.outputs.remove(hit.id);
-          } else {
-            _node.outputs[hit.id] = _assignPort!;
-          }
-          _node.assembly.remove(hit.id);
-        }
+        if (!_node.assembly.remove(hit.id)) _node.assembly.add(hit.id);
+        _node.outputs.remove(hit.id);
       });
     } else {
       setState(() {
         if (!_selected.remove(hit.id)) _selected.add(hit.id);
+        if (_selected.isEmpty) _routing = false;
       });
     }
   }
@@ -283,76 +372,75 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
     );
   }
 
-  Future<void> _port(Port port) async {
-    final incoming = _definition.links
-        .where((l) => l.to == _node.id && l.port.opposite == port)
-        .firstOrNull;
-    if (incoming != null) {
-      setState(() {
-        _tool = _EditorTool.select;
-        _assignPort = null;
-        _assemble = false;
-        _selected
-          ..clear()
-          ..addAll(
-            _result.origins.entries
-                .where((e) => e.value == port)
-                .map((e) => e.key),
-          );
-      });
-      _message(
-        '${port.label} input from ${_definition.node(incoming.from)!.kind.label}. Configure routing in that module.',
+  bool _isInput(Port port) =>
+      _definition.links.any((l) => l.to == _node.id && l.port.opposite == port);
+  bool _usedPort(Port port) =>
+      _isInput(port) ||
+      _definition.links.any((l) => l.from == _node.id && l.port == port);
+  Port? _pipAt(Offset local, Size size) {
+    for (final port in Port.values) {
+      if ((_routing || _usedPort(port)) &&
+          (local - pipelinePipPosition(port, size)).distance <= 24) {
+        return port;
+      }
+    }
+    return null;
+  }
+
+  void _routePieces(Port port) {
+    try {
+      final next = routePipelinePieces(
+        _definition,
+        _node.id,
+        Set.of(_selected),
+        port,
       );
-      return;
+      _edit(() => _definition = next);
+    } on FormatException catch (e) {
+      _message(e.message.toString());
     }
-    var outgoing = _definition.links
-        .where((l) => l.from == _node.id && l.port == port)
-        .firstOrNull;
-    if (outgoing == null) {
-      final destination = _definition.at(neighbor(_node.cell, port));
-      final outside = !_definition.cells.contains(neighbor(_node.cell, port));
-      if (destination == null && !(outside && _node.kind == ModuleKind.craft)) {
-        _message('Place a module in this neighboring cell first.');
-        return;
-      }
-      final link = PipelineLink(_node.id, port, destination?.id);
-      final trial = _definition.clone()..links.add(link);
-      final errors = validateGraph(trial);
-      if (errors.isNotEmpty) {
-        _message(errors.first);
-        return;
-      }
-      _edit(() => _definition.links.add(link));
-      outgoing = link;
-    }
-    if (outgoing.to == null) {
-      _message('Completed crafts leave through ${port.label}.');
+  }
+
+  void _tapPip(Port port) {
+    if (_routing && !_isInput(port)) {
+      _routePieces(port);
       return;
     }
     setState(() {
+      _selected
+        ..clear()
+        ..addAll(
+          _isInput(port)
+              ? _result.origins.entries
+                    .where((e) => e.value == port)
+                    .map((e) => e.key)
+              : _node.outputs.entries
+                    .where((e) => e.value == port)
+                    .map((e) => e.key),
+        );
       _tool = _EditorTool.select;
-      _stroke.clear();
       _assemble = false;
-      _assignPort = _assignPort == port ? null : port;
     });
   }
 
   String get _hint {
-    if (_assignPort != null) {
-      return 'Tap pieces to send ${_assignPort!.label}. Tap again to recycle.';
+    if (_routing) {
+      return 'Drag selected paper to an edge pip to connect it. Dragging from a pip to paper works too. Inputs cannot receive outputs.';
     }
     if (_assemble) {
       return 'Tap pieces to include in the craft. Unused paper is recycled.';
     }
     if (_tool == _EditorTool.cut) {
-      return 'Select paper, then tap the two endpoints of a cut.';
+      return 'Drag a line across paper to cut. Pinch to zoom; selected paper limits which pieces are cut.';
     }
     if (_tool == _EditorTool.fold) {
       return _stroke.length == 2
           ? 'Tap the side of the crease to fold over.'
-          : 'Select paper, then tap the two ends of a crease.';
+          : 'Drag a crease across paper, then tap the flap side.';
     }
-    return 'Tap to select · drag selected paper · pinch to zoom · drag empty space to pan';
+    return _node.kind == ModuleKind.craft
+        ? 'Drag paper to move; tap for rotation. Drag empty space to measure, snapping to vertices and grid points. Pinch to pan and zoom.'
+        : 'Drag paper to move; tap for rotation. Pinch to zoom, drag empty space to pan. Select paper and tap Link to route it. Paper settings are below.';
   }
 
   Future<void> _operations() async {
@@ -369,6 +457,26 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
                 subtitle: Text(
                   'Remove an operation and re-record any affected steps.',
                 ),
+              ),
+              Wrap(
+                alignment: WrapAlignment.center,
+                children: [
+                  PipelineQuantity(
+                    Icons.timer_outlined,
+                    '${const PipelineTimingPolicy().nodeTurns(_node)}',
+                    'Turns per batch',
+                  ),
+                  PipelineQuantity(
+                    Icons.recycling,
+                    '${_result.recycled.length}',
+                    'Recycled pieces',
+                  ),
+                  PipelineQuantity(
+                    Icons.monetization_on_outlined,
+                    '+${_result.refund}',
+                    'Recycling refund',
+                  ),
+                ],
               ),
               for (var i = 0; i < _node.commands.length; i++)
                 ListTile(
@@ -422,8 +530,9 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
         leading: BackButton(
           onPressed: () => Navigator.pop(context, _definition),
         ),
-        title: Text(
-          '${_node.kind.label} · ${_node.cell.x + 1}, ${_node.cell.y + 1}',
+        title: Tooltip(
+          message: _node.kind.label,
+          child: Icon(pipelineModuleIcon(_node.kind)),
         ),
         actions: [
           IconButton(
@@ -431,182 +540,220 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
             onPressed: _undo.isEmpty ? null : () => _history(false),
             icon: const Icon(Icons.undo),
           ),
+          _moreTools(),
           IconButton(
-            tooltip: 'Redo',
-            onPressed: _redo.isEmpty ? null : () => _history(true),
-            icon: const Icon(Icons.redo),
-          ),
-          TextButton(
+            tooltip: 'Done',
             onPressed: () => Navigator.pop(context, _definition),
-            child: const Text('Done'),
+            icon: const Icon(Icons.check),
           ),
         ],
       ),
       content: Column(
         children: [
-          Text(
-            '${const PipelineTimingPolicy().nodeTurns(_node)} turns per batch${const PipelineTimingPolicy().setupTurns(_node) == 1 ? ' · includes 1 setup turn' : ''}',
-            style: const TextStyle(color: kPapercutGreen, fontSize: 12),
-          ),
-          if (_node.kind == ModuleKind.paper) _sourceControls(),
-          if (_node.kind == ModuleKind.craft)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: DropdownButton<String>(
-                      isExpanded: true,
-                      value: _node.blueprintId,
-                      items: pipelineBlueprints
-                          .map(
-                            (b) => DropdownMenuItem(
-                              value: b.id,
-                              child: Text(b.name),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (value) {
-                        if (value != null) {
-                          _edit(() => _node.blueprintId = value);
-                        }
-                      },
-                    ),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => setState(() {
-                      _assemble = !_assemble;
-                      _assignPort = null;
-                      _tool = _EditorTool.select;
-                    }),
-                    icon: Icon(
-                      _assemble ? Icons.check_circle : Icons.dashboard_outlined,
-                    ),
-                    label: const Text('Assemble'),
-                  ),
-                ],
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-            child: Text(
-              _hint,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                color: _assignPort != null || _assemble
-                    ? kPapercutGreen
-                    : Colors.white70,
-              ),
-            ),
-          ),
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final size = constraints.biggest;
+                if (_viewportSize != size) {
+                  _viewportSize = size;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) setState(_fitPaper);
+                  });
+                }
                 return Stack(
                   children: [
+                    Positioned.fill(child: _workspace(size)),
                     Positioned.fill(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapUp: (details) => _tap(
-                          _painter().unproject(details.localPosition, size),
-                        ),
-                        onScaleStart: (details) {
-                          _gestureStart = _painter().unproject(
-                            details.localFocalPoint,
-                            size,
-                          );
-                          _gestureZoom = _zoom;
-                          _multitouch = false;
-                          _moving =
-                              _tool == _EditorTool.select &&
-                              _assignPort == null &&
-                              !_assemble &&
-                              _selected.contains(_hit(_gestureStart!)?.id);
-                        },
-                        onScaleUpdate: (details) {
-                          setState(() {
-                            if (details.pointerCount > 1) {
-                              _multitouch = true;
-                              _moving = false;
-                              _drag = Offset.zero;
-                              _zoom = (_gestureZoom * details.scale).clamp(
-                                0.25,
-                                5,
-                              );
-                            } else if (_moving && !_multitouch) {
-                              _drag = _snapped(
-                                _painter().unproject(
-                                      details.localFocalPoint,
-                                      size,
-                                    ) -
-                                    _gestureStart!,
-                              );
-                            } else if (_tool == _EditorTool.select) {
-                              _pan += details.focalPointDelta;
-                            }
-                          });
-                        },
-                        onScaleEnd: (_) {
-                          final drag = _drag;
-                          setState(() {
-                            _drag = Offset.zero;
-                            _moving = false;
-                          });
-                          if (drag.distance > 1e-6) {
-                            _command(
-                              PipelineCommand(
-                                id: _id(),
-                                kind: CommandKind.move,
-                                targets: _selected.toList(),
-                                points: [drag],
-                              ),
-                            );
-                          }
-                        },
-                        child: CustomPaint(painter: _painter()),
+                      child: PipelineRoutingView(
+                        scene: _painter(),
+                        active: _routing ? Set.of(_selected) : const {},
+                        preview: _routePreview,
+                        fromPort: _routeFromPort,
                       ),
                     ),
                     for (final port in Port.values)
-                      Align(
-                        alignment: Alignment(
-                          port.dx.toDouble(),
-                          port.dy.toDouble(),
+                      if (_routing || _usedPort(port))
+                        Positioned.fromRect(
+                          rect: Rect.fromCenter(
+                            center: pipelinePipPosition(port, size),
+                            width: 48,
+                            height: 48,
+                          ),
+                          child: _pip(port),
                         ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: _portButton(port),
-                        ),
+                    if (_selected.isNotEmpty &&
+                        !_assemble &&
+                        _tool == _EditorTool.select)
+                      Positioned(
+                        left: 12,
+                        right: 12,
+                        bottom: 64,
+                        child: _selectionActions(),
                       ),
                   ],
                 );
               },
             ),
           ),
-          if (_selected.isNotEmpty &&
-              _tool == _EditorTool.select &&
-              _assignPort == null &&
-              !_assemble)
+          Row(
+            children: [
+              PipelineScaleIndicator(
+                key: const Key('pipeline-grid-scale'),
+                pixelsPerUnit: _painter().scale(
+                  _viewportSize ?? const Size(360, 400),
+                ),
+              ),
+              const Spacer(),
+              if (_node.kind == ModuleKind.paper)
+                IconButton(
+                  tooltip: 'Paper settings',
+                  onPressed: _paperSettings,
+                  icon: const Icon(Icons.note_add_outlined),
+                ),
+              if (_node.kind == ModuleKind.cut)
+                _toolButton(_EditorTool.cut, Icons.content_cut, 'Scissors'),
+              if (_node.kind == ModuleKind.fold)
+                _toolButton(_EditorTool.fold, Icons.flip, 'Fold'),
+              if (_node.kind == ModuleKind.craft) ...[
+                IconButton(
+                  tooltip: 'Blueprint',
+                  onPressed: _chooseBlueprint,
+                  icon: const Icon(Icons.view_quilt_outlined),
+                ),
+                _toolButton(_EditorTool.measure, Icons.straighten, 'Measure'),
+                IconButton(
+                  tooltip: 'Assemble',
+                  color: _assemble ? kPapercutGreen : null,
+                  onPressed: () => setState(() {
+                    _assemble = !_assemble;
+                    _routing = false;
+                    _tool = _EditorTool.select;
+                  }),
+                  icon: const Icon(Icons.dashboard_outlined),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _moreTools() => PopupMenuButton<String>(
+    tooltip: 'More tools',
+    icon: Icon(
+      Icons.more_vert,
+      color: _result.errors.isNotEmpty ? kPapercutPink : null,
+    ),
+    onSelected: (action) {
+      switch (action) {
+        case 'redo':
+          _history(true);
+        case 'pieces':
+          _pieceTray();
+        case 'operations':
+          _operations();
+        case 'fit':
+          setState(_fitPaper);
+        case 'zoom-in':
+          _cameraStep(1.3);
+        case 'zoom-out':
+          _cameraStep(1 / 1.3);
+        case 'snap':
+          setState(() => _snap = !_snap);
+        case 'labels':
+          setState(() => _labels = !_labels);
+        case 'help':
+          _message(_hint);
+        case 'issues':
+          showModalBottomSheet<void>(
+            context: context,
+            builder: (_) => SafeArea(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final error in _result.errors.toSet())
+                    ListTile(title: Text(error)),
+                ],
+              ),
+            ),
+          );
+      }
+    },
+    itemBuilder: (_) => [
+      PopupMenuItem(
+        value: 'redo',
+        enabled: _redo.isNotEmpty,
+        child: const ListTile(leading: Icon(Icons.redo), title: Text('Redo')),
+      ),
+      const PopupMenuItem(
+        value: 'pieces',
+        child: ListTile(
+          leading: Icon(Icons.layers_outlined),
+          title: Text('Paper pieces'),
+        ),
+      ),
+      const PopupMenuItem(
+        value: 'operations',
+        child: ListTile(
+          leading: Icon(Icons.history),
+          title: Text('Recorded operations'),
+        ),
+      ),
+      const PopupMenuItem(
+        value: 'fit',
+        child: ListTile(
+          leading: Icon(Icons.center_focus_strong),
+          title: Text('Fit workspace'),
+        ),
+      ),
+      const PopupMenuItem(value: 'zoom-in', child: Text('Zoom in')),
+      const PopupMenuItem(value: 'zoom-out', child: Text('Zoom out')),
+      CheckedPopupMenuItem(
+        value: 'snap',
+        checked: _snap,
+        child: const Text('Snap to grid'),
+      ),
+      CheckedPopupMenuItem(
+        value: 'labels',
+        checked: _labels,
+        child: const Text('Routing labels'),
+      ),
+      if (_result.errors.isNotEmpty)
+        const PopupMenuItem(value: 'issues', child: Text('Needs attention')),
+      const PopupMenuItem(value: 'help', child: Text('Workspace help')),
+    ],
+  );
+
+  Widget _selectionActions() => Center(
+    child: Material(
+      key: const Key('piece-actions'),
+      color: kPapercutBackground.withValues(alpha: .96),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: Colors.white24),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_rotating && !_routing)
             SizedBox(
-              height: 42,
+              height: 48,
               child: Row(
                 children: [
-                  const Icon(Icons.rotate_right, size: 18),
                   Expanded(
                     child: Slider(
+                      key: const Key('piece-rotation'),
                       value: _rotation,
                       min: -math.pi,
                       max: math.pi,
-                      label: '${(_rotation * 180 / math.pi).round()}°',
                       onChanged: (v) => setState(
                         () => _rotation = _snap
                             ? (v * 12 / math.pi).round() * math.pi / 12
                             : v,
                       ),
-                      onChangeEnd: (v) {
-                        final angle = _rotation;
-                        final pivot = _selectionCenter();
+                      onChangeEnd: (_) {
+                        final angle = _rotation, pivot = _selectionCenter();
                         setState(() => _rotation = 0);
                         if (angle.abs() > 1e-6) {
                           _command(
@@ -622,201 +769,473 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
                       },
                     ),
                   ),
-                  Text('${(_rotation * 180 / math.pi).round()}°'),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: Text('${(_rotation * 180 / math.pi).round()}°'),
+                  ),
                 ],
               ),
             ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _toolButton(
-                  _EditorTool.select,
-                  Icons.near_me_outlined,
-                  'Select',
-                ),
-                if (_node.kind == ModuleKind.cut)
-                  _toolButton(_EditorTool.cut, Icons.content_cut, 'Scissors'),
-                if (_node.kind == ModuleKind.fold) ...[
-                  _toolButton(_EditorTool.fold, Icons.flip, 'Fold'),
-                  IconButton(
-                    tooltip: 'Unfold selected paper',
-                    onPressed: _selected.isEmpty
-                        ? null
-                        : () => _command(
-                            PipelineCommand(
-                              id: _id(),
-                              kind: CommandKind.unfold,
-                              targets: _selected.toList(),
-                              points: [_selectionCenter()],
-                            ),
-                          ),
-                    icon: const Icon(Icons.unfold_more),
-                  ),
-                ],
-                IconButton(
-                  tooltip: 'Snap to grid',
-                  color: _snap ? kPapercutGreen : Colors.white38,
-                  onPressed: () => setState(() => _snap = !_snap),
-                  icon: const Icon(Icons.grid_4x4),
-                ),
-                IconButton(
-                  tooltip: 'Show routing labels',
-                  onPressed: () => setState(() => _labels = !_labels),
-                  icon: const Icon(Icons.label_outline),
-                ),
-                IconButton(
-                  tooltip: 'Fit workspace',
-                  onPressed: () => setState(_fitPaper),
-                  icon: const Icon(Icons.center_focus_strong),
-                ),
-                IconButton(
-                  tooltip: 'Recorded operations',
-                  onPressed: _operations,
-                  icon: const Icon(Icons.format_list_numbered),
-                ),
-                IconButton(
-                  tooltip: 'Paper pieces',
-                  onPressed: _pieceTray,
-                  icon: const Icon(Icons.layers_outlined),
-                ),
-                if (_stroke.isNotEmpty || _assignPort != null || _assemble)
-                  IconButton(
-                    tooltip: 'Cancel tool or assignment',
-                    onPressed: () => setState(() {
-                      _stroke.clear();
-                      _assignPort = null;
-                      _assemble = false;
-                      _tool = _EditorTool.select;
-                    }),
-                    icon: const Icon(Icons.close),
-                  ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Text(
-              'Recycles ${_result.recycled.length} piece(s) · +${_result.refund} money / run',
-              style: const TextStyle(fontSize: 12, color: Colors.white60),
-            ),
-          ),
-          if (_result.errors.isNotEmpty)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 70),
-              child: SingleChildScrollView(
-                child: Text(
-                  _result.errors.toSet().join('\n'),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xffffb3ba),
-                  ),
-                ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PipelineQuantity(
+                Icons.layers_outlined,
+                '${_selected.length}',
+                'Selected pieces',
               ),
-            ),
-          if (_result.craft?.valid == true)
-            Text(
-              _result.craft!.standard
-                  ? 'Standard craft ready'
-                  : 'Silhouette variation ready',
-              style: const TextStyle(color: kPapercutGreen),
+              IconButton(
+                tooltip: 'Link pieces',
+                color: _routing ? Colors.orangeAccent : null,
+                onPressed: () => setState(() {
+                  _routing = !_routing;
+                  _rotating = false;
+                  _tool = _EditorTool.select;
+                  _stroke.clear();
+                  _routePreview = null;
+                  _linking = false;
+                }),
+                icon: const Icon(Icons.link),
+              ),
+              if (_routing && _selected.any(_node.outputs.containsKey))
+                IconButton(
+                  tooltip: 'Unlink pieces',
+                  onPressed: () => _edit(() {
+                    for (final id in _selected) {
+                      _node.outputs.remove(id);
+                    }
+                  }),
+                  icon: const Icon(Icons.link_off),
+                ),
+              if (!_routing)
+                IconButton(
+                  tooltip: 'Rotate',
+                  color: _rotating ? kPapercutGreen : null,
+                  onPressed: () => setState(() => _rotating = !_rotating),
+                  icon: const Icon(Icons.rotate_right),
+                ),
+              if (_node.kind == ModuleKind.fold && !_routing)
+                IconButton(
+                  tooltip: 'Unfold',
+                  onPressed: () => _command(
+                    PipelineCommand(
+                      id: _id(),
+                      kind: CommandKind.unfold,
+                      targets: _selected.toList(),
+                      points: [_selectionCenter()],
+                    ),
+                  ),
+                  icon: const Icon(Icons.unfold_more),
+                ),
+              IconButton(
+                tooltip: 'Deselect',
+                onPressed: () => setState(() {
+                  _selected.clear();
+                  _rotating = false;
+                  _routing = false;
+                  _routePreview = null;
+                }),
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> _paperSettings() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (context) => StatefulBuilder(
+      builder: (context, refresh) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _sourceControls(() => refresh(() {})),
+              IconButton(
+                tooltip: 'Close settings',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.check),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Future<void> _chooseBlueprint() => showModalBottomSheet<void>(
+    context: context,
+    builder: (context) => SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          for (final b in pipelineBlueprints)
+            ListTile(
+              title: Text(b.name),
+              selected: _node.blueprintId == b.id,
+              onTap: () {
+                _edit(() => _node.blueprintId = b.id);
+                setState(_fitPaper);
+                Navigator.pop(context);
+              },
             ),
         ],
       ),
     ),
   );
 
+  Widget _workspace(Size size) => Listener(
+    onPointerDown: (event) {
+      if (_pointers.isEmpty) {
+        _pointerStart = _painter().unproject(event.localPosition, size);
+        _multitouch = false;
+        _measurementBeforeGesture = List.of(_measurement);
+      }
+      _pointers.add(event.pointer);
+      if (_pointers.length > 1) {
+        setState(() {
+          _multitouch = true;
+          _moving = false;
+          _drawing = false;
+          _measuring = false;
+          _drag = Offset.zero;
+          _stroke.clear();
+          _measurement = List.of(_measurementBeforeGesture);
+        });
+      }
+    },
+    onPointerUp: (event) => _pointers.remove(event.pointer),
+    onPointerCancel: (event) {
+      _pointers.remove(event.pointer);
+      setState(() {
+        _multitouch = true;
+        _drawing = false;
+        _moving = false;
+        _measuring = false;
+        _drag = Offset.zero;
+        _linking = false;
+        _routePreview = null;
+        _stroke.clear();
+        _measurement = List.of(_measurementBeforeGesture);
+      });
+    },
+    onPointerSignal: (event) {
+      if (event is PointerScrollEvent) {
+        GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+          setState(
+            () => _zoomAt(
+              _zoom * math.exp(-event.scrollDelta.dy * .002),
+              event.localPosition,
+              size,
+            ),
+          );
+        });
+      }
+    },
+    child: GestureDetector(
+      key: const Key('pipeline-workspace'),
+      behavior: HitTestBehavior.opaque,
+      onTapUp: (details) {
+        if (!_multitouch) {
+          final pip = _pipAt(details.localPosition, size);
+          if (pip != null) {
+            _tapPip(pip);
+          } else {
+            _tap(_painter().unproject(details.localPosition, size));
+          }
+        }
+      },
+      onScaleStart: (details) {
+        _gestureStart =
+            _pointerStart ??
+            _painter().unproject(details.localFocalPoint, size);
+        _pinchAnchor = _painter().unproject(details.localFocalPoint, size);
+        _gestureZoom = _zoom;
+        _gestureScale = 1;
+        _pointerCount = details.pointerCount;
+        _gestureSpacing = pipelineGridSpacing(_painter().scale(size));
+        _multitouch =
+            _multitouch ||
+            details.pointerCount > 1 ||
+            details.pointerCount == 0;
+        if (_multitouch || _assemble || _animation.isAnimating) {
+          return;
+        }
+        if (_routing) {
+          final localStart = _painter().project(_gestureStart!, size);
+          final pip = _pipAt(localStart, size), hit = _hit(_gestureStart!);
+          if (pip != null || hit != null) {
+            setState(() {
+              if (hit != null && pip == null && !_selected.contains(hit.id)) {
+                _selected
+                  ..clear()
+                  ..add(hit.id);
+              }
+              _routeFromPort = pip;
+              _routePreview = details.localFocalPoint;
+              _linking = true;
+            });
+          }
+          return;
+        }
+        final hit = _hit(_gestureStart!);
+        setState(() {
+          _measurementBeforeGesture = List.of(_measurement);
+          _measuring =
+              _tool == _EditorTool.measure ||
+              (_tool == _EditorTool.select &&
+                  hit == null &&
+                  _node.kind == ModuleKind.craft);
+          _drawing =
+              _tool == _EditorTool.cut ||
+              (_tool == _EditorTool.fold && _stroke.length != 2);
+          if (_measuring) {
+            final start = _measurementSnap(_gestureStart!, size);
+            _measurement = [start, start];
+          } else if (_drawing) {
+            final start = _snapped(_gestureStart!, spacing: _gestureSpacing);
+            _stroke
+              ..clear()
+              ..addAll([start, start]);
+          } else if (_tool == _EditorTool.select && hit != null) {
+            if (!_selected.contains(hit.id)) {
+              _selected
+                ..clear()
+                ..add(hit.id);
+            }
+            _moving = true;
+          }
+        });
+      },
+      onScaleUpdate: (details) {
+        setState(() {
+          if (details.pointerCount > 1 || details.pointerCount == 0) {
+            if (_pointerCount != details.pointerCount) {
+              _gestureZoom = _zoom;
+              _gestureScale = details.scale;
+              _pinchAnchor = _painter().unproject(
+                details.localFocalPoint,
+                size,
+              );
+            }
+            _multitouch = true;
+            _moving = false;
+            _drawing = false;
+            _measuring = false;
+            _drag = Offset.zero;
+            _linking = false;
+            _routePreview = null;
+            _stroke.clear();
+            _zoom = (_gestureZoom * details.scale / _gestureScale).clamp(
+              .05,
+              8.0,
+            );
+            _pan =
+                details.localFocalPoint -
+                size.center(Offset.zero) -
+                (_pinchAnchor - _center) * _painter().scale(size);
+          } else if (!_multitouch) {
+            final world = _painter().unproject(details.localFocalPoint, size);
+            if (_linking) {
+              final pip = _pipAt(details.localFocalPoint, size);
+              _routePreview = _routeFromPort == null && pip != null
+                  ? pipelinePipPosition(pip, size)
+                  : details.localFocalPoint;
+            } else if (_measuring) {
+              _measurement[1] = _measurementSnap(world, size);
+            } else if (_drawing) {
+              _stroke[1] = _snapped(world, spacing: _gestureSpacing);
+            } else if (_moving) {
+              _drag = _snapped(
+                world - _gestureStart!,
+                spacing: _gestureSpacing,
+              );
+            } else if (_tool == _EditorTool.select && !_routing && !_assemble) {
+              _pan += details.focalPointDelta;
+            }
+          }
+          _pointerCount = details.pointerCount;
+        });
+      },
+      onScaleEnd: (_) {
+        if (_linking) {
+          final preview = _routePreview;
+          final port =
+              _routeFromPort ??
+              (preview == null ? null : _pipAt(preview, size));
+          final hit = preview == null
+              ? null
+              : _hit(_painter().unproject(preview, size));
+          final fromPip = _routeFromPort != null;
+          setState(() {
+            _linking = false;
+            _routePreview = null;
+            _routeFromPort = null;
+          });
+          if (!_multitouch && port != null && (!fromPip || hit != null)) {
+            if (fromPip && hit != null && !_selected.contains(hit.id)) {
+              _selected
+                ..clear()
+                ..add(hit.id);
+            }
+            _routePieces(port);
+          }
+          return;
+        }
+
+        final drag = _drag, line = List<Offset>.of(_stroke), drawing = _drawing;
+        setState(() {
+          _drag = Offset.zero;
+          _moving = false;
+          _drawing = false;
+          _measuring = false;
+        });
+        if (_multitouch) return;
+        if (drag.distance > 1e-6) {
+          _command(
+            PipelineCommand(
+              id: _id(),
+              kind: CommandKind.move,
+              targets: _selected.toList(),
+              points: [drag],
+            ),
+          );
+        } else if (drawing) {
+          if (line.length == 2 &&
+              (line[1] - line[0]).distance * _painter().scale(size) >= 6) {
+            if (_tool == _EditorTool.cut) {
+              _commitLine(CommandKind.cut, line);
+              setState(() => _stroke.clear());
+            }
+            // A folded crease waits for a tap on the flap side.
+          } else {
+            setState(() => _stroke.clear());
+          }
+        }
+      },
+      child: CustomPaint(painter: _painter()),
+    ),
+  );
+
   Widget _toolButton(_EditorTool tool, IconData icon, String label) =>
-      TextButton.icon(
-        style: TextButton.styleFrom(
+      IconButton(
+        tooltip: label,
+        style: IconButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
           foregroundColor: _tool == tool ? kPapercutGreen : Colors.white70,
         ),
         onPressed: () => setState(() {
-          _tool = tool;
-          _assignPort = null;
+          _tool = _tool == tool ? _EditorTool.select : tool;
+          _routing = false;
+          _rotating = false;
           _assemble = false;
           _stroke.clear();
         }),
-        icon: Icon(icon),
-        label: Text(label),
+        icon: Icon(icon, size: 24),
       );
 
-  Widget _portButton(Port port) {
-    final input = _definition.links.any(
-      (l) => l.to == _node.id && l.port.opposite == port,
-    );
-    final output = _definition.links
-        .where((l) => l.from == _node.id && l.port == port)
-        .firstOrNull;
-    final count = _node.outputs.values.where((p) => p == port).length;
-    return OutlinedButton(
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(46, 42),
-        padding: const EdgeInsets.all(7),
-        backgroundColor: kPapercutBackground.withValues(alpha: 0.95),
-        foregroundColor: _assignPort == port
-            ? kPapercutGreen
-            : input
-            ? kPapercutPink
-            : Colors.white,
-        side: BorderSide(
-          color: _assignPort == port ? kPapercutGreen : Colors.white38,
+  Widget _pip(Port port) {
+    final input = _isInput(port), used = _usedPort(port);
+    final label =
+        '${port.label} ${input
+            ? 'input'
+            : used
+            ? 'output'
+            : 'connect'}';
+    final color = input
+        ? kPapercutPink
+        : used
+        ? Colors.orangeAccent
+        : Colors.white38;
+    return Semantics(
+      label: label,
+      onTap: () => _tapPip(port),
+      child: IgnorePointer(
+        child: Tooltip(
+          message: label,
+          child: Center(
+            child: Container(
+              key: ValueKey('pip-${port.name}'),
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: used ? color : kPapercutBackground,
+                border: Border.all(color: color, width: 1.5),
+              ),
+            ),
+          ),
         ),
-      ),
-      onPressed: () => _port(port),
-      child: Text(
-        '${port.label}\n${input
-            ? 'IN'
-            : output?.to == null && output != null
-            ? 'OUT'
-            : output != null
-            ? '$count →'
-            : '+'}',
-        textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 10),
       ),
     );
   }
 
-  Widget _sourceControls() => Wrap(
+  Widget _sourceControls([VoidCallback? refresh]) => Wrap(
     crossAxisAlignment: WrapCrossAlignment.center,
     spacing: 4,
     children: [
-      const Text('Sheet'),
-      DropdownButton<int>(
-        value: _node.width,
-        items: [
-          for (var i = 1; i <= 24; i++)
-            DropdownMenuItem(value: i, child: Text('$i')),
-        ],
-        onChanged: (v) {
-          if (v != null) _edit(() => _node.width = v);
-        },
+      const Tooltip(
+        message: 'Paper dimensions',
+        child: Icon(Icons.crop_portrait),
+      ),
+      SizedBox(
+        width: 64,
+        child: DropdownButton<int>(
+          isExpanded: true,
+          value: _node.width,
+          items: [
+            for (var i = 1; i <= 24; i++)
+              DropdownMenuItem(value: i, child: Text('$i')),
+          ],
+          onChanged: (v) {
+            if (v != null) {
+              _edit(() => _node.width = v);
+              setState(_fitPaper);
+              refresh?.call();
+            }
+          },
+        ),
       ),
       const Text('×'),
-      DropdownButton<int>(
-        value: _node.height,
-        items: [
-          for (var i = 1; i <= 24; i++)
-            DropdownMenuItem(value: i, child: Text('$i')),
-        ],
-        onChanged: (v) {
-          if (v != null) _edit(() => _node.height = v);
-        },
+      SizedBox(
+        width: 64,
+        child: DropdownButton<int>(
+          isExpanded: true,
+          value: _node.height,
+          items: [
+            for (var i = 1; i <= 24; i++)
+              DropdownMenuItem(value: i, child: Text('$i')),
+          ],
+          onChanged: (v) {
+            if (v != null) {
+              _edit(() => _node.height = v);
+              setState(_fitPaper);
+              refresh?.call();
+            }
+          },
+        ),
       ),
       for (final color in [kPapercutYellow, kPapercutPink, kPapercutGreen])
         IconButton(
           tooltip: 'Paper color',
-          onPressed: () => _edit(() => _node.color = color.toARGB32()),
+          onPressed: () {
+            _edit(() => _node.color = color.toARGB32());
+            refresh?.call();
+          },
           icon: Icon(
             _node.color == color.toARGB32() ? Icons.check_circle : Icons.circle,
             color: color,
           ),
         ),
-      Text(
-        '${_node.width * _node.height} money / run',
-        style: const TextStyle(fontSize: 12),
+      PipelineQuantity(
+        Icons.monetization_on_outlined,
+        '${_node.width * _node.height}',
+        'Paper cost per batch',
       ),
     ],
   );
