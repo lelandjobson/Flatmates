@@ -200,3 +200,10 @@ Version 2 reloads and undo/redo never apply the migration again.
 Unit-coordinate fixtures explicitly use one-unit worlds; room-size tests cover
 the default enlarged footprint, all square/triangle attachment combinations,
 extra furniture capacity, migration, save round-trips and camera centering.
+
+## GPU room renderer
+
+The room builder now opts into a persistent, depth-tested Flutter Scene backend.
+See [renderer setup, diagnostics, and native tests](room-renderer.md). Other
+views retain the Canvas painter. A full native rebuild enables the new backend;
+room devtools can switch back to Canvas for comparison.

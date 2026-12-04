@@ -18,6 +18,9 @@ class Scene extends ChangeNotifier {
   double overlayPaintMs = 0;
 
   final List<Mesh> _meshes = [];
+
+  /// Depth-tested decorations, excluded from gameplay picking and Canvas.
+  List<Mesh> gpuOverlays = const [];
   final List<DirectionalLight> _lights = [];
   final List<SceneAnimatable> _animatables = [];
   final List<RenderGroup> _renderGroups = [];

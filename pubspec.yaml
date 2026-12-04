@@ -5,6 +5,7 @@ version: 1.0.0+1
 
 environment:
   sdk: ^3.10.0
+  flutter: ">=3.47.0"
 
 dependencies:
   flutter:
@@ -18,8 +19,14 @@ dependencies:
   flutter_svg: ^2.0.15+2
   card_swiper: ^3.0.1
   path_provider: ^2.1.6
+  flutter_gpu:
+    sdk: flutter
+  flutter_scene: 0.24.6
 
 dev_dependencies:
+  integration_test:
+    sdk: flutter
+  hooks: ^2.2.0
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
@@ -34,6 +41,7 @@ flutter:
     - shaders/landscape_crumple.frag
 
   assets:
+    - flutter_scene_generated/
     - lib/geometry/prefabs/Cableclamp.obj
     - assets/crafts/
     - assets/crafts/img/

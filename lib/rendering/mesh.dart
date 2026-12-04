@@ -28,6 +28,8 @@ class Mesh extends Transformable {
     this.surfaceTexture,
     this.textureUp,
     this.shadeEdges = false,
+    this.gpuUnlit = false,
+    this.gpuLineWidth,
   }) : _geometry = geometry,
        _material = material,
        _highlightColor = null,
@@ -44,6 +46,13 @@ class Mesh extends Transformable {
   final String name;
   final bool highlightOnClick;
   bool visible;
+
+  /// Surface ink and editing marks keep their authored color in the GPU path.
+  final bool gpuUnlit;
+
+  /// GPU-only annotation segments: two-index faces, with camera-facing width.
+  /// Updating width changes shader state without uploading endpoints again.
+  double? gpuLineWidth;
 
   /// Ground-plane paper: paint under volumes / structures / friends.
   bool groundPlane;

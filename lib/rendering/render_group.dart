@@ -5,11 +5,12 @@ import '../geometry/tessellation.dart';
 import 'mesh.dart';
 
 /// A collection of meshes that are rendered together with adaptive tessellation
-/// to ensure correct depth-sorted rendering of overlapping geometry.
+/// to improve the legacy Canvas painter's depth-sort approximation.
 ///
 /// The tessellation subdivides large faces of larger meshes to match the
 /// granularity of the smallest mesh in the group, making the Painter's
-/// Algorithm depth sort accurate for all face combinations.
+/// Algorithm depth sort more granular. This cannot resolve intersecting faces
+/// or cyclic overlap in general; the room builder's GPU path uses a depth buffer.
 ///
 /// Usage:
 /// ```dart

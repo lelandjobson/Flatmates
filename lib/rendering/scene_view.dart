@@ -1,3 +1,5 @@
+import 'gpu/gpu_scene_view.dart';
+import 'gpu/renderer_controller.dart';
 import 'dart:developer';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -24,6 +26,7 @@ class SceneView extends StatelessWidget {
   const SceneView({
     super.key,
     required this.scene,
+    this.renderer,
     this.gridMotif,
     this.groundOutlines,
     this.groundOutlineColor = kWorldOutlineColor,
@@ -31,6 +34,7 @@ class SceneView extends StatelessWidget {
   });
 
   final Scene scene;
+  final SceneRendererController? renderer;
   final GridMotif? gridMotif;
   final Iterable<OutlineEdge>? groundOutlines;
   final Color groundOutlineColor;
@@ -38,7 +42,7 @@ class SceneView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
+    final canvas = CustomPaint(
       painter: ScenePainter(
         scene: scene,
         gridMotif: gridMotif,
@@ -48,6 +52,20 @@ class SceneView extends StatelessWidget {
       ),
       isComplex: true,
       willChange: true,
+    );
+    final control = renderer;
+    if (control == null) return canvas;
+    return ListenableBuilder(
+      listenable: control,
+      builder: (context, _) {
+        if (control.requested == SceneBackend.canvas) return canvas;
+        return GpuSceneView(
+          key: ValueKey(control.requested),
+          scene: scene,
+          controller: control,
+          fallback: canvas,
+        );
+      },
     );
   }
 }

@@ -1,3 +1,5 @@
+import '../room_builder/gpu_ink.dart';
+import '../rendering/gpu/renderer_controller.dart';
 import '../room_builder/wall_visibility.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -58,7 +60,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   final paperAtlas = RoomPaperAtlas();
   final surfaceShades = RoomSurfaceShades();
   final renderCache = RoomRenderCache();
+  final gpuInk = RoomGpuInk();
   late final previewFade = RoomPreviewFade(vsync: this, onChanged: _refresh);
+  final renderer = SceneRendererController();
   late final Camera camera;
   late final Scene scene;
   late final MapLookCameraController navigation;
@@ -82,6 +86,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   @override
   void initState() {
     super.initState();
+    renderer.addListener(_rendererChanged);
+    renderer.startFrameTimings();
     world = widget.controller ?? RoomBuilderController();
     camera = Camera(
       name: 'Room builder',
@@ -148,8 +154,17 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     _refresh();
   }
 
+  void _rendererChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _refresh();
+    devToolsEntry?.markNeedsBuild();
+  }
+
   @override
   void dispose() {
+    renderer.removeListener(_rendererChanged);
+    renderer.dispose();
     devToolsEntry?.remove();
     devToolsEntry?.dispose();
     operationSubscription?.cancel();
@@ -308,7 +323,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         revealTargets: revealTargets[e.id] ?? const [],
       );
       if (opacity > .4) visible.add('${s.owner}/${s.key}');
-      if (opacity < .04) continue;
+      // GPU visibility retains buffers across wall reveals. Canvas still
+      // omits fully hidden panels from its projection/sorting work.
+      if (opacity < .04 && renderer.active != SceneBackend.gpu) continue;
       for (final (index, geometry) in renderCache.surfaceGeometry(s).indexed) {
         meshes.add(
           Mesh(
@@ -330,7 +347,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                       creationAnimations[s.owner]?.value ?? 1,
                     ),
               opacity:
-                  opacity *
+                  (opacity < .04 ? 0 : opacity) *
                   volumeCreationOpacity(
                     creationAnimations[s.owner]?.value ?? 1,
                   ),
@@ -386,6 +403,24 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         reducedMotion: MediaQuery.disableAnimationsOf(context),
       ),
     );
+    final nearby =
+        (globalFocus ? focus : null) ??
+        (mode == _Mode.edit && navigation.distance < 3
+            ? _surfaceHit(viewport.center(Offset.zero))?.surface
+            : null);
+    scene.gpuOverlays = renderer.active == SceneBackend.gpu
+        ? gpuInk.build(
+            world,
+            camera,
+            viewport,
+            visible,
+            focus: nearby != null && world.entities[nearby.owner]!.item.isRoom
+                ? nearby
+                : null,
+            stroke: stroke,
+            cutting: tool == _Tool.scissors,
+          )
+        : const [];
     scene.setMeshes(meshes);
   }
 
@@ -444,6 +479,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
               ),
               child: RoomBuilderDevTools(
                 world: world,
+                renderer: renderer,
                 onClose: _closeDevTools,
                 onClear: _clearWorld,
               ),
@@ -614,6 +650,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           _refresh();
         }
         setState(() {});
+        if (renderer.active == SceneBackend.gpu) _refresh();
       } else if (world.rooms.isNotEmpty) {
         navigation.pan(d.focalPointDelta);
       }
@@ -634,6 +671,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       );
     }
     setState(() => stroke.clear());
+    if (renderer.active == SceneBackend.gpu) _refresh();
   }
 
   void _scroll(PointerSignalEvent e) {
@@ -837,6 +875,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                         onPointerHover: (e) {
                           if (globalFocus && pointers.isEmpty) {
                             setState(() => _pointAt(e.localPosition));
+                            if (renderer.active == SceneBackend.gpu) _refresh();
                           }
                         },
                         onPointerDown: (e) {
@@ -844,6 +883,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                           pointers.add(e.pointer);
                           if (globalFocus && pointers.length == 1) {
                             setState(() => _pointAt(e.localPosition));
+                            if (renderer.active == SceneBackend.gpu) _refresh();
                           }
                           if (pointers.length > 1) {
                             multitouch = true;
@@ -881,30 +921,32 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                               RepaintBoundary(
                                 child: SceneView(
                                   scene: scene,
+                                  renderer: renderer,
                                   debugOptions: const SceneDebugOptions(
                                     showWorldXyPlane: false,
                                   ),
                                 ),
                               ),
-                              IgnorePointer(
-                                child: CustomPaint(
-                                  painter: FaceInkPainter(
-                                    world,
-                                    camera,
-                                    Set.of(visible),
-                                    focus: gridSurface,
-                                    stroke: List.of(stroke),
-                                    cutting: tool == _Tool.scissors,
-                                    spacing: gridSurface == null
-                                        ? .125
-                                        : faceSpacing(
-                                            camera,
-                                            viewport,
-                                            gridSurface.frame,
-                                          ),
+                              if (renderer.active != SceneBackend.gpu)
+                                IgnorePointer(
+                                  child: CustomPaint(
+                                    painter: FaceInkPainter(
+                                      world,
+                                      camera,
+                                      Set.of(visible),
+                                      focus: gridSurface,
+                                      stroke: List.of(stroke),
+                                      cutting: tool == _Tool.scissors,
+                                      spacing: gridSurface == null
+                                          ? .125
+                                          : faceSpacing(
+                                              camera,
+                                              viewport,
+                                              gridSurface.frame,
+                                            ),
+                                    ),
                                   ),
                                 ),
-                              ),
                               RoomFocusReticle(
                                 events: world.operationEvents,
                                 focused: globalFocus,

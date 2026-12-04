@@ -1,0 +1,74 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+import '../../debug/frame_timing_stats.dart';
+
+enum SceneBackend { canvas, gpu, auto }
+
+class GpuRenderStats {
+  const GpuRenderStats({
+    this.draws = 0,
+    this.encodeMs = 0,
+    this.nodes = 0,
+    this.triangles = 0,
+    this.geometryUploads = 0,
+    this.textureUploads = 0,
+    this.textures = 0,
+    this.syncMs = 0,
+    this.renderScale = 1,
+  });
+  final int draws, nodes, triangles, geometryUploads, textureUploads, textures;
+  final double encodeMs, syncMs, renderScale;
+}
+
+/// Session-only renderer selection and diagnostics; never saved with a world.
+class SceneRendererController extends ChangeNotifier {
+  SceneRendererController({SceneBackend backend = SceneBackend.auto})
+    : _requested = backend;
+  SceneBackend _requested;
+  SceneBackend get requested => _requested;
+  SceneBackend active = SceneBackend.canvas;
+  String? failure;
+  final stats = ValueNotifier(const GpuRenderStats());
+  bool _disposed = false, _sampling = false;
+  final _sampler = FrameTimingSampler();
+  final frameTimings = ValueNotifier(const FrameTimingSnapshot());
+  void startFrameTimings() {
+    if (_sampling || _disposed) return;
+    _sampling = true;
+    SchedulerBinding.instance.addTimingsCallback(_timings);
+  }
+
+  void _timings(List<FrameTiming> timings) {
+    if (_disposed) return;
+    final snapshot = _sampler.add(timings);
+    if (snapshot != null) frameTimings.value = snapshot;
+  }
+
+  void publish(GpuRenderStats value) {
+    if (!_disposed) stats.value = value;
+  }
+
+  void select(SceneBackend value) {
+    if (_requested == value) return;
+    _requested = value;
+    failure = null;
+    if (value == SceneBackend.canvas) active = SceneBackend.canvas;
+    notifyListeners();
+  }
+
+  void report(SceneBackend value, {String? reason}) {
+    if (_disposed || (active == value && failure == reason)) return;
+    active = value;
+    failure = reason;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    if (_sampling) SchedulerBinding.instance.removeTimingsCallback(_timings);
+    frameTimings.dispose();
+    stats.dispose();
+    super.dispose();
+  }
+}

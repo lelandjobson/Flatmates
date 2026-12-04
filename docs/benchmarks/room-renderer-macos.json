@@ -1,0 +1,187 @@
+{
+  "date": "2026-12-04",
+  "platform": "macOS 26.6.2 arm64, Apple M5",
+  "build": "profile",
+  "flutter": "3.47.8",
+  "flutterScene": "0.24.6",
+  "fixture": "1/4/16/64 connected square rooms, each with desk, chair, bed and floor drawing. 30 warm-up and 120 scroll navigation steps per backend. Fixed random seed.",
+  "measurement": "Engine FrameTiming callbacks. UI and raster thread costs; not GPU timestamps or a measured mobile FPS guarantee. Initial shader warm-up excluded.",
+  "results": [
+    {
+      "fixture": "canvas_1",
+      "meshes": 22,
+      "draws": 132,
+      "frameCount": 120,
+      "uiMs": {
+        "median": 3.744,
+        "p90": 4.315,
+        "p95": 4.455,
+        "max": 4.964
+      },
+      "rasterMs": {
+        "median": 0.843,
+        "p90": 1.224,
+        "p95": 1.353,
+        "max": 2.702
+      },
+      "framesOverUiBudget": 0,
+      "framesOverRasterBudget": 0
+    },
+    {
+      "fixture": "gpu_1",
+      "meshes": 22,
+      "draws": 24,
+      "triangles": 266,
+      "renderScale": 1.0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "frameCount": 120,
+      "uiMs": {
+        "median": 3.084,
+        "p90": 3.425,
+        "p95": 3.51,
+        "max": 4.79
+      },
+      "rasterMs": {
+        "median": 0.473,
+        "p90": 0.683,
+        "p95": 0.74,
+        "max": 4.065
+      },
+      "framesOverUiBudget": 0,
+      "framesOverRasterBudget": 0
+    },
+    {
+      "fixture": "canvas_4",
+      "meshes": 80,
+      "draws": 480,
+      "frameCount": 120,
+      "uiMs": {
+        "median": 5.78,
+        "p90": 6.869,
+        "p95": 7.112,
+        "max": 7.661
+      },
+      "rasterMs": {
+        "median": 1.459,
+        "p90": 1.631,
+        "p95": 1.712,
+        "max": 5.897
+      },
+      "framesOverUiBudget": 0,
+      "framesOverRasterBudget": 0
+    },
+    {
+      "fixture": "gpu_4",
+      "meshes": 80,
+      "draws": 85,
+      "triangles": 968,
+      "renderScale": 1.0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "frameCount": 120,
+      "uiMs": {
+        "median": 3.87,
+        "p90": 4.655,
+        "p95": 4.823,
+        "max": 5.112
+      },
+      "rasterMs": {
+        "median": 0.416,
+        "p90": 0.531,
+        "p95": 0.588,
+        "max": 2.121
+      },
+      "framesOverUiBudget": 0,
+      "framesOverRasterBudget": 0
+    },
+    {
+      "fixture": "canvas_16",
+      "meshes": 304,
+      "draws": 1824,
+      "frameCount": 120,
+      "uiMs": {
+        "median": 6.725,
+        "p90": 7.958,
+        "p95": 8.189,
+        "max": 19.238
+      },
+      "rasterMs": {
+        "median": 1.359,
+        "p90": 1.52,
+        "p95": 1.66,
+        "max": 5.958
+      },
+      "framesOverUiBudget": 1,
+      "framesOverRasterBudget": 0
+    },
+    {
+      "fixture": "gpu_16",
+      "meshes": 304,
+      "draws": 195,
+      "triangles": 3680,
+      "renderScale": 1.0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "frameCount": 120,
+      "uiMs": {
+        "median": 5.606,
+        "p90": 6.326,
+        "p95": 6.449,
+        "max": 7.392
+      },
+      "rasterMs": {
+        "median": 0.405,
+        "p90": 0.494,
+        "p95": 0.54,
+        "max": 3.972
+      },
+      "framesOverUiBudget": 0,
+      "framesOverRasterBudget": 0
+    },
+    {
+      "fixture": "canvas_64",
+      "meshes": 1184,
+      "draws": 7094,
+      "frameCount": 120,
+      "uiMs": {
+        "median": 18.89,
+        "p90": 151.091,
+        "p95": 153.297,
+        "max": 174.264
+      },
+      "rasterMs": {
+        "median": 1.125,
+        "p90": 7.806,
+        "p95": 7.876,
+        "max": 8.379
+      },
+      "framesOverUiBudget": 120,
+      "framesOverRasterBudget": 0
+    },
+    {
+      "fixture": "gpu_64",
+      "meshes": 1184,
+      "draws": 196,
+      "triangles": 14336,
+      "renderScale": 1.0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "frameCount": 120,
+      "uiMs": {
+        "median": 9.829,
+        "p90": 10.305,
+        "p95": 10.912,
+        "max": 12.526
+      },
+      "rasterMs": {
+        "median": 0.79,
+        "p90": 0.921,
+        "p95": 0.973,
+        "max": 6.314
+      },
+      "framesOverUiBudget": 0,
+      "framesOverRasterBudget": 0
+    }
+  ]
+}
