@@ -1,0 +1,56 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flatmates/room_builder/controller.dart';
+import 'package:flatmates/room_builder/dev_tools.dart';
+import 'package:flatmates/ui/game/dev_tools_button.dart';
+import 'view_test.dart' show app;
+
+void main() {
+  for (final size in [
+    const Size(320, 568),
+    const Size(390, 844),
+    const Size(844, 390),
+  ]) {
+    testWidgets(
+      'devtools padding is tappable immediately without operating the world at $size',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final world = RoomBuilderController(roomSide: 1);
+        addTearDown(world.dispose);
+        await tester.pumpWidget(app(world));
+        await tester.pumpAndSettle();
+        final button = tester.getRect(find.byType(DevToolsButton));
+        final label = tester.getRect(find.text('devtools'));
+        final rotation = tester.getRect(find.byTooltip('Rotate left'));
+        final viewport = tester.getRect(find.byKey(const Key('room-world')));
+        expect(button.width, greaterThanOrEqualTo(80));
+        expect(button.height, greaterThanOrEqualTo(48));
+        expect(button.top, greaterThanOrEqualTo(rotation.bottom));
+        expect(button.bottom, lessThanOrEqualTo(viewport.top));
+        final before = world.encode();
+        for (final at in [
+          button.topLeft + const Offset(3, 3),
+          button.bottomRight - const Offset(3, 3),
+          Offset(button.right - 3, button.center.dy),
+        ]) {
+          expect(label.contains(at), isFalse);
+          await tester.tapAt(at);
+          await tester.pump(); // No double-tap wait.
+          expect(find.byType(RoomBuilderDevTools), findsOneWidget);
+          final panel = tester.getRect(find.byType(RoomBuilderDevTools));
+          expect(panel.top, greaterThan(button.bottom));
+          expect(panel.bottom, lessThanOrEqualTo(size.height));
+          expect(world.encode(), before);
+          await tester.tapAt(at); // The same target dismisses via the backdrop.
+          await tester.pump();
+          expect(find.byType(RoomBuilderDevTools), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+}

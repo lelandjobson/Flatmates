@@ -1,4 +1,7 @@
 import 'dart:math' as math;
+import 'dart:async';
+import '../gameplay/operation_event.dart';
+import '../ui/game/operation_cursor.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
@@ -23,15 +26,25 @@ class PipelineNodeEditor extends StatefulWidget {
     super.key,
     required this.definition,
     required this.nodeId,
+    this.embedded = false,
+    this.onChanged,
   });
   final PipelineDefinition definition;
   final String nodeId;
+
+  /// Compact, fixed-blueprint workspace for the room-builder overlay.
+  final bool embedded;
+  final ValueChanged<PipelineDefinition>? onChanged;
   @override
   State<PipelineNodeEditor> createState() => _PipelineNodeEditorState();
 }
 
 class _PipelineNodeEditorState extends State<PipelineNodeEditor>
     with SingleTickerProviderStateMixin {
+  final _operationEvents = StreamController<OperationEvent>.broadcast(
+    sync: true,
+  );
+  Offset? _operationAt;
   late PipelineDefinition _definition;
   late PipelineEvaluation _evaluation;
   final List<PipelineDefinition> _undo = [], _redo = [];
@@ -104,6 +117,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
 
   @override
   void dispose() {
+    _operationEvents.close();
     _animation.dispose();
     super.dispose();
   }
@@ -116,6 +130,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
       _evaluation = evaluatePipeline(_definition);
       _selected.removeWhere((id) => !_result.pieces.any((p) => p.id == id));
     });
+    widget.onChanged?.call(_definition.clone());
   }
 
   void _history(bool redo) {
@@ -132,10 +147,19 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
       _routing = false;
       _routePreview = null;
     });
+    widget.onChanged?.call(_definition.clone());
   }
 
-  void _message(String text) =>
+  void _message(String text) {
+    if (widget.embedded) {
+      _operationEvents.add(
+        OperationEvent(OperationOpcode.blueprintRejected, reason: text),
+      );
+    } else {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    }
+  }
+
   String _id() => 'op-${DateTime.now().microsecondsSinceEpoch}';
   Offset _selectionCenter() {
     final points = _result.pieces
@@ -338,9 +362,11 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
           child: ListView(
             shrinkWrap: true,
             children: [
-              const ListTile(
-                title: Text('Paper pieces'),
-                subtitle: Text('Select stacked pieces individually here.'),
+              ListTile(
+                title: const Text('Paper pieces'),
+                subtitle: widget.embedded
+                    ? null
+                    : const Text('Select stacked pieces individually here.'),
               ),
               for (var i = 0; i < _result.pieces.length; i++)
                 ListTile(
@@ -354,12 +380,14 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
                   title: Text(
                     'Piece ${i + 1} · ${_result.pieces[i].area.toStringAsFixed(2)} area',
                   ),
-                  subtitle: Text(
-                    _node.assembly.contains(_result.pieces[i].id)
-                        ? 'Assembly'
-                        : _node.outputs[_result.pieces[i].id]?.label ??
-                              'Recycling',
-                  ),
+                  subtitle: widget.embedded
+                      ? null
+                      : Text(
+                          _node.assembly.contains(_result.pieces[i].id)
+                              ? 'Assembly'
+                              : _node.outputs[_result.pieces[i].id]?.label ??
+                                    'Recycling',
+                        ),
                   onTap: () {
                     _pick(_result.pieces[i]);
                     updateTray(() {});
@@ -378,6 +406,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
       _isInput(port) ||
       _definition.links.any((l) => l.from == _node.id && l.port == port);
   Port? _pipAt(Offset local, Size size) {
+    if (widget.embedded) return null;
     for (final port in Port.values) {
       if ((_routing || _usedPort(port)) &&
           (local - pipelinePipPosition(port, size)).distance <= 24) {
@@ -524,12 +553,17 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
       if (!didPop) Navigator.pop(context, _definition);
     },
     child: FmScreen(
-      backgroundColor: kPapercutBackground,
+      backgroundColor: widget.embedded
+          ? Colors.transparent
+          : kPapercutBackground,
       appBar: AppBar(
-        backgroundColor: kPapercutBackground,
-        leading: BackButton(
-          onPressed: () => Navigator.pop(context, _definition),
-        ),
+        backgroundColor: widget.embedded
+            ? Colors.transparent
+            : kPapercutBackground,
+        automaticallyImplyLeading: !widget.embedded,
+        leading: widget.embedded
+            ? null
+            : BackButton(onPressed: () => Navigator.pop(context, _definition)),
         title: Tooltip(
           message: _node.kind.label,
           child: Icon(pipelineModuleIcon(_node.kind)),
@@ -542,9 +576,9 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
           ),
           _moreTools(),
           IconButton(
-            tooltip: 'Done',
+            tooltip: widget.embedded ? 'Close blueprint' : 'Done',
             onPressed: () => Navigator.pop(context, _definition),
-            icon: const Icon(Icons.check),
+            icon: Icon(widget.embedded ? Icons.close : Icons.check),
           ),
         ],
       ),
@@ -563,16 +597,25 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
                 return Stack(
                   children: [
                     Positioned.fill(child: _workspace(size)),
-                    Positioned.fill(
-                      child: PipelineRoutingView(
-                        scene: _painter(),
-                        active: _routing ? Set.of(_selected) : const {},
-                        preview: _routePreview,
-                        fromPort: _routeFromPort,
+                    if (widget.embedded)
+                      Positioned.fill(
+                        child: OperationCursor(
+                          events: _operationEvents.stream,
+                          visible: false,
+                          position: _operationAt,
+                        ),
                       ),
-                    ),
+                    if (!widget.embedded)
+                      Positioned.fill(
+                        child: PipelineRoutingView(
+                          scene: _painter(),
+                          active: _routing ? Set.of(_selected) : const {},
+                          preview: _routePreview,
+                          fromPort: _routeFromPort,
+                        ),
+                      ),
                     for (final port in Port.values)
-                      if (_routing || _usedPort(port))
+                      if (!widget.embedded && (_routing || _usedPort(port)))
                         Positioned.fromRect(
                           rect: Rect.fromCenter(
                             center: pipelinePipPosition(port, size),
@@ -615,11 +658,12 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
               if (_node.kind == ModuleKind.fold)
                 _toolButton(_EditorTool.fold, Icons.flip, 'Fold'),
               if (_node.kind == ModuleKind.craft) ...[
-                IconButton(
-                  tooltip: 'Blueprint',
-                  onPressed: _chooseBlueprint,
-                  icon: const Icon(Icons.view_quilt_outlined),
-                ),
+                if (!widget.embedded)
+                  IconButton(
+                    tooltip: 'Blueprint',
+                    onPressed: _chooseBlueprint,
+                    icon: const Icon(Icons.view_quilt_outlined),
+                  ),
                 _toolButton(_EditorTool.measure, Icons.straighten, 'Measure'),
                 IconButton(
                   tooltip: 'Assemble',
@@ -693,13 +737,14 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
           title: Text('Paper pieces'),
         ),
       ),
-      const PopupMenuItem(
-        value: 'operations',
-        child: ListTile(
-          leading: Icon(Icons.history),
-          title: Text('Recorded operations'),
+      if (!widget.embedded)
+        const PopupMenuItem(
+          value: 'operations',
+          child: ListTile(
+            leading: Icon(Icons.history),
+            title: Text('Recorded operations'),
+          ),
         ),
-      ),
       const PopupMenuItem(
         value: 'fit',
         child: ListTile(
@@ -714,14 +759,16 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
         checked: _snap,
         child: const Text('Snap to grid'),
       ),
-      CheckedPopupMenuItem(
-        value: 'labels',
-        checked: _labels,
-        child: const Text('Routing labels'),
-      ),
+      if (!widget.embedded)
+        CheckedPopupMenuItem(
+          value: 'labels',
+          checked: _labels,
+          child: const Text('Routing labels'),
+        ),
       if (_result.errors.isNotEmpty)
         const PopupMenuItem(value: 'issues', child: Text('Needs attention')),
-      const PopupMenuItem(value: 'help', child: Text('Workspace help')),
+      if (!widget.embedded)
+        const PopupMenuItem(value: 'help', child: Text('Workspace help')),
     ],
   );
 
@@ -784,19 +831,20 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
                 '${_selected.length}',
                 'Selected pieces',
               ),
-              IconButton(
-                tooltip: 'Link pieces',
-                color: _routing ? Colors.orangeAccent : null,
-                onPressed: () => setState(() {
-                  _routing = !_routing;
-                  _rotating = false;
-                  _tool = _EditorTool.select;
-                  _stroke.clear();
-                  _routePreview = null;
-                  _linking = false;
-                }),
-                icon: const Icon(Icons.link),
-              ),
+              if (!widget.embedded)
+                IconButton(
+                  tooltip: 'Link pieces',
+                  color: _routing ? Colors.orangeAccent : null,
+                  onPressed: () => setState(() {
+                    _routing = !_routing;
+                    _rotating = false;
+                    _tool = _EditorTool.select;
+                    _stroke.clear();
+                    _routePreview = null;
+                    _linking = false;
+                  }),
+                  icon: const Icon(Icons.link),
+                ),
               if (_routing && _selected.any(_node.outputs.containsKey))
                 IconButton(
                   tooltip: 'Unlink pieces',
@@ -890,6 +938,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
 
   Widget _workspace(Size size) => Listener(
     onPointerDown: (event) {
+      if (widget.embedded) setState(() => _operationAt = event.localPosition);
       if (_pointers.isEmpty) {
         _pointerStart = _painter().unproject(event.localPosition, size);
         _multitouch = false;

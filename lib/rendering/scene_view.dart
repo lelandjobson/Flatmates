@@ -139,6 +139,7 @@ class ScenePainter extends CustomPainter {
       if (mesh.material.opacity <= 0) continue;
       if (batch != null &&
           batch.atlas.image != null &&
+          !batch.onFaces &&
           mesh.groundPlane &&
           mesh.groundOcclusion == null &&
           !debugOptions.wireframeOnly &&
@@ -177,7 +178,7 @@ class ScenePainter extends CustomPainter {
           final normal =
               world.transformed3(batch.origin + batch.u.cross(batch.v)) -
               origin;
-          final facing = normal.dot(camera.position - origin) >= 0;
+          final facing = normal.dot(_towardCamera(camera, origin)) >= 0;
           if (facing || mesh.material.doubleSided) {
             final shade = _shadeForFace(
               facing ? normal : -normal,
@@ -360,7 +361,25 @@ class ScenePainter extends CustomPainter {
                 ..style = PaintingStyle.fill
                 ..color = face.color,
             );
-        if (face.texture case final texture?) {
+        if (face.faceAtlas case final atlas?) {
+          canvas.save();
+          canvas.clipPath(path, doAntiAlias: false);
+          canvas.transform(face.textureTransform!.storage);
+          canvas.drawImageRect(
+            atlas.atlas.image!,
+            atlas.source,
+            atlas.bounds,
+            Paint()
+              ..filterQuality = FilterQuality.low
+              ..isAntiAlias = false
+              ..color = Colors.white.withValues(alpha: face.color.a)
+              ..colorFilter = ColorFilter.mode(
+                face.color.withValues(alpha: 1),
+                BlendMode.modulate,
+              ),
+          );
+          canvas.restore();
+        } else if (face.texture case final texture?) {
           canvas.save();
           canvas.clipPath(path, doAntiAlias: false);
           if (face.appearanceFilter != null) {
@@ -669,7 +688,7 @@ class ScenePainter extends CustomPainter {
       }
       faceCenter.scale(1 / worldVertices.length);
 
-      final toCamera = (camera.position - faceCenter)..normalize();
+      final toCamera = _towardCamera(camera, faceCenter);
       final faceDot = normal.dot(toCamera);
       final facingCamera = faceDot > 0;
       if (faceDot <= -0.15 && !isDoubleSided) continue;
@@ -776,7 +795,36 @@ class ScenePainter extends CustomPainter {
 
         Matrix4? textureTransform;
         Rect? textureBounds;
-        if (mesh.surfaceTexture != null) {
+        PlanarTexture? faceAtlas;
+        final atlas = mesh.planarTexture;
+        if (atlas != null &&
+            atlas.onFaces &&
+            atlas.atlas.image != null &&
+            normal.cross(atlas.u.cross(atlas.v).normalized()).length < 1e-6) {
+          // Shift to this side of the thin panel; front and back share UVs.
+          final offset = (faceCenter - atlas.origin).dot(normal);
+          final mapped = PlanarTexture(
+            origin: atlas.origin + normal * offset,
+            u: atlas.u,
+            v: atlas.v,
+            bounds: atlas.bounds,
+            source: atlas.source,
+            atlas: atlas.atlas,
+            onFaces: true,
+          );
+          textureTransform = _planarTransform(
+            mapped,
+            world,
+            view,
+            viewProjection,
+            camera.near,
+            size,
+            clippedOrthographicFace:
+                camera.projection == ProjectionType.orthographic,
+          );
+          if (textureTransform != null) faceAtlas = atlas;
+        }
+        if (faceAtlas == null && mesh.surfaceTexture != null) {
           var u = Vector3.copy(mesh.textureUp ?? Vector3(1, 0, 0));
           u -= normal * normal.dot(u);
           if (u.length2 < 1e-8) {
@@ -845,6 +893,7 @@ class ScenePainter extends CustomPainter {
             edgeShadeTransform: edgeShadeTransform,
             appearanceFilter: mesh.appearanceFilter,
             texture: mesh.surfaceTexture,
+            faceAtlas: faceAtlas,
             textureTransform: textureTransform,
             textureBounds: textureBounds,
             textureShade: (shade * 255).round().clamp(0, 255),
@@ -904,7 +953,7 @@ class ScenePainter extends CustomPainter {
         faceCenter.add(v);
       }
       faceCenter.scale(1 / worldVerts.length);
-      final toCamera = (camera.position - faceCenter)..normalize();
+      final toCamera = _towardCamera(camera, faceCenter);
       if (normal.dot(toCamera) <= -0.15 && !isDoubleSided) continue;
 
       // Clip against near plane, then project.
@@ -973,7 +1022,15 @@ class ScenePainter extends CustomPainter {
   }
 }
 
-/// Compose the local plane basis, camera perspective, and viewport into a
+/// Orthographic rays are parallel. Using a point-to-eye vector makes lighting
+/// and face visibility flip when panning the eye across a wall's plane, even
+/// though the view direction and visible side have not changed.
+Vector3 _towardCamera(Camera camera, Vector3 point) =>
+    camera.projection == ProjectionType.orthographic
+    ? -camera.forward
+    : ((camera.position - point)..normalize());
+
+/// Compose the local plane basis, camera projection, and viewport into a
 /// Canvas homography. Only four corners are checked, not every field polygon.
 Matrix4? _planarTransform(
   PlanarTexture batch,
@@ -981,8 +1038,9 @@ Matrix4? _planarTransform(
   Matrix4 view,
   Matrix4 viewProjection,
   double near,
-  Size size,
-) {
+  Size size, {
+  bool clippedOrthographicFace = false,
+}) {
   final basis = Matrix4.identity()
     ..setColumn(0, Vector4(batch.u.x, batch.u.y, batch.u.z, 0))
     ..setColumn(1, Vector4(batch.v.x, batch.v.y, batch.v.z, 0))
@@ -996,7 +1054,14 @@ Matrix4? _planarTransform(
     batch.bounds.bottomLeft,
   ]) {
     final cameraPoint = localView.transformed3(Vector3(p.dx, p.dy, 0));
-    if (!cameraPoint.z.isFinite || cameraPoint.z > -near) return null;
+    // Face polygons were already clipped in _collectFaces. An orthographic
+    // mapping stays affine across the near plane, so retain its paper texture
+    // and let the clipped path mask the invisible portion. Perspective and
+    // unclipped ground batches still require every corner in front of near.
+    if (!cameraPoint.z.isFinite ||
+        (!clippedOrthographicFace && cameraPoint.z > -near)) {
+      return null;
+    }
   }
   final viewport = Matrix4.identity()
     ..setEntry(0, 0, size.width / 2)
@@ -1014,6 +1079,7 @@ class _ProjectedFace {
     this.edgeShadeTransform,
     this.appearanceFilter,
     this.texture,
+    this.faceAtlas,
     this.textureTransform,
     this.textureBounds,
     this.textureShade = 255,
@@ -1037,6 +1103,7 @@ class _ProjectedFace {
   final SurfaceEdgeShade? edgeShade;
   final Matrix4? edgeShadeTransform;
   final SurfaceTexture? texture;
+  final PlanarTexture? faceAtlas;
   final Matrix4? textureTransform;
   final Rect? textureBounds;
   final int textureShade;

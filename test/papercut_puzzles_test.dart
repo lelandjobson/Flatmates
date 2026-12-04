@@ -52,7 +52,11 @@ void main() {
           ]),
         );
         expect(names, isNot(contains('gameview')));
-        expect(kDevMenuRouteNames, {'protoplane_concept', 'pipeline_crafting'});
+        expect(kDevMenuRouteNames, {
+          'protoplane_concept',
+          'pipeline_crafting',
+          'room_builder',
+        });
         expect(names, containsAll(kDevMenuRouteNames));
       },
     );

@@ -33,6 +33,7 @@ import '../screens/flatgram_view.dart';
 import '../screens/tilewalk_view.dart';
 import '../screens/line_puzzle_view.dart';
 import '../screens/pipeline_crafting_view.dart';
+import '../screens/room_builder_view.dart';
 
 /// Swap between '/dev-routes' and '/' to start at the dev menu or title screen.
 const kInitialLocation = '/dev-routes';
@@ -40,6 +41,11 @@ const kInitialLocation = '/dev-routes';
 final router = GoRouter(
   initialLocation: kInitialLocation,
   routes: [
+    GoRoute(
+      path: '/room-builder',
+      name: 'room_builder',
+      builder: (context, state) => const RoomBuilderView(),
+    ),
     GoRoute(
       path: '/protoplane-concept',
       name: 'protoplane_concept',

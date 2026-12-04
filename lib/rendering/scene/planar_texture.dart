@@ -27,9 +27,14 @@ class PlanarTexture {
     required this.source,
     required this.atlas,
     this.depthSorted = false,
+    this.onFaces = false,
   });
   final Vector3 origin, u, v;
   final ui.Rect bounds, source;
   final PlanarTextureAtlas atlas;
   final bool depthSorted;
+
+  /// Map this atlas swatch onto parallel mesh faces, clipping against the real
+  /// polygon geometry and multiplying its animated material color.
+  final bool onFaces;
 }

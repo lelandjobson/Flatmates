@@ -1,0 +1,58 @@
+{
+  "kind": "Flutter widget-test host/debug CPU; gesture delay uses virtual clock",
+  "tapCommitDelayMs": 0,
+  "creation": {
+    "medianMs": 0.884,
+    "p95Ms": 1.508,
+    "uniquePlacedGeometries": 5,
+    "frames": 32
+  },
+  "rooms1": {
+    "surfaces": {
+      "medianMs": 0.0,
+      "p95Ms": 0.002
+    },
+    "navigation": {
+      "medianMs": 5.964,
+      "p95Ms": 8.129
+    },
+    "paint": {
+      "medianMs": 0.231,
+      "p95Ms": 0.306
+    },
+    "uniquePlacedGeometries": 5,
+    "meshes": 10
+  },
+  "rooms4": {
+    "surfaces": {
+      "medianMs": 0.0,
+      "p95Ms": 0.0
+    },
+    "navigation": {
+      "medianMs": 4.808,
+      "p95Ms": 5.359
+    },
+    "paint": {
+      "medianMs": 0.412,
+      "p95Ms": 0.506
+    },
+    "uniquePlacedGeometries": 20,
+    "meshes": 25
+  },
+  "rooms16": {
+    "surfaces": {
+      "medianMs": 0.0,
+      "p95Ms": 0.0
+    },
+    "navigation": {
+      "medianMs": 5.208,
+      "p95Ms": 6.475
+    },
+    "paint": {
+      "medianMs": 1.495,
+      "p95Ms": 2.288
+    },
+    "uniquePlacedGeometries": 80,
+    "meshes": 85
+  }
+}

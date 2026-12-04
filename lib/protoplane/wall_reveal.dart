@@ -24,6 +24,8 @@ double wallRevealOpacity({
   required Vector3 target,
   required Vector3 roomCenter,
   required Vector3 wallCenter,
+  Vector3? wallNormal,
+  Vector3? viewForward,
   WallRevealSettings settings = wallRevealSettings,
 }) {
   double smooth(double a, double b, double value) {
@@ -32,11 +34,15 @@ double wallRevealOpacity({
   }
 
   final outward = Vector3(
-    wallCenter.x - roomCenter.x,
+    wallNormal?.x ?? wallCenter.x - roomCenter.x,
     0,
-    wallCenter.z - roomCenter.z,
+    wallNormal?.z ?? wallCenter.z - roomCenter.z,
   );
-  final eye = Vector3(camera.x - roomCenter.x, 0, camera.z - roomCenter.z);
+  final eye = Vector3(
+    viewForward == null ? camera.x - roomCenter.x : -viewForward.x,
+    0,
+    viewForward == null ? camera.z - roomCenter.z : -viewForward.z,
+  );
   if (outward.length2 < 1e-8 || eye.length2 < 1e-8) return 1;
   final facing = outward.normalized().dot(eye.normalized());
   final radius = math.sqrt(

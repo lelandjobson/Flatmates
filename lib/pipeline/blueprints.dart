@@ -54,6 +54,20 @@ class PipelineBlueprint {
 PaperRegion _r(double x, double y, double w, double h) =>
     PaperRegion(rectangle(x, y, w, h));
 final pipelineBlueprints = <PipelineBlueprint>[
+  PipelineBlueprint('room-square', 'Square room', [_r(0, 0, 4, 4)]),
+  PipelineBlueprint('room-triangle', 'Triangular room', [
+    PaperRegion([
+      const Offset(0, 0),
+      const Offset(4, 0),
+      const Offset(2, 3.4641016151377544),
+    ]),
+  ]),
+  PipelineBlueprint('column', 'Column', [
+    _r(1, 0, 2, 1),
+    _r(1.5, 1, 1, 4),
+    _r(1, 5, 2, 1),
+  ]),
+  PipelineBlueprint('pillow', 'Pillow', [_r(0, 0, 4, 2)]),
   PipelineBlueprint('desk', 'Desk', [
     _r(0, 0, 6, 1),
     _r(0, 1, 1, 3),
