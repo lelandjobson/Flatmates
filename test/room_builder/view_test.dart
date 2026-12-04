@@ -13,7 +13,6 @@ import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/room_builder/presentation.dart';
 import 'package:flatmates/room_builder/catalog.dart';
-import 'package:flatmates/room_builder/surface_shades.dart';
 import 'package:flatmates/pipeline/painter.dart';
 import 'package:flatmates/pipeline/geometry.dart';
 import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
@@ -57,6 +56,44 @@ Widget app(RoomBuilderController world) => RepaintBoundary(
 );
 void main() {
   setUpAll(loadScreenshotFonts);
+  testWidgets(
+    'architecture partition previews, builds, and opens its blueprint',
+    (tester) async {
+      final world = RoomBuilderController();
+      addTearDown(world.dispose);
+      for (final at in [const Offset(.75, .75), const Offset(2.25, .75)]) {
+        expect(world.place(world.preview(RoomItem.square, at)), isNull);
+      }
+      await tester.pumpWidget(app(world));
+      await tester.pumpAndSettle();
+      tester
+          .widget<RoomCatalog>(find.byType(RoomCatalog))
+          .onSelected(RoomItem.partition);
+      await tester.pumpAndSettle();
+      var scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
+      expect(scene.camera!.near, .0001);
+      expect(scene.meshes.any((m) => m.name == 'Partition wall'), true);
+      await tester.tap(find.byKey(const Key('room-world')));
+      await tester.pumpAndSettle();
+      final partition = world.entities.values.singleWhere(
+        (e) => e.item == RoomItem.partition,
+      );
+      scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
+      expect(
+        scene.meshes.any((m) => m.id.startsWith('${partition.id}/wall-0/')),
+        true,
+      );
+      await screenshot(tester, 'partition-wall');
+      tester
+          .widget<RoomCatalog>(find.byType(RoomCatalog))
+          .onBlueprint(RoomItem.partition);
+      await tester.pumpAndSettle();
+      expect(find.byType(PipelineNodeEditor), findsOneWidget);
+      await tester.tap(find.byTooltip('Close blueprint'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets('devtools leaves the visible world available for trackpad zoom', (
     tester,
   ) async {
@@ -553,11 +590,7 @@ void main() {
           (mesh) => mesh.id.startsWith('${first.id}/wall-'),
         );
         expect(floor.material.color, roomFloorColor);
-        final shades = RoomSurfaceShades()..synchronize(world.rooms);
-        expect(
-          solidWall.material.color,
-          shades.colorFor(first.id, solidWall.id.split('/')[1], roomWallColor),
-        );
+        expect(solidWall.material.color, roomWallColor);
         await screenshot(tester, 'exterior-${item.name}');
         await tester.pumpWidget(const SizedBox());
       },

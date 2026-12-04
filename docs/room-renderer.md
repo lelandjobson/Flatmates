@@ -67,7 +67,7 @@ manifest enable Flutter GPU. A full native rebuild is necessary after installing
 this change; hot reload cannot enable the engine or install build-hook shaders.
 
 Room devtools uses Protoplane's compact 75% control scale, with World, Lighting,
-Renderer, and Inventory tabs. The Renderer tab offers `auto`, `gpu`, and `canvas`, plus the active backend and any
+Retro, Renderer, and Inventory tabs. The Renderer tab offers `auto`, `gpu`, and `canvas`, plus the active backend and any
 initialization error. Auto and GPU attempt the native backend and fall back to
 Canvas on a caught initialization/rendering failure. Headless widget tests use
 that fallback. The adapter rejects legacy crop boxes, terrain occlusion, and
@@ -79,6 +79,71 @@ Diagnostics show mesh/triangle counts, cumulative geometry/atlas uploads, draw
 calls, CPU synchronization/encoding, render resolution, and Flutter UI/raster
 frame timings. Encoding is CPU work, **not** a GPU timer. Frame timing averages
 are rolling activity samples, not an idle refresh-rate counter.
+
+## Retro rendering
+
+The Retro tab provides session-only, independent pixelation, edge smoothing,
+coarse texture sampling, reduced colors, ordered dithering, vertex snapping,
+and texture wobble. All effects default off; smoothing defaults on. Retro preset
+enables the effects with 3-logical-pixel blocks, 2-texel texture steps, 5 bits per
+channel, 0.5 dither strength, half-virtual-pixel snapping, and 0.5-texel wobble.
+Reset restores the normal path without changing lighting or shadow settings.
+
+Pixel size rounds to an integer number of physical pixels for the hosting
+display. Flutter Scene renders directly into the reduced-size target, then
+enlarges it with nearest-neighbor sampling. Automatic resolution changes pause
+while pixelation is enabled. The Renderer tab reports the effective target
+dimensions and separate guide draw count. Anti-aliasing can be controlled
+independently. Texture sampling remains within each atlas tile.
+
+`RetroRenderSettings` lives on the renderer controller, never in a saved world.
+The build hook generates optional paper material variants from the original
+paper surfaces and shared retro GLSL sources. The original shaders remain the
+all-effects-off path. Color reduction is performed in display color space after
+lighting/shadow attenuation; dithering is a fixed 4×4 Bayer pattern, separate
+from fade coverage. Vertex snapping projects into the screen camera's virtual
+pixel grid, preserves depth, and transforms back into world space in the shader.
+Shadow passes use that same screen-camera transform. The orthographic camera
+is unchanged: texture wobble is a bounded artistic approximation driven by
+camera-dependent rounding residuals, not authentic affine perspective warping.
+There is no animation clock, idle shimmer, geometry rewrite, or atlas re-upload.
+
+HUD controls, reticle, text, and focus border remain at native resolution.
+Permanent surface drawings are part of the world. When pixelation is enabled
+and transient editing guides exist, a transparent full-resolution companion
+scene draws the guides and shared world geometry as depth occluders. Occluders
+write depth and transparent color, with matching fade coverage; they perform no
+paper lighting or shadow pass. Guides use exact unsnapped positions matching CPU
+picking/cutting. This intentionally preserves precision over the small visual
+vertex displacement. The companion scene is released when it is no longer
+needed. Its extra full-resolution depth work is an editing cost, not a free
+effect. GPU fallback disables the controls but retains the chosen settings.
+
+Native fixtures cover independent effects, stable idle images, exact reset,
+buffer/atlas reuse, shadows, occluded guides, and guide resource teardown.
+Run the profile comparison with:
+
+```sh
+flutter drive --driver=test_driver/renderer_benchmark.dart \
+  --target=integration_test/room_renderer_benchmark_test.dart -d macos --profile \
+  --dart-define=ROOM_RENDER_BENCHMARK=true --dart-define=RETRO_BENCHMARK=true
+```
+
+This compares modern, pixelated-only, and full-retro settings at 1/4/16/64 rooms,
+plus 16-room editing with native-resolution guides, with and without shadows.
+Reduced resolution cuts main-pass pixel work; it does not reduce geometry work
+or shadow-map resolution. Treat frame timings as device-specific observations.
+
+[December 4 retro comparison](benchmarks/room-retro-macos.json) records the
+Apple M5 profile run. The 3-logical-pixel preset reduced the world target from
+2560×1021 to 427×171 on this DPR-2 display (approximately 36 times fewer pixels).
+At 64 rooms, average UI/raster times were 6.871/0.451 ms for modern rendering,
+6.647/0.389 ms for pixelation alone, and 6.792/0.402 ms for the full preset.
+The corresponding UI p95 values were 8.135, 8.976, and 8.866 ms: this is not a
+uniform frame-time improvement or a proportional FPS gain. At 16 rooms,
+precision editing averaged 4.582 ms UI in modern mode and 5.221 ms with the full
+retro preset and companion guide pass, rising to 6.744 ms with shadows enabled.
+All measured configurations reused geometry and uploaded the atlas once.
 
 ## Verification
 

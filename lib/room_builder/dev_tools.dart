@@ -35,6 +35,158 @@ class RoomBuilderDevTools extends StatelessWidget {
     children: children,
   );
 
+  Widget _retroControls(SceneRendererController control) {
+    final r = control.retro, enabled = control.active == SceneBackend.gpu;
+    Widget toggle(
+      String id,
+      String title,
+      bool value,
+      ValueChanged<bool> change,
+    ) => SwitchListTile(
+      key: Key('retro-$id'),
+      dense: true,
+      title: Text(title),
+      value: value,
+      onChanged: enabled ? change : null,
+    );
+    Widget choice(
+      String id,
+      String title,
+      int value,
+      List<int> values,
+      ValueChanged<int> change,
+    ) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          Expanded(child: Text(title)),
+          _choice<int>(
+            key: Key('retro-$id'),
+            value: value,
+            values: values,
+            label: (v) => '$v',
+            onChanged: enabled ? change : null,
+          ),
+        ],
+      ),
+    );
+    Widget strength(
+      String id,
+      double value,
+      double max,
+      ValueChanged<double> change,
+    ) => _slider(
+      'Strength',
+      value.toStringAsFixed(2),
+      Slider(
+        key: Key('retro-$id'),
+        value: value,
+        max: max,
+        divisions: (max * 20).round(),
+        onChanged: enabled ? change : null,
+      ),
+    );
+    return _list([
+      Wrap(
+        children: [
+          TextButton(
+            key: const Key('retro-preset'),
+            onPressed: enabled ? control.applyRetroPreset : null,
+            child: const Text('Retro preset'),
+          ),
+          TextButton(
+            key: const Key('retro-reset'),
+            onPressed: enabled ? control.resetRetro : null,
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+      toggle(
+        'pixelation',
+        'Pixelation',
+        r.pixelation,
+        (v) => control.updateRetro(r.copyWith(pixelation: v)),
+      ),
+      if (r.pixelation)
+        choice('pixel-size', 'Pixel size', r.pixelSize, [
+          2,
+          3,
+          4,
+          6,
+        ], (v) => control.updateRetro(r.copyWith(pixelSize: v))),
+      toggle(
+        'smoothing',
+        'Edge smoothing',
+        r.smoothing,
+        (v) => control.updateRetro(r.copyWith(smoothing: v)),
+      ),
+      toggle(
+        'textures',
+        'Coarse textures',
+        r.coarseTextures,
+        (v) => control.updateRetro(r.copyWith(coarseTextures: v)),
+      ),
+      if (r.coarseTextures)
+        choice('texel-step', 'Texel step', r.texelStep, [
+          1,
+          2,
+          4,
+          8,
+        ], (v) => control.updateRetro(r.copyWith(texelStep: v))),
+      toggle(
+        'colors',
+        'Reduced colors',
+        r.reducedColors,
+        (v) => control.updateRetro(r.copyWith(reducedColors: v)),
+      ),
+      if (r.reducedColors)
+        choice('color-bits', 'Bits per channel', r.colorBits, [
+          4,
+          5,
+          6,
+        ], (v) => control.updateRetro(r.copyWith(colorBits: v))),
+      toggle(
+        'dither',
+        'Dithering',
+        r.dithering,
+        (v) => control.updateRetro(r.copyWith(dithering: v)),
+      ),
+      if (r.dithering)
+        strength(
+          'dither-strength',
+          r.ditherStrength,
+          1,
+          (v) => control.updateRetro(r.copyWith(ditherStrength: v)),
+        ),
+      toggle(
+        'vertices',
+        'Vertex snapping',
+        r.vertexSnapping,
+        (v) => control.updateRetro(r.copyWith(vertexSnapping: v)),
+      ),
+      if (r.vertexSnapping)
+        strength(
+          'snap-strength',
+          r.snapStrength,
+          1,
+          (v) => control.updateRetro(r.copyWith(snapStrength: v)),
+        ),
+      toggle(
+        'wobble',
+        'Texture wobble',
+        r.textureWobble,
+        (v) => control.updateRetro(r.copyWith(textureWobble: v)),
+      ),
+      if (r.textureWobble)
+        strength(
+          'wobble-strength',
+          r.wobbleStrength,
+          2,
+          (v) => control.updateRetro(r.copyWith(wobbleStrength: v)),
+        ),
+    ]);
+  }
+
   // DropdownButton pushes a Navigator route underneath this panel's custom
   // OverlayEntry. Anchored menus paint above their owning entry instead.
   Widget _choice<T>({
@@ -79,7 +231,7 @@ class RoomBuilderDevTools extends StatelessWidget {
             width: constraints.maxWidth / .75,
             height: constraints.maxHeight / .75,
             child: DefaultTabController(
-              length: renderer == null ? 2 : 4,
+              length: renderer == null ? 2 : 5,
               child: Column(
                 children: [
                   Row(
@@ -106,6 +258,7 @@ class RoomBuilderDevTools extends StatelessWidget {
                       const Tab(text: 'World'),
                       if (renderer != null) ...[
                         const Tab(text: 'Lighting'),
+                        const Tab(text: 'Retro'),
                         const Tab(text: 'Renderer'),
                       ],
                       const Tab(text: 'Inventory'),
@@ -151,8 +304,52 @@ class RoomBuilderDevTools extends StatelessWidget {
                                 ),
                               ),
                             ),
+                            ValueListenableBuilder<double>(
+                              valueListenable: world.wallFadeDistance,
+                              builder: (context, value, _) => _slider(
+                                'Wall fade distance',
+                                value == 0
+                                    ? 'Off'
+                                    : '${value.toStringAsFixed(2)} u',
+                                Slider(
+                                  key: const Key('wall-fade-distance'),
+                                  value: value,
+                                  min: 0,
+                                  max: 12,
+                                  divisions: 48,
+                                  onChanged: (v) =>
+                                      world.wallFadeDistance.value = v,
+                                ),
+                              ),
+                            ),
+                            ValueListenableBuilder<bool>(
+                              valueListenable: world.showRoomColors,
+                              builder: (context, value, _) => SwitchListTile(
+                                key: const Key('room-colors'),
+                                dense: true,
+                                title: const Text('Room colors'),
+                                value: value,
+                                onChanged: (v) =>
+                                    world.showRoomColors.value = v,
+                              ),
+                            ),
+                            ValueListenableBuilder<bool>(
+                              valueListenable: world.showGraph,
+                              builder: (context, value, _) => SwitchListTile(
+                                key: const Key('room-graph-display'),
+                                dense: true,
+                                title: const Text('Graph display'),
+                                value: value,
+                                onChanged: (v) => world.showGraph.value = v,
+                              ),
+                            ),
                             _stat('Level', '${world.level}'),
-                            _stat('Rooms', '${world.rooms.length}'),
+                            _stat('Volumes', '${world.volumes.length}'),
+                            _stat('Rooms', '${world.roomGraph.rooms.length}'),
+                            _stat(
+                              'Nearby links',
+                              '${world.objectGraph.proximity.length}',
+                            ),
                             _stat('Connections', '${world.adjacency.length}'),
                           ]),
                           if (renderer case final control?) ...[
@@ -217,6 +414,7 @@ class RoomBuilderDevTools extends StatelessWidget {
                                 ),
                               ),
                             ]),
+                            _retroControls(control),
                             _list([
                               Padding(
                                 padding: const EdgeInsets.symmetric(
@@ -254,7 +452,15 @@ class RoomBuilderDevTools extends StatelessWidget {
                                         'Geometry / atlas uploads',
                                         '${stats.geometryUploads} / ${stats.textureUploads}',
                                       ),
-                                      _stat('Draws', '${stats.draws}'),
+                                      _stat('World draws', '${stats.draws}'),
+                                      _stat(
+                                        'Guide draws',
+                                        '${stats.guideDraws}',
+                                      ),
+                                      _stat(
+                                        'Render pixels',
+                                        '${stats.renderWidth} × ${stats.renderHeight}',
+                                      ),
                                       _stat(
                                         'CPU encode',
                                         '${stats.encodeMs.toStringAsFixed(2)} ms',

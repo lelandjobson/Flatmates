@@ -33,7 +33,8 @@ import '../ui/game/dev_tools_button.dart';
 import '../room_builder/dev_tools.dart';
 import '../room_builder/volume_creation.dart';
 import '../room_builder/paper_atlas.dart';
-import '../room_builder/surface_shades.dart';
+import '../room_builder/placement_overlay.dart';
+import '../room_builder/graph_display.dart';
 import '../gameplay/operation_event.dart';
 import 'pipeline_node_editor.dart';
 
@@ -58,7 +59,6 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   StreamSubscription<OperationEvent>? operationSubscription;
   final Map<String, AnimationController> creationAnimations = {};
   final paperAtlas = RoomPaperAtlas();
-  final surfaceShades = RoomSurfaceShades();
   final renderCache = RoomRenderCache();
   final gpuInk = RoomGpuInk();
   late final previewFade = RoomPreviewFade(vsync: this, onChanged: _refresh);
@@ -69,6 +69,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   bool loading = true, saveFailed = false, overlay = false;
   String? loadError, selectedObject;
   RoomItem selected = RoomItem.square;
+  final placementTurns = <RoomItem, int>{};
   _Mode mode = _Mode.build;
   _Tool tool = _Tool.pencil;
   RoomSurface? focus;
@@ -92,7 +93,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     camera = Camera(
       name: 'Room builder',
       position: Vector3(3, 4, 3),
-      near: .01,
+      near: .0001,
     );
     scene = Scene(globalIllumination: .7)
       ..camera = camera
@@ -141,9 +142,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       } else {
         store = widget.store;
       }
-      surfaceShades.synchronize(world.rooms);
       world.addListener(_worldChanged);
       world.roomSnapTolerance.addListener(_previewSettingsChanged);
+      world.wallFadeDistance.addListener(_previewSettingsChanged);
+      world.showGraph.addListener(_previewSettingsChanged);
+      world.showRoomColors.addListener(_previewSettingsChanged);
       operationSubscription = world.operationEvents.listen(_operationEvent);
       if (store != null) await store!.save(world);
     } catch (e) {
@@ -174,6 +177,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     creationAnimations.clear();
     previewFade.dispose();
     world.roomSnapTolerance.removeListener(_previewSettingsChanged);
+    world.wallFadeDistance.removeListener(_previewSettingsChanged);
+    world.showGraph.removeListener(_previewSettingsChanged);
+    world.showRoomColors.removeListener(_previewSettingsChanged);
     world.removeListener(_worldChanged);
     if (widget.controller == null) world.dispose();
     navigation.dispose();
@@ -210,7 +216,6 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _worldChanged() {
     if (!mounted) return;
-    surfaceShades.synchronize(world.rooms);
     for (final id in creationAnimations.keys.toList()) {
       if (!world.entities.containsKey(id)) {
         creationAnimations.remove(id)?.dispose();
@@ -286,6 +291,36 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     return h == null ? null : (surface: h.surface, point: h.point);
   }
 
+  ({RoomSurface surface, Offset point})? _placementHit(Offset at) {
+    final direct = _surfaceHit(at, includeCutawayWalls: selected.isOpening);
+    var result = direct;
+    var distance = direct == null
+        ? double.infinity
+        : (direct.surface.frame.point(direct.point) - camera.position).length;
+    // Keep the intended support plane visible across holes and just beyond an
+    // edge, so an unsupported footprint remains anchored where it would go.
+    for (final surface in world.surfaces) {
+      final compatible = selected.isOpening
+          ? surface.wall
+          : surface.key == 'floor' ||
+                (selected == RoomItem.pillow && surface.key == 'top');
+      if (!compatible || surface.regions.isEmpty) continue;
+      final p = _onPlane(at, surface.frame);
+      if (p == null) continue;
+      final local = surface.frame.local(p);
+      final margin = math.max(selected.size.width, selected.size.height) / 2;
+      if (!surface.frame.region.bounds.inflate(margin).contains(local)) {
+        continue;
+      }
+      final next = (p - camera.position).length;
+      if (next < distance - geometryEpsilon) {
+        distance = next;
+        result = (surface: surface, point: local);
+      }
+    }
+    return result;
+  }
+
   void _refresh() {
     if (loading || viewport.isEmpty) return;
     final bounds = world.bounds;
@@ -310,7 +345,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     for (final s in world.surfaces) {
       if (s.key == 'roof') continue;
       final e = world.entities[s.owner]!;
-      if (!e.item.isRoom) {
+      if (!e.item.isWallStructure) {
         visible.add('${s.owner}/${s.key}');
         continue;
       }
@@ -320,6 +355,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         camera,
         navigation.distance,
         preserveWalls: preserveWalls,
+        fadeDistance: world.wallFadeDistance.value,
         revealTargets: revealTargets[e.id] ?? const [],
       );
       if (opacity > .4) visible.add('${s.owner}/${s.key}');
@@ -339,11 +375,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
               color: selectedObject == s.owner
                   ? const Color(0xffe07b70)
                   : volumeCreationColor(
-                      surfaceShades.colorFor(
-                        s.owner,
-                        s.key,
-                        s.key == 'floor' ? roomFloorColor : roomWallColor,
-                      ),
+                      s.key == 'floor'
+                          ? (world.showRoomColors.value
+                                ? roomDisplayColor(world.roomGraph, e.id)
+                                : roomFloorColor)
+                          : roomWallColor,
                       creationAnimations[s.owner]?.value ?? 1,
                     ),
               opacity:
@@ -368,22 +404,36 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     }
     if (mode == _Mode.build) {
       final center = viewport.center(Offset.zero);
-      if (selected.isRoom) {
+      if (selected.isRoom || selected == RoomItem.partition) {
         final at = camera.intersectGround(center, viewport);
         preview = world.preview(
           selected,
           at == null ? const Offset(.5, .5) : Offset(at.x, -at.z),
         );
       } else {
-        final hit = _surfaceHit(
-          center,
-          includeCutawayWalls: selected.isOpening && !globalFocus,
-        );
-        preview = world.preview(
-          selected,
-          hit?.point ?? Offset.zero,
-          support: hit?.surface,
-        );
+        final hit = _placementHit(center);
+        final ground = camera.intersectGround(center, viewport);
+        preview = hit != null && hit.surface.wall && !selected.isOpening
+            ? world.previewAgainstWall(
+                selected,
+                hit.surface,
+                hit.point.dx,
+                camera.position,
+                quarterTurns: placementTurns[selected] ?? 0,
+              )
+            : world.preview(
+                selected,
+                hit?.point ??
+                    (ground == null
+                        ? Offset.zero
+                        : Offset(ground.x, -ground.z)),
+                support: hit?.surface,
+                quarterTurns: placementTurns[selected] ?? 0,
+              );
+      }
+      if (preview != null) {
+        final footprint = placementFootprintMesh(preview!, camera, viewport);
+        if (footprint != null) meshes.add(footprint);
       }
       final e = preview?.entity;
       if (e != null && preview!.valid && !e.item.isRoom) {
@@ -414,7 +464,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             camera,
             viewport,
             visible,
-            focus: nearby != null && world.entities[nearby.owner]!.item.isRoom
+            focus:
+                nearby != null &&
+                    world.entities[nearby.owner]!.item.isWallStructure
                 ? nearby
                 : null,
             stroke: stroke,
@@ -494,6 +546,19 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     _refresh();
   }
 
+  void _placementAction(PlacementAction action) {
+    if (mode != _Mode.build || !selected.placementActions.contains(action)) {
+      return;
+    }
+    switch (action) {
+      case PlacementAction.rotate:
+        placementTurns[selected] = ((placementTurns[selected] ?? 0) + 1) % 4;
+    }
+    HapticFeedback.selectionClick();
+    _refresh();
+    setState(() {});
+  }
+
   void _select(RoomItem item) {
     setState(() => selected = item);
     _refresh();
@@ -559,7 +624,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     operationAt = at;
     if (pickSurface) {
       final hit = _surfaceHit(at);
-      focus = hit != null && world.entities[hit.surface.owner]!.item.isRoom
+      focus =
+          hit != null && world.entities[hit.surface.owner]!.item.isWallStructure
           ? hit.surface
           : null;
     }
@@ -859,7 +925,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                               : null);
                       final gridSurface =
                           nearby != null &&
-                              world.entities[nearby.owner]!.item.isRoom
+                              world.entities[nearby.owner]!.item.isWallStructure
                           ? nearby
                           : null;
                       return Listener(
@@ -938,6 +1004,25 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                             ),
                                     ),
                                   ),
+                                ),
+                              if (world.showGraph.value)
+                                IgnorePointer(
+                                  child: CustomPaint(
+                                    key: const Key('room-graph-overlay'),
+                                    painter: RoomGraphPainter(
+                                      volumes: world.volumeGraph,
+                                      rooms: world.roomGraph,
+                                      objects: world.objectGraph,
+                                      camera: camera,
+                                    ),
+                                  ),
+                                ),
+                              if (mode == _Mode.build && preview != null)
+                                RoomPlacementOverlay(
+                                  placement: preview!,
+                                  camera: camera,
+                                  viewport: viewport,
+                                  onAction: _placementAction,
                                 ),
                               RoomFocusReticle(
                                 events: world.operationEvents,

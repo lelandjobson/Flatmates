@@ -11,6 +11,7 @@ import 'package:flatmates/geometry/geometry.dart';
 import 'package:flatmates/rendering/mesh.dart';
 import 'package:flatmates/rendering/scene/scene.dart';
 import 'package:flatmates/rendering/scene/camera.dart';
+import 'package:flatmates/rendering/scene/planar_texture.dart';
 import 'package:flatmates/rendering/gpu/camera_adapter.dart';
 import 'package:flatmates/rendering/gpu/scene_adapter.dart';
 import 'package:flatmates/rendering/gpu/renderer_controller.dart';
@@ -32,7 +33,8 @@ void main() {
             orthographicScale: 1.5,
           );
         final controller = SceneRendererController();
-        final adapter = GpuSceneAdapter(source, controller);
+        final adapter = GpuSceneAdapter(source, controller)
+          ..viewport = const Size(192, 192);
         addTearDown(() {
           adapter.dispose();
           source.dispose();
@@ -78,6 +80,14 @@ void main() {
             viewport: const Rect.fromLTWH(0, 0, 192, 192),
             pixelRatio: 1,
           );
+          if (adapter.guideScene case final guides?) {
+            guides.render(
+              gpuCamera(source.camera!),
+              canvas,
+              viewport: const Rect.fromLTWH(0, 0, 192, 192),
+              pixelRatio: 1,
+            );
+          }
           final picture = recorder.endRecording();
           final image = await picture.toImage(192, 192);
           final bytes = await image.toByteData(
@@ -298,6 +308,154 @@ void main() {
         );
         expect(await render('hidden-caster'), shadowOff);
         controller.setShadows(false);
+        controller.resetSun();
+        // A textured, non-axis-aligned surface exposes every independent effect.
+        final atlas = PlanarTextureAtlas();
+        addTearDown(atlas.dispose);
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder);
+        for (var y = 0; y < 32; y++) {
+          for (var x = 0; x < 32; x++) {
+            canvas.drawRect(
+              Rect.fromLTWH(x.toDouble(), y.toDouble(), 1, 1),
+              Paint()
+                ..color = (x + y) % 2 == 0
+                    ? const Color(0xff869c73)
+                    : const Color(0xffcabe9a),
+            );
+          }
+        }
+        final picture = recorder.endRecording();
+        atlas.replace(await picture.toImage(32, 32));
+        picture.dispose();
+        final retroMesh = Mesh(
+          id: 'retro',
+          name: 'retro',
+          geometry: floor.geometry,
+          rotation: Vector3(0, 0, .17),
+          position: Vector3(.023, .017, 0),
+          planarTexture: PlanarTexture(
+            origin: Vector3.zero(),
+            u: Vector3(1, 0, 0),
+            v: Vector3(0, 1, 0),
+            bounds: const Rect.fromLTWH(-1, -1, 2, 2),
+            source: const Rect.fromLTWH(0, 0, 32, 32),
+            atlas: atlas,
+          ),
+          material: const MaterialModel(
+            color: Colors.white,
+            doubleSided: true,
+            strokeEdges: false,
+          ),
+        );
+        source.setMeshes([retroMesh]);
+        final clean = await render('retro-clean');
+        final retroUploads = controller.stats.value.geometryUploads;
+        final atlasUploads = controller.stats.value.textureUploads;
+        for (final (name, settings) in [
+          (
+            'pixels',
+            const RetroRenderSettings(pixelation: true, smoothing: false),
+          ),
+          ('colors', const RetroRenderSettings(reducedColors: true)),
+          ('dither', const RetroRenderSettings(dithering: true)),
+          ('textures', const RetroRenderSettings(coarseTextures: true)),
+          ('vertices', const RetroRenderSettings(vertexSnapping: true)),
+          ('wobble', const RetroRenderSettings(textureWobble: true)),
+          ('preset', RetroRenderSettings.preset),
+        ]) {
+          controller.updateRetro(settings);
+          final rendered = await render('retro-$name');
+          expect(rendered, isNot(clean), reason: '$name must affect the image');
+          if (name == 'pixels') {
+            for (var y = 0; y < 192; y += 3) {
+              for (var x = 0; x < 192; x += 3) {
+                final first = (y * 192 + x) * 4;
+                for (var dy = 0; dy < 3; dy++) {
+                  for (var dx = 0; dx < 3; dx++) {
+                    final p = ((y + dy) * 192 + x + dx) * 4;
+                    expect(
+                      rendered.sublist(p, p + 4),
+                      rendered.sublist(first, first + 4),
+                    );
+                  }
+                }
+              }
+            }
+          }
+          expect(
+            await render('retro-$name-idle'),
+            rendered,
+            reason: 'No idle shimmer',
+          );
+          expect(controller.stats.value.geometryUploads, retroUploads);
+          expect(controller.stats.value.textureUploads, atlasUploads);
+        }
+        controller.setShadows(true);
+        source.setMeshes([
+          retroMesh,
+          crossed('retro-caster', Colors.white, 0)
+            ..setScale(Vector3.all(.2))
+            ..position.z = .3,
+        ]);
+        await render('retro-shadows');
+        controller.setShadows(false);
+        source.setMeshes([retroMesh]);
+        controller.resetRetro();
+        expect(await render('retro-reset'), clean);
+
+        // Full-resolution guides remain visible through holes and occluded by solids.
+        final guide = Mesh(
+          id: 'guide',
+          name: 'guide',
+          gpuUnlit: true,
+          gpuGuide: true,
+          gpuLineWidth: .02,
+          geometry: ink.geometry,
+          material: const MaterialModel(
+            color: Colors.green,
+            doubleSided: true,
+            strokeEdges: false,
+          ),
+        );
+        source.setMeshes([front, back]);
+        source.gpuOverlays = [guide];
+        controller.applyRetroPreset();
+        final guided = await render('retro-guides');
+        expect(adapter.guideScene, isNotNull);
+        expect(guided[center + 1], greaterThan(guided[center] + 30));
+        expect(guided[left], greaterThan(guided[left + 1] + 30));
+        int greenCount(Uint8List pixels) {
+          var count = 0;
+          for (var i = 0; i < pixels.length; i += 4) {
+            if (pixels[i + 1] > pixels[i] + 30 &&
+                pixels[i + 1] > pixels[i + 2] + 30) {
+              count++;
+            }
+          }
+          return count;
+        }
+
+        front.material = const MaterialModel(
+          color: Colors.red,
+          opacity: .5,
+          doubleSided: true,
+          strokeEdges: false,
+        );
+        final halfGuided = await render('retro-guide-fade');
+        front.material = const MaterialModel(
+          color: Colors.red,
+          opacity: 0,
+          doubleSided: true,
+          strokeEdges: false,
+        );
+        final openGuided = await render('retro-guide-hidden-wall');
+        expect(greenCount(halfGuided), greaterThan(greenCount(guided)));
+        expect(greenCount(halfGuided), lessThan(greenCount(openGuided)));
+        source.gpuOverlays = [];
+        await render('retro-guides-removed');
+        expect(adapter.guideScene, isNull);
+        controller.resetRetro();
         source.clearMeshes();
         await adapter.sync();
         expect(controller.stats.value.nodes, 0);

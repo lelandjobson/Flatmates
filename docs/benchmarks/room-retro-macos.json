@@ -1,0 +1,437 @@
+{
+  "date": "2026-12-04",
+  "platform": "macOS 26.6.2 arm64, Apple M5",
+  "build": "profile",
+  "flutter": "3.47.8",
+  "flutterScene": "0.24.6",
+  "fixture": "1/4/16/64 furnished rooms; 40 warm-up frames (balanced camera motion), 120 measured frames. Same pose per style. Editing moves the pointer in global focus with native-resolution guides. Shadows use 1024 pixels. Window uses DPR 2.",
+  "measurement": "Flutter UI/raster thread costs, not GPU timestamps or mobile FPS. Cold shader/loading work is excluded. p95 uses nearest rank.",
+  "settings": {
+    "modern": "Current defaults, MSAA, full resolution",
+    "pixelated": "3 logical-pixel blocks, nearest upscaling, no anti-aliasing",
+    "retro": "Full RetroRenderSettings.preset, same pixelation",
+    "editing": "Crisp guides retained; pixelated styles use the additional depth-occluder/guide pass"
+  },
+  "results": [
+    {
+      "fixture": "modern_1",
+      "meshes": 22,
+      "draws": 24,
+      "triangles": 266,
+      "renderScale": 1.0,
+      "renderWidth": 2560,
+      "renderHeight": 1021,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 3.352,
+        "medianMs": 3.312,
+        "p95Ms": 4.357,
+        "maxMs": 4.943
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.629,
+        "medianMs": 0.59,
+        "p95Ms": 0.744,
+        "maxMs": 5.389
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "pixelated_1",
+      "meshes": 22,
+      "draws": 24,
+      "triangles": 266,
+      "renderScale": 0.16666666666666666,
+      "renderWidth": 427,
+      "renderHeight": 171,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 3.212,
+        "medianMs": 3.182,
+        "p95Ms": 4.278,
+        "maxMs": 4.948
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.618,
+        "medianMs": 0.576,
+        "p95Ms": 0.754,
+        "maxMs": 5.581
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "retro_1",
+      "meshes": 22,
+      "draws": 24,
+      "triangles": 266,
+      "renderScale": 0.16666666666666666,
+      "renderWidth": 427,
+      "renderHeight": 171,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 2.521,
+        "medianMs": 2.651,
+        "p95Ms": 4.231,
+        "maxMs": 4.532
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.5,
+        "medianMs": 0.495,
+        "p95Ms": 0.668,
+        "maxMs": 5.256
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "modern_4",
+      "meshes": 80,
+      "draws": 85,
+      "triangles": 968,
+      "renderScale": 1.0,
+      "renderWidth": 2560,
+      "renderHeight": 1021,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 3.932,
+        "medianMs": 4.016,
+        "p95Ms": 5.284,
+        "maxMs": 6.107
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.579,
+        "medianMs": 0.516,
+        "p95Ms": 0.717,
+        "maxMs": 4.968
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "pixelated_4",
+      "meshes": 80,
+      "draws": 85,
+      "triangles": 968,
+      "renderScale": 0.16666666666666666,
+      "renderWidth": 427,
+      "renderHeight": 171,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 4.123,
+        "medianMs": 4.203,
+        "p95Ms": 5.553,
+        "maxMs": 5.917
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.593,
+        "medianMs": 0.55,
+        "p95Ms": 0.715,
+        "maxMs": 5.288
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "retro_4",
+      "meshes": 80,
+      "draws": 85,
+      "triangles": 968,
+      "renderScale": 0.16666666666666666,
+      "renderWidth": 427,
+      "renderHeight": 171,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 4.325,
+        "medianMs": 4.316,
+        "p95Ms": 5.516,
+        "maxMs": 6.68
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.578,
+        "medianMs": 0.524,
+        "p95Ms": 0.694,
+        "maxMs": 4.857
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "modern_16",
+      "meshes": 304,
+      "draws": 319,
+      "triangles": 3680,
+      "renderScale": 1.0,
+      "renderWidth": 2560,
+      "renderHeight": 1021,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 4.327,
+        "medianMs": 4.085,
+        "p95Ms": 6.175,
+        "maxMs": 9.708
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.38,
+        "medianMs": 0.318,
+        "p95Ms": 0.489,
+        "maxMs": 4.623
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "pixelated_16",
+      "meshes": 304,
+      "draws": 319,
+      "triangles": 3680,
+      "renderScale": 0.16666666666666666,
+      "renderWidth": 427,
+      "renderHeight": 171,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 4.756,
+        "medianMs": 5.386,
+        "p95Ms": 7.043,
+        "maxMs": 10.079
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.442,
+        "medianMs": 0.402,
+        "p95Ms": 0.558,
+        "maxMs": 5.661
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "retro_16",
+      "meshes": 304,
+      "draws": 319,
+      "triangles": 3680,
+      "renderScale": 0.16666666666666666,
+      "renderWidth": 427,
+      "renderHeight": 171,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 5.281,
+        "medianMs": 5.634,
+        "p95Ms": 6.892,
+        "maxMs": 9.214
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.393,
+        "medianMs": 0.341,
+        "p95Ms": 0.541,
+        "maxMs": 2.883
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "modern_edit_16",
+      "meshes": 304,
+      "draws": 321,
+      "triangles": 3880,
+      "renderScale": 1.0,
+      "renderWidth": 2560,
+      "renderHeight": 1021,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 4.582,
+        "medianMs": 4.517,
+        "p95Ms": 6.286,
+        "maxMs": 8.178
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.512,
+        "medianMs": 0.438,
+        "p95Ms": 0.659,
+        "maxMs": 5.895
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "retro_edit_16",
+      "meshes": 304,
+      "draws": 319,
+      "triangles": 3880,
+      "renderScale": 0.16666666666666666,
+      "renderWidth": 427,
+      "renderHeight": 171,
+      "guideDraws": 305,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 5.221,
+        "medianMs": 5.236,
+        "p95Ms": 6.634,
+        "maxMs": 10.889
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.406,
+        "medianMs": 0.391,
+        "p95Ms": 0.507,
+        "maxMs": 2.268
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "retro_edit_shadows_16",
+      "meshes": 304,
+      "draws": 623,
+      "triangles": 3880,
+      "renderScale": 0.16666666666666666,
+      "renderWidth": 427,
+      "renderHeight": 171,
+      "guideDraws": 305,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 6.744,
+        "medianMs": 6.862,
+        "p95Ms": 7.524,
+        "maxMs": 19.526
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.299,
+        "medianMs": 0.26,
+        "p95Ms": 0.349,
+        "maxMs": 3.555
+      },
+      "uiFramesOverBudget": 1,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "modern_64",
+      "meshes": 1184,
+      "draws": 442,
+      "triangles": 14336,
+      "renderScale": 1.0,
+      "renderWidth": 2560,
+      "renderHeight": 1021,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 6.871,
+        "medianMs": 6.744,
+        "p95Ms": 8.135,
+        "maxMs": 10.338
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.451,
+        "medianMs": 0.391,
+        "p95Ms": 0.575,
+        "maxMs": 4.904
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "pixelated_64",
+      "meshes": 1184,
+      "draws": 442,
+      "triangles": 14336,
+      "renderScale": 1.0,
+      "renderWidth": 2560,
+      "renderHeight": 1021,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 6.647,
+        "medianMs": 7.114,
+        "p95Ms": 8.976,
+        "maxMs": 10.602
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.389,
+        "medianMs": 0.371,
+        "p95Ms": 0.442,
+        "maxMs": 4.526
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    },
+    {
+      "fixture": "retro_64",
+      "meshes": 1184,
+      "draws": 442,
+      "triangles": 14336,
+      "renderScale": 1.0,
+      "renderWidth": 2560,
+      "renderHeight": 1021,
+      "guideDraws": 0,
+      "geometryUploadsDuringMeasurement": 0,
+      "atlasUploads": 1,
+      "ui": {
+        "samples": 120,
+        "meanMs": 6.792,
+        "medianMs": 6.918,
+        "p95Ms": 8.866,
+        "maxMs": 10.707
+      },
+      "raster": {
+        "samples": 120,
+        "meanMs": 0.402,
+        "medianMs": 0.367,
+        "p95Ms": 0.456,
+        "maxMs": 4.633
+      },
+      "uiFramesOverBudget": 0,
+      "rasterFramesOverBudget": 0
+    }
+  ]
+}

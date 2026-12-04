@@ -30,6 +30,10 @@ class _GpuSceneViewState extends State<GpuSceneView>
   void _quality() {
     final adapter = _adapter;
     if (!_active || _failed || adapter == null) return;
+    if (widget.controller.retro.pixelation) {
+      _slowWindows = _fastWindows = 0;
+      return;
+    }
     final timing = widget.controller.frameTimings.value;
     final cost = math.max(timing.uiMs, timing.rasterMs);
     _slowWindows = cost > 16.67 ? _slowWindows + 1 : 0;
@@ -139,20 +143,41 @@ class _GpuSceneViewState extends State<GpuSceneView>
     if (_failed || adapter == null || camera == null) return widget.fallback;
     return LayoutBuilder(
       builder: (context, constraints) {
+        final dpr = View.of(context).devicePixelRatio;
+        if (adapter.viewport != constraints.biggest ||
+            adapter.pixelRatio != dpr) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _changed();
+          });
+        }
         adapter.viewport = constraints.biggest;
+        adapter.pixelRatio = dpr;
+        adapter.configurePresentation();
         return IgnorePointer(
-          child: gpu.SceneView(
-            adapter.scene,
-            camera: gpuCamera(camera),
-            autoTick: false,
-            maxFrameRate: 60,
-            warmUp: true,
-            warmUpExtraNodes: adapter.warmUpNodes,
-            loadingBuilder: (context, progress) => widget.fallback,
-            errorBuilder: (context, error, retry) {
-              scheduleMicrotask(() => _fail(error));
-              return widget.fallback;
-            },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              gpu.SceneView(
+                adapter.scene,
+                camera: gpuCamera(camera),
+                autoTick: false,
+                maxFrameRate: 60,
+                warmUp: true,
+                warmUpExtraNodes: adapter.warmUpNodes,
+                loadingBuilder: (context, progress) => widget.fallback,
+                errorBuilder: (context, error, retry) {
+                  scheduleMicrotask(() => _fail(error));
+                  return widget.fallback;
+                },
+              ),
+              if (adapter.guideScene case final guides?)
+                gpu.SceneView(
+                  guides,
+                  camera: gpuCamera(camera),
+                  autoTick: false,
+                  warmUp: false,
+                ),
+            ],
           ),
         );
       },

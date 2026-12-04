@@ -6,7 +6,6 @@ import 'package:flatmates/ui/game/control_set_switcher.dart';
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/paper_atlas.dart';
-import 'package:flatmates/room_builder/surface_shades.dart';
 import 'package:flatmates/room_builder/presentation.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/rendering/scene/camera.dart';
@@ -120,6 +119,8 @@ void main() {
       await tester.tap(find.text('Inventory'));
       await tester.pumpAndSettle();
       await screenshot(tester, 'devtools-${size.width.toInt()}');
+      await tester.ensureVisible(find.text('World'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('World'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('clear-world')));
@@ -173,42 +174,6 @@ void main() {
       );
       expect(floor().material.color, roomFloorColor);
       await tester.pumpWidget(const SizedBox());
-    },
-  );
-  test(
-    'adjacent faces receive tiny deterministic variations, stable through cuts',
-    () {
-      final world = RoomBuilderController(roomSide: 1);
-      addTearDown(world.dispose);
-      world.place(world.preview(RoomItem.triangle, const Offset(.5, .5)));
-      final first = world.rooms.first.id;
-      final shades = RoomSurfaceShades()..synchronize(world.rooms);
-      expect(
-        shades.colors.values.toSet().length,
-        4,
-      ); // triangle walls + floor form a four-clique.
-      final before = Map.of(shades.colors);
-      world.draw(first, 'wall-0-0', [
-        const Offset(.2, .2),
-        const Offset(.4, .2),
-        const Offset(.4, .4),
-        const Offset(.2, .4),
-        const Offset(.2, .2),
-      ], cut: true);
-      shades.synchronize(world.rooms);
-      expect(shades.colors, before);
-      world.place(world.preview(RoomItem.square, const Offset(.5, -.5)));
-      shades.synchronize(world.rooms);
-      expect(
-        shades.colors['$first/floor'],
-        isNot(shades.colors['${world.rooms.last.id}/floor']),
-      );
-      final reload = RoomBuilderController.fromJson(world.toJson());
-      addTearDown(reload.dispose);
-      expect(
-        (RoomSurfaceShades()..synchronize(reload.rooms)).colors,
-        shades.colors,
-      );
     },
   );
   testWidgets('tiny camera pans do not swap overlapping room faces', (

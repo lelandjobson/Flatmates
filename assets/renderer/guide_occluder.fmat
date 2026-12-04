@@ -1,0 +1,21 @@
+material {
+  name: "GuideOccluder",
+  shading_model: unlit,
+  blending: opaque,
+  culling: back,
+  parameters: [
+    { type: float, name: coverage, default: 1 },
+    { type: float, name: pixel_scale, default: 1 },
+  ],
+}
+fragment {
+  void Surface(inout MaterialInputs material) {
+    vec2 pixel = floor(gl_FragCoord.xy * material_params.pixel_scale);
+    float threshold = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+    if (material_params.coverage <= threshold) discard;
+    // Opaque depth writing, transparent color: nearer surfaces erase covered
+    // guides, leaving the independently rendered world visible underneath.
+    material.base_color = vec4(0.0);
+    PrepareMaterial(material);
+  }
+}

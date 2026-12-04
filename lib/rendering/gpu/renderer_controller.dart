@@ -3,6 +3,8 @@ import 'package:vector_math/vector_math_64.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import '../../debug/frame_timing_stats.dart';
+import 'retro_settings.dart';
+export 'retro_settings.dart';
 
 enum SceneBackend { canvas, gpu, auto }
 
@@ -17,9 +19,13 @@ class GpuRenderStats {
     this.textures = 0,
     this.syncMs = 0,
     this.renderScale = 1,
+    this.renderWidth = 0,
+    this.renderHeight = 0,
+    this.guideDraws = 0,
   });
   final int draws, nodes, triangles, geometryUploads, textureUploads, textures;
   final double encodeMs, syncMs, renderScale;
+  final int renderWidth, renderHeight, guideDraws;
 }
 
 /// Session-only renderer selection and diagnostics; never saved with a world.
@@ -30,6 +36,16 @@ class SceneRendererController extends ChangeNotifier {
   SceneBackend get requested => _requested;
   SceneBackend active = SceneBackend.canvas;
   String? failure;
+  RetroRenderSettings _retro = const RetroRenderSettings();
+  RetroRenderSettings get retro => _retro;
+  void updateRetro(RetroRenderSettings value) {
+    if (_disposed || identical(_retro, value)) return;
+    _retro = value;
+    notifyListeners();
+  }
+
+  void applyRetroPreset() => updateRetro(RetroRenderSettings.preset);
+  void resetRetro() => updateRetro(const RetroRenderSettings());
   bool _shadows = false;
   bool get shadows => _shadows;
   static const shadowResolutions = [512, 1024, 2048, 4096];

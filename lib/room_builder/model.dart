@@ -11,12 +11,21 @@ export '../protoplane/models.dart'
 
 const defaultRoomSide = 1.5;
 
+enum PlacementAction {
+  rotate('Rotate', Icons.rotate_right);
+
+  const PlacementAction(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
 enum RoomItem {
   square('Square room', Icons.crop_square, 0, 'room-square'),
   triangle('Triangular room', Icons.change_history, 0, 'room-triangle'),
   door('Door', Icons.door_front_door, 1, 'door'),
   window('Window', Icons.window, 1, 'windows'),
   column('Column', Icons.account_balance, 1, 'column'),
+  partition('Partition wall', Icons.view_week_outlined, 1, 'partition'),
   desk('Desk', Icons.desk, 2, 'desk'),
   chair('Chair', Icons.chair_alt, 2, 'chair'),
   bed('Bed', Icons.bed, 2, 'bed'),
@@ -27,7 +36,12 @@ enum RoomItem {
   final IconData icon;
   final int category;
   bool get isRoom => category == 0;
+  bool get isWallStructure => isRoom || this == partition;
   bool get isOpening => this == door || this == window;
+  Set<PlacementAction> get placementActions => switch (this) {
+    desk || chair || bed || pillow => const {PlacementAction.rotate},
+    _ => const {},
+  };
   Size get size => switch (this) {
     door => const Size(.3, .7),
     window => const Size(.35, .35),
@@ -44,6 +58,7 @@ enum RoomItem {
     chair => .4,
     bed => .22,
     pillow => .06,
+    partition => .01,
     door || window => .025,
     _ => 1,
   };
@@ -58,6 +73,24 @@ CraftPlane groundFrame(String id) => CraftPlane(
   grids: [],
 );
 
+Offset rotatePlacementPoint(
+  Offset point,
+  Offset center,
+  int quarterTurns, [
+  double alignment = 0,
+]) {
+  final p = point - center;
+  final q = switch (quarterTurns % 4) {
+    1 => Offset(-p.dy, p.dx),
+    2 => -p,
+    3 => Offset(p.dy, -p.dx),
+    _ => p,
+  };
+  if (alignment == 0) return center + q;
+  final c = math.cos(alignment), s = math.sin(alignment);
+  return center + Offset(q.dx * c - q.dy * s, q.dx * s + q.dy * c);
+}
+
 class RoomEntity {
   const RoomEntity(
     this.item,
@@ -65,11 +98,15 @@ class RoomEntity {
     this.frame, {
     this.support,
     this.face,
+    this.quarterTurns = 0,
+    this.alignment = 0,
   });
   final RoomItem item;
   final CraftObject object;
   final CraftPlane frame;
   final String? support, face;
+  final int quarterTurns;
+  final double alignment;
   String get id => object.id;
   Map<String, dynamic> toJson() => {
     'item': item.name,
@@ -77,6 +114,8 @@ class RoomEntity {
     'frame': frame.toJson(),
     'support': support,
     'face': face,
+    'quarterTurns': quarterTurns,
+    'alignment': alignment,
   };
   factory RoomEntity.fromJson(Map<String, dynamic> j) => RoomEntity(
     RoomItem.values.byName(j['item']),
@@ -84,6 +123,8 @@ class RoomEntity {
     CraftPlane.fromJson(j['frame']),
     support: j['support'],
     face: j['face'],
+    quarterTurns: (j['quarterTurns'] as int? ?? 0) % 4,
+    alignment: (j['alignment'] as num? ?? 0).toDouble(),
   );
 }
 

@@ -62,6 +62,7 @@ final pipelineBlueprints = <PipelineBlueprint>[
       const Offset(2, 3.4641016151377544),
     ]),
   ]),
+  PipelineBlueprint('partition', 'Partition wall', [_r(0, 0, 6, 4)]),
   PipelineBlueprint('column', 'Column', [
     _r(1, 0, 2, 1),
     _r(1.5, 1, 1, 4),

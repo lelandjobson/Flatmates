@@ -115,11 +115,8 @@ Roofs are omitted from both previews and placed rooms, keeping interiors
 visible. Floors use a slightly darker paper shade than walls, making the
 interior easier to distinguish through openings.
 
-`RoomSurfaceShades` builds adjacency from nominal face edges and greedily
-assigns four subtle RGB offsets (0, −3, +3, −6), choosing the least-used shade
-among already-colored neighbors. This includes neighboring room floors and
-wall edges. Assignments are deterministic and stay stable through camera
-changes and cuts.
+All walls share one base material color and all floors share another. There
+are no per-room or per-face color offsets; lighting supplies directional shade.
 
 `RoomPaperAtlas` bakes four neutral swatches from the existing white paper asset
 once into a shared 520×520 image, including two-pixel gutters. Room panels
@@ -207,3 +204,41 @@ The room builder now opts into a persistent, depth-tested Flutter Scene backend.
 See [renderer setup, diagnostics, and native tests](room-renderer.md). Other
 views retain the Canvas painter. A full native rebuild enables the new backend;
 room devtools can switch back to Canvas for comparison.
+
+### Partition walls
+
+Architecture includes a partition wall that snaps to the nearest shared room edge within the volume snap tolerance. It fills the whole edge at the room's height, including diagonal triangle edges. Existing exterior walls cannot be doubled. Partitions use the wall paper atlas and support door/window openings and face drawing/cutting. Their support edge, inventory, dependent attachments, and edits participate in saves, deletion, and undo/redo. Removing the neighboring room retains the partition without rendering a duplicate exterior wall. Older saves receive eight partitions without changing other stock. Long press opens a simple rectangular partition blueprint.
+
+The room camera near plane is 0.0001 world units, reducing close-camera wall clipping.
+
+### Placement guides and actions
+
+Non-volume previews retain a footprint when placement fails: a pale green outline marks valid support and a red outline marks invalid support or overlap. The guide follows the supporting plane across holes and just beyond an edge; unsupported furniture falls back to the ground plane. Valid items keep their hologram. Room volumes retain their X-only rejection behavior. The footprint is a single green/red line on the support plane, depth-tested underneath the hologram with either renderer. The action buttons stay at display resolution.
+
+`RoomItem.placementActions` declares the available commands. Desks, chairs, beds, and pillows currently offer a 90-degree rotation button beside the footprint, with a 48-pixel touch target and viewport clamping. Doors, windows, columns, and partitions have no rotation command. The selected orientation is remembered per item during the session; placed entities save `quarterTurns`, defaulting to zero in older saves. The same rotation drives support containment, collision, rendered furniture details, preview caching, and history. Tapping an action does not place an item.
+
+### Furniture across joined rooms
+
+Floor placement checks the union of coplanar room floor fragments, allowing a single footprint to cross any number of open seams. Floor holes and exterior gaps remain unsupported. Overlap mapping is independent of a single room's bounds, so neighboring-room furniture cannot be missed. Intact wall material (including partition thickness and the item's occupied height) blocks a footprint, while sufficiently large wall openings remain usable. Partition placement also rejects existing intersecting furniture.
+
+The saved support ID remains an anchor; `supportingRooms` derives the additional floor dependencies from the footprint. Cutting either supporting floor is rejected beneath an item. Removing either supporting room follows the existing dependent-deletion/refund behavior, including objects resting on that item. Undo and save/load preserve this behavior without a save-format migration.
+
+### Wall aiming, contact, and reveal distance
+
+Aiming a floor item at a visible wall drops its preview to the wall base, aligns it with the wall tangent, and positions it flush against the physical wall face. Internal walls prefer the side nearest the camera; exterior walls fall back to the side with floor support. Faded walls stop capturing floor-item placement, so the floor beyond remains reachable. Rotating cycles quarter turns relative to the wall alignment. Entity saves include optional `alignment` radians; older saves default to zero. Exact placement is revalidated without re-rounding its snapped center.
+
+Nearby parallel furniture/wall edges attract within 0.065 units, subject to the full support and overlap checks. Boundary contact is allowed; actual positive-area overlap remains invalid.
+
+Devtools → World → Wall fade distance controls the camera-distance threshold in world units (default 5, range 0–12; zero disables fading). Fading transitions between half the selected distance and the selected distance. This is session-only tuning. Partitions reveal obstructed content from either camera side using the same threshold.
+
+### Volume, room, and object graphs
+
+`VolumeGraph` stores volume nodes, full shared-face links, adjacency sets, and a spatial index. `RoomGraph` computes connected components after removing partition-blocked links. A door or cut in a partition does not merge the logical rooms; the partition still describes their boundary. Alternate open paths can keep volumes in the same room. Room IDs use the oldest surviving volume in each component; adjacent rooms receive slightly different, deterministic floor tints. `world.volumes` is the tile collection; the legacy `world.rooms` getter still means volume entities for compatibility, while `world.roomGraph.rooms` contains the derived logical rooms.
+
+`ObjectGraph` has directed child-to-support edges (including every supporting floor of a spanning item), room memberships, and undirected proximity edges. Proximity uses exact planar footprint distance up to 0.35 units, a vertical gap limit of 0.35 units, shared room membership, and partition obstruction checks. A doorway can connect to nearby objects on either side of its own partition; unrelated furniture cannot gain a proximity link through that partition. Relationships describe proximity, not semantic furniture compatibility or pathfinding.
+
+Volume-edge matching, floor membership lookup, object candidates, and partition obstruction candidates use spatial buckets with exact geometric checks afterward. Volume topology only rebuilds on volume changes; room components only rebuild on volume/partition changes. Object relationships rebuild lazily after world edits. Undo, load, and clear invalidate the appropriate snapshots. Camera movement, zoom, drawing the graph, and display switches reuse these snapshots. The graph overlay projects all endpoints with one camera matrix per frame and culls offscreen strokes.
+
+Devtools → World has independent **Room colors** and **Graph display** switches, both on by default and session-only. Amber links show volume adjacency; coral dashed links mark partition barriers; teal links show nearby objects; faint dotted lines show support relationships. The overlay is diagnostic, visible through geometry, and never intercepts gestures. Devtools distinguishes volume count from logical room count.
+
+A host widget-test debug run with 256 volumes and 512 objects tested 494 proximity candidates instead of 130,816 all-pairs combinations, rebuilding all three graphs in approximately 22.5 ms. This is an edit-time CPU measurement, not a mobile frame-rate claim. See `docs/benchmarks/room-graphs-host.json` for that run.

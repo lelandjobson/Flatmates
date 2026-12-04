@@ -66,8 +66,63 @@ void main() {
         }
       }
 
-      for (final mode in [SceneBackend.canvas, SceneBackend.gpu]) {
+      const retroBenchmark = bool.fromEnvironment('RETRO_BENCHMARK');
+      final configurations = retroBenchmark
+          ? [
+              (
+                'modern',
+                SceneBackend.gpu,
+                const RetroRenderSettings(),
+                false,
+                false,
+              ),
+              (
+                'pixelated',
+                SceneBackend.gpu,
+                const RetroRenderSettings(pixelation: true, smoothing: false),
+                false,
+                false,
+              ),
+              (
+                'retro',
+                SceneBackend.gpu,
+                RetroRenderSettings.preset,
+                false,
+                false,
+              ),
+              if (count == 16) ...[
+                (
+                  'modern_edit',
+                  SceneBackend.gpu,
+                  const RetroRenderSettings(),
+                  false,
+                  true,
+                ),
+                (
+                  'retro_edit',
+                  SceneBackend.gpu,
+                  RetroRenderSettings.preset,
+                  false,
+                  true,
+                ),
+                (
+                  'retro_edit_shadows',
+                  SceneBackend.gpu,
+                  RetroRenderSettings.preset,
+                  true,
+                  true,
+                ),
+              ],
+            ]
+          : [
+              for (final mode in [SceneBackend.canvas, SceneBackend.gpu])
+                (mode.name, mode, const RetroRenderSettings(), false, false),
+            ];
+      var editing = false;
+      for (final (label, mode, retro, shadows, guides) in configurations) {
         renderer.select(mode);
+        renderer.updateRetro(retro);
+        renderer.setShadows(shadows);
         await tester.pumpAndSettle();
         for (
           var i = 0;
@@ -81,9 +136,32 @@ void main() {
         }
         expect(renderer.failure, isNull);
         expect(renderer.active, mode);
-        await navigate(30);
+        if (guides != editing) {
+          await tester.tap(find.byTooltip('Next controls'));
+          await tester.pumpAndSettle();
+          editing = guides;
+          if (guides) {
+            await tester.tapAt(position);
+            await tester.pump(const Duration(milliseconds: 60));
+            await tester.tapAt(position);
+            await tester.pumpAndSettle();
+          }
+        }
+        if (guides) expect(view.scene.gpuOverlays.any((m) => m.gpuGuide), true);
+        Future<void> measureFrames(int count) async {
+          if (!guides) return navigate(count);
+          for (var i = 0; i < count; i++) {
+            await tester.sendEventToBinding(
+              PointerHoverEvent(position: position + Offset(i % 2 * .5, 0)),
+            );
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+        }
+
+        // A complete scroll cycle leaves every style at the same camera pose.
+        await measureFrames(retroBenchmark ? 40 : 30);
         final uploads = renderer.stats.value.geometryUploads;
-        final key = '${mode.name}_$count';
+        final key = '${label}_$count';
         // Collect engine timings directly: watchPerformance's GC tracing
         // connects to a host VM-service URL that wireless iOS cannot reach.
         await Future<void>.delayed(const Duration(seconds: 2));
@@ -91,7 +169,7 @@ void main() {
         final callback = frames.addAll;
         binding.addTimingsCallback(callback);
         try {
-          await navigate(120);
+          await measureFrames(120);
           await Future<void>.delayed(const Duration(seconds: 2));
         } finally {
           binding.removeTimingsCallback(callback);
@@ -117,6 +195,9 @@ void main() {
           if (mode == SceneBackend.gpu) ...{
             'triangles': stats.triangles,
             'renderScale': stats.renderScale,
+            'renderWidth': stats.renderWidth,
+            'renderHeight': stats.renderHeight,
+            'guideDraws': stats.guideDraws,
             'geometryUploadsDuringMeasurement': stats.geometryUploads - uploads,
             'atlasUploads': stats.textureUploads,
           },

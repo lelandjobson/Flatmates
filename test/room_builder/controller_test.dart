@@ -18,6 +18,155 @@ void main() {
     return world.lastRoom!.id;
   }
 
+  test(
+    'partition fills a shared edge, supports openings and survives history',
+    () {
+      final first = room(const Offset(.5, .5));
+      room(const Offset(1.5, .5));
+      final before = world.stock[RoomItem.partition]!;
+      final proposal = world.preview(RoomItem.partition, const Offset(1, .5));
+      expect(proposal.valid, true);
+      expect(proposal.entity!.object.region.area, closeTo(1, 1e-8));
+      expect(world.place(proposal), isNull);
+      final partition = world.entities.values.last;
+      expect(partition.support, first);
+      expect(world.stock[RoomItem.partition], before - 1);
+      expect(
+        world.preview(RoomItem.partition, const Offset(1.02, .5)).valid,
+        false,
+      );
+      final surface = world.surface(partition.id, 'wall-0')!;
+      expect(
+        world.place(
+          world.preview(RoomItem.door, const Offset(.5, .3), support: surface),
+        ),
+        isNull,
+      );
+      final door = world.entities.values.last;
+      expect(door.support, partition.id);
+      expect(
+        world
+            .surface(partition.id, 'wall-0')!
+            .regions
+            .fold<double>(0, (area, r) => area + r.area),
+        closeTo(.79, 1e-8),
+      );
+      expect(world.visibleItems.map((e) => e.id), contains(door.id));
+      final saved = RoomBuilderController.fromJson(jsonDecode(world.encode()));
+      addTearDown(saved.dispose);
+      expect(
+        saved
+            .surface(partition.id, 'wall-0')!
+            .regions
+            .fold<double>(0, (area, r) => area + r.area),
+        closeTo(.79, 1e-8),
+      );
+      expect(world.delete(partition.id), isNull);
+      expect(world.entities.containsKey(door.id), false);
+      expect(world.stock[RoomItem.partition], before);
+      world.history(false);
+      expect(world.entities.containsKey(door.id), true);
+      expect(
+        world.draw(partition.id, 'wall-0', [
+          const Offset(.1, .8),
+          const Offset(.9, .8),
+        ], cut: false),
+        isNull,
+      );
+      expect(
+        world.draw(partition.id, 'wall-0', [
+          const Offset(.05, .1),
+          const Offset(.25, .1),
+          const Offset(.25, .3),
+          const Offset(.05, .3),
+          const Offset(.05, .1),
+        ], cut: true),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'partition snaps to diagonal edges and rejects far or stale placements',
+    () {
+      room(const Offset(.5, .5), RoomItem.triangle);
+      final candidate = attachedFootprints(
+        world.lastRoom!.object.region,
+        RoomItem.square,
+      )[1];
+      room(candidate.bounds.center);
+      final host = world.rooms.first;
+      final key = world.sharedWalls(host).single;
+      final edge = world.baseSurface(host.id, key)!;
+      final midpoint = edge.frame.point(const Offset(.5, 0));
+      final proposal = world.preview(
+        RoomItem.partition,
+        Offset(midpoint.x, -midpoint.z),
+      );
+      expect(proposal.valid, true);
+      expect(proposal.entity!.frame.u.x.abs(), closeTo(.5, 1e-8));
+      expect(
+        world.preview(RoomItem.partition, const Offset(100, 100)).valid,
+        false,
+      );
+      expect(world.delete(world.rooms.last.id), isNull);
+      expect(world.place(proposal), isNotNull);
+      expect(
+        world.preview(RoomItem.partition, const Offset(.5, .5)).valid,
+        false,
+      );
+    },
+  );
+
+  test('partition owns the edge when its neighboring room is removed', () {
+    final first = room(const Offset(.5, .5));
+    final second = room(const Offset(1.5, .5));
+    expect(
+      world.place(world.preview(RoomItem.partition, const Offset(1, .5))),
+      isNull,
+    );
+    final partition = world.entities.values.last;
+    expect(world.delete(second), isNull);
+    expect(world.surface(first, partition.face!)!.regions, isEmpty);
+    expect(world.surface(partition.id, 'wall-0')!.regions, isNotEmpty);
+    expect(world.delete(partition.id), isNull);
+    expect(world.surface(first, partition.face!)!.regions, isNotEmpty);
+  });
+
+  test(
+    'older worlds receive partition stock without rerolling other items',
+    () {
+      final data = world.toJson();
+      (data['preset'] as Map).remove('partition');
+      (data['stock'] as Map).remove('partition');
+      final loaded = RoomBuilderController.fromJson(data);
+      addTearDown(loaded.dispose);
+      expect(loaded.stock[RoomItem.partition], 8);
+      expect(loaded.stock[RoomItem.desk], world.stock[RoomItem.desk]);
+    },
+  );
+
+  test('new partitions do not inherit hidden exterior wall openings', () {
+    final first = room(const Offset(.5, .5));
+    final wall = world.surface(first, 'wall-0-1')!;
+    expect(
+      world.place(
+        world.preview(RoomItem.window, const Offset(.5, .5), support: wall),
+      ),
+      isNull,
+    );
+    room(const Offset(1.5, .5));
+    expect(
+      world.place(world.preview(RoomItem.partition, const Offset(1, .5))),
+      isNull,
+    );
+    final partition = world.entities.values.last;
+    expect(
+      world.surface(partition.id, 'wall-0')!.regions.single.area,
+      closeTo(1, 1e-8),
+    );
+  });
+
   test('preset is bounded, saved and restored without rerolling', () {
     expect(world.preset.values.every((n) => n >= 5 && n <= 10), isTrue);
     final initial = Map.of(world.preset);
@@ -386,7 +535,13 @@ void main() {
     expect(() => RoomBuilderController.fromJson(j), throwsFormatException);
   });
   for (final blueprint in pipelineBlueprints.where(
-    (b) => ['room-square', 'room-triangle', 'column', 'pillow'].contains(b.id),
+    (b) => [
+      'room-square',
+      'room-triangle',
+      'column',
+      'pillow',
+      'partition',
+    ].contains(b.id),
   )) {
     test('${blueprint.name} prepared recipe assembles', () {
       final result = evaluatePipeline(blueprintExample(blueprint));

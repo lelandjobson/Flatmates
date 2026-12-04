@@ -1,0 +1,27 @@
+{
+  "kind": "Flutter widget-test host/debug CPU; one cold graph rebuild per fixture; not device FPS",
+  "date": "2026-12-04",
+  "samples": [
+    {
+      "volumes": 16,
+      "objects": 32,
+      "candidateChecks": 30,
+      "edgeChecks": 75,
+      "rebuildMs": 2.466
+    },
+    {
+      "volumes": 64,
+      "objects": 128,
+      "candidateChecks": 123,
+      "edgeChecks": 720,
+      "rebuildMs": 10.609
+    },
+    {
+      "volumes": 256,
+      "objects": 512,
+      "candidateChecks": 494,
+      "edgeChecks": 3300,
+      "rebuildMs": 22.496
+    }
+  ]
+}

@@ -29,6 +29,7 @@ class Mesh extends Transformable {
     this.textureUp,
     this.shadeEdges = false,
     this.gpuUnlit = false,
+    this.gpuGuide = false,
     this.castsShadow = true,
     this.gpuLineWidth,
   }) : _geometry = geometry,
@@ -50,6 +51,9 @@ class Mesh extends Transformable {
 
   /// Surface ink and editing marks keep their authored color in the GPU path.
   final bool gpuUnlit;
+
+  /// Transient precision guides can be composited above a low-resolution world.
+  final bool gpuGuide;
 
   /// Preview geometry can receive lighting without casting into the world.
   bool castsShadow;

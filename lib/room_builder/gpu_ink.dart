@@ -58,6 +58,7 @@ class RoomGpuInk {
         id: id,
         name: 'Face ink',
         gpuUnlit: true,
+        gpuGuide: !id.startsWith('@ink/'),
         gpuLineWidth: lineWidth,
         geometry: Geometry(
           id: id,

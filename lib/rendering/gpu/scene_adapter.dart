@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'package:flutter_scene/gpu.dart' as device;
 import 'package:flutter_scene/scene.dart' as gpu;
 import 'package:vector_math/vector_math.dart' as vm;
 import '../../geometry/geometry.dart';
@@ -16,6 +18,8 @@ class _Entry {
   final gpu.PreprocessedMaterial material;
   final int triangles;
   gpu.PreprocessedMaterial? outline, shadowMaterial;
+  gpu.PreprocessedMaterial? retroMaterial, retroShadowMaterial, guideMaterial;
+  gpu.Node? guideNode;
   gpu.LineSegmentsGeometry? edges, strokes;
 }
 
@@ -52,6 +56,26 @@ class GpuSceneAdapter {
   final sunNode = gpu.Node(name: 'room-sun');
   final Scene source;
   ui.Size viewport = const ui.Size(800, 800);
+  double pixelRatio = 1;
+  bool _wasPixelated = false;
+  gpu.Scene? guideScene;
+
+  void configurePresentation() {
+    final retro = controller.retro;
+    scene.antiAliasingMode = retro.smoothing
+        ? gpu.AntiAliasingMode.msaa
+        : gpu.AntiAliasingMode.none;
+    scene.filterQuality = retro.pixelation
+        ? ui.FilterQuality.none
+        : ui.FilterQuality.medium;
+    if (retro.pixelation) {
+      scene.renderScale = retro.renderScale(pixelRatio);
+    } else if (_wasPixelated) {
+      scene.renderScale = 1;
+    }
+    _wasPixelated = retro.pixelation;
+  }
+
   final SceneRendererController controller;
   final gpu.Scene scene = gpu.Scene();
   final _entries = <String, _Entry>{};
@@ -83,6 +107,20 @@ class GpuSceneAdapter {
           ..shadowCastingMode = gpu.ShadowCastingMode.off,
       );
     }
+    // Compile the optional surface pipelines during the existing loading phase,
+    // rather than hitching on the first Retro preset tap.
+    for (final path in [
+      'flutter_scene_generated/retro/paper.fmat',
+      'flutter_scene_generated/retro/paper_shadow.fmat',
+      'assets/renderer/guide_occluder.fmat',
+    ]) {
+      final optional = await gpu.loadFmatMaterial(path);
+      if (_disposed) return;
+      warmUpNodes.add(
+        gpu.Node(mesh: gpu.Mesh(triangle, optional))
+          ..shadowCastingMode = gpu.ShadowCastingMode.off,
+      );
+    }
   }
 
   Future<void> sync() async {
@@ -90,6 +128,34 @@ class GpuSceneAdapter {
     await _prepareWarmUp();
     if (_disposed) return;
     final watch = Stopwatch()..start();
+    configurePresentation();
+    final retro = controller.retro;
+    final separateGuides =
+        retro.pixelation &&
+        source.gpuOverlays.any((m) => m.gpuGuide && m.visible);
+    if (separateGuides && guideScene == null) {
+      guideScene = gpu.Scene()
+        ..toneMapping = gpu.ToneMappingMode.linear
+        ..exposure = 1
+        ..antiAliasingMode = gpu.AntiAliasingMode.msaa;
+      guideScene!.renderQuality.adaptive = false;
+    } else if (!separateGuides && guideScene != null) {
+      guideScene!.removeAll();
+      guideScene!.dispose();
+      guideScene = null;
+      for (final entry in _entries.values) {
+        entry.guideNode = null;
+        entry.guideMaterial = null;
+      }
+    }
+    final clip = source.camera == null
+        ? vm.Matrix4.identity()
+        : vm.Matrix4.fromList(
+            source.camera!.viewProjectionMatrix(viewport).storage,
+          );
+    final inverseClip = vm.Matrix4.inverted(clip);
+    final virtualSize = viewport * (pixelRatio / retro.pixelBlock(pixelRatio));
+    final sunDirection = controller.sunDirection;
     sun.castsShadow = controller.shadows;
     sun.shadowMapResolution = controller.shadowResolution;
     sunNode.localTransform = vm.Matrix4.fromList(
@@ -98,7 +164,9 @@ class GpuSceneAdapter {
     final meshes = [...source.meshes, ...source.gpuOverlays];
     final live = meshes.map((m) => m.id).toSet();
     for (final id in _entries.keys.where((id) => !live.contains(id)).toList()) {
-      scene.remove(_entries.remove(id)!.node);
+      final removed = _entries.remove(id)!;
+      scene.remove(removed.node);
+      if (removed.guideNode != null) guideScene?.remove(removed.guideNode!);
     }
     final images = <ui.Image>{};
     for (final mesh in meshes) {
@@ -155,7 +223,10 @@ class GpuSceneAdapter {
           triangles = data.triangles;
         }
         geometryUploads++;
-        if (entry != null) scene.remove(entry.node);
+        if (entry != null) {
+          scene.remove(entry.node);
+          if (entry.guideNode != null) guideScene?.remove(entry.guideNode!);
+        }
         final node = gpu.Node(name: mesh.id, mesh: gpu.Mesh(geometry, material))
           ..shadowCastingMode = gpu.ShadowCastingMode.off;
         entry = _Entry(mesh.geometry, mapping, node, material, triangles);
@@ -211,7 +282,28 @@ class GpuSceneAdapter {
         );
         if (_disposed) return;
       }
-      final material = receivesShadow ? entry.shadowMaterial! : entry.material;
+      final useRetro =
+          retro.materialEffects &&
+          !mesh.gpuGuide &&
+          mesh.gpuLineWidth == null &&
+          !mesh.material.wireframe &&
+          !mesh.material.strokeEdges;
+      if (useRetro &&
+          (receivesShadow ? entry.retroShadowMaterial : entry.retroMaterial) ==
+              null) {
+        final loaded = await gpu.loadFmatMaterial(
+          'flutter_scene_generated/retro/paper${receivesShadow ? '_shadow' : ''}.fmat',
+        );
+        if (_disposed) return;
+        if (receivesShadow) {
+          entry.retroShadowMaterial = loaded;
+        } else {
+          entry.retroMaterial = loaded;
+        }
+      }
+      final material = useRetro
+          ? (receivesShadow ? entry.retroShadowMaterial! : entry.retroMaterial!)
+          : (receivesShadow ? entry.shadowMaterial! : entry.material);
       entry.node.mesh!.primitives.first.material = material;
       entry.node.shadowCastingMode =
           receivesShadow && mesh.castsShadow && entry.node.visible
@@ -237,9 +329,7 @@ class GpuSceneAdapter {
         ..setFloat('highlighted', mesh.highlightColor == null ? 0 : 1);
       for (var i = 0; i < 4; i++) {
         final light = i < source.lights.length ? source.lights[i] : null;
-        final d = i == 0 && light != null
-            ? controller.sunDirection
-            : light?.direction;
+        final d = i == 0 && light != null ? sunDirection : light?.direction;
         material.parameters.setVec4(
           'light$i',
           vm.Vector4(
@@ -261,6 +351,51 @@ class GpuSceneAdapter {
             (viewport.height > 0 ? viewport.height : 800);
       }
       final image = mesh.planarTexture?.atlas.image;
+      if (useRetro) {
+        final tile =
+            mesh.planarTexture?.source ?? const ui.Rect.fromLTWH(0, 0, 1, 1);
+        final width = (image?.width ?? 1).toDouble(),
+            height = (image?.height ?? 1).toDouble();
+        material.parameters
+          ..setVec4(
+            'retro_color',
+            vm.Vector4(
+              retro.reducedColors ? 1 : 0,
+              retro.dithering ? retro.ditherStrength : 0,
+              (math.pow(2, retro.colorBits) - 1).toDouble(),
+              retro.coarseTextures ? retro.texelStep.toDouble() : 0,
+            ),
+          )
+          ..setVec4(
+            'retro_motion',
+            vm.Vector4(
+              retro.vertexSnapping ? retro.snapStrength : 0,
+              retro.textureWobble ? retro.wobbleStrength : 0,
+              0,
+              0,
+            ),
+          )
+          ..setVec4(
+            'retro_viewport',
+            vm.Vector4(
+              virtualSize.width,
+              virtualSize.height,
+              1 / width,
+              1 / height,
+            ),
+          )
+          ..setVec4(
+            'retro_tile',
+            vm.Vector4(
+              tile.left / width,
+              tile.top / height,
+              tile.right / width,
+              tile.bottom / height,
+            ),
+          )
+          ..setMat4('retro_clip', clip)
+          ..setMat4('retro_inverse_clip', inverseClip);
+      }
       if (image != null) {
         images.add(image);
         var texture = _textures[image];
@@ -275,7 +410,50 @@ class GpuSceneAdapter {
           _textures[image] = texture;
           textureUploads++;
         }
-        material.parameters.setTexture('paper', texture.gpuTexture);
+        material.parameters.setTexture(
+          'paper',
+          texture.gpuTexture,
+          sampler: useRetro && retro.coarseTextures
+              ? device.SamplerOptions(
+                  minFilter: device.MinMagFilter.nearest,
+                  magFilter: device.MinMagFilter.nearest,
+                )
+              : null,
+        );
+      }
+      if (separateGuides) {
+        if (entry.guideNode == null) {
+          if (!mesh.gpuGuide) {
+            entry.guideMaterial = await gpu.loadFmatMaterial(
+              'assets/renderer/guide_occluder.fmat',
+            );
+            if (_disposed) return;
+          }
+          entry.guideNode = gpu.Node(
+            name: '${mesh.id}/precision',
+            mesh: gpu.Mesh(
+              entry.node.mesh!.primitives.first.geometry,
+              mesh.gpuGuide ? material : entry.guideMaterial!,
+            ),
+          )..shadowCastingMode = gpu.ShadowCastingMode.off;
+          guideScene!.add(entry.guideNode!);
+        }
+        entry.guideNode!
+          ..localTransform = entry.node.localTransform
+          ..visible =
+              entry.node.visible &&
+              (mesh.gpuGuide ||
+                  (!mesh.gpuUnlit &&
+                      !mesh.material.wireframe &&
+                      !mesh.material.strokeEdges));
+        if (mesh.gpuGuide) {
+          entry.node.visible = false;
+        } else {
+          entry.guideMaterial!.doubleSided = material.doubleSided;
+          entry.guideMaterial!.parameters
+            ..setFloat('coverage', mesh.material.opacity * tint.a)
+            ..setFloat('pixel_scale', scene.renderScale);
+        }
       }
     }
     // Flutter GPU resources are native-finalized. Drop strong references as
@@ -294,8 +472,14 @@ class GpuSceneAdapter {
         textures: _textures.length,
         syncMs: watch.elapsedMicroseconds / 1000,
         renderScale: scene.renderScale,
+        renderWidth: (viewport.width * pixelRatio * scene.renderScale).ceil(),
+        renderHeight: (viewport.height * pixelRatio * scene.renderScale).ceil(),
+        guideDraws: guideScene?.renderStats.latest?.counters.draws ?? 0,
         draws: scene.renderStats.latest?.counters.draws ?? 0,
-        encodeMs: (scene.renderStats.latest?.cpuMicros ?? 0) / 1000,
+        encodeMs:
+            ((scene.renderStats.latest?.cpuMicros ?? 0) +
+                (guideScene?.renderStats.latest?.cpuMicros ?? 0)) /
+            1000,
       ),
     );
   }
@@ -303,6 +487,9 @@ class GpuSceneAdapter {
   void dispose() {
     _disposed = true;
     scene.removeAll();
+    guideScene?.removeAll();
+    guideScene?.dispose();
+    guideScene = null;
     _entries.clear();
     warmUpNodes.clear();
     _textures.clear();

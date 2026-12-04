@@ -25,7 +25,18 @@ List<Mesh> itemMeshes(RoomEntity e, {double opacity = 1, Color? tint}) {
         geometry: regionGeometry(
           '${e.id}/$suffix',
           e.frame,
-          rectangle(rect.width, rect.height, origin: rect.topLeft),
+          Region(
+            rectangle(rect.width, rect.height, origin: rect.topLeft).outer
+                .map(
+                  (p) => rotatePlacementPoint(
+                    p,
+                    e.object.region.bounds.center,
+                    e.quarterTurns,
+                    e.alignment,
+                  ),
+                )
+                .toList(),
+          ),
           height,
           base: base,
         ),
@@ -41,7 +52,15 @@ List<Mesh> itemMeshes(RoomEntity e, {double opacity = 1, Color? tint}) {
     );
   }
 
-  final b = e.object.region.bounds, h = e.item.height;
+  final footprint = e.object.region.bounds;
+  final b = !e.item.isWallStructure && !e.item.isOpening
+      ? Rect.fromCenter(
+          center: footprint.center,
+          width: e.item.size.width,
+          height: e.item.size.height,
+        )
+      : footprint;
+  final h = e.item.height;
   void legs(double height) {
     for (var x in [b.left, b.right - .035]) {
       for (var y in [b.top, b.bottom - .035]) {
@@ -96,12 +115,18 @@ double surfaceOpacity(
   double distance, {
   bool focused = false,
   bool preserveWalls = false,
+  double fadeDistance = 5,
   Iterable<Vector3> revealTargets = const [],
 }) {
   if (focused) return 1;
   if (s.key == 'roof') return 0;
-  if (!s.wall || preserveWalls) return 1;
-  final obstruction = wallObstruction(s, camera, revealTargets);
+  if (!s.wall || preserveWalls || fadeDistance <= 0) return 1;
+  final obstruction = wallObstruction(
+    s,
+    camera,
+    revealTargets,
+    twoSided: e.item == RoomItem.partition,
+  );
   if (obstruction == 0) return 1;
   final center = e.frame.point(e.object.region.bounds.center);
   final faded = wallRevealOpacity(
@@ -111,11 +136,14 @@ double surfaceOpacity(
     target: camera.target,
     roomCenter: center,
     wallCenter: s.frame.point(s.frame.region.bounds.center),
-    wallNormal: s.frame.normal,
+    wallNormal:
+        e.item == RoomItem.partition && s.frame.normal.dot(-camera.forward) < 0
+        ? -s.frame.normal
+        : s.frame.normal,
     viewForward: camera.forward,
-    settings: const WallRevealSettings(
-      closeDistance: 2.5,
-      farDistance: 5,
+    settings: WallRevealSettings(
+      closeDistance: fadeDistance / 2,
+      farDistance: fadeDistance,
       innerRadius: 1,
       outerRadius: 3,
       minimumOpacity: .03,

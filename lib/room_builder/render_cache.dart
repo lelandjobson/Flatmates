@@ -10,7 +10,7 @@ import 'presentation.dart' as presentation;
 class RoomRenderCache {
   final _surfaces = Expando<List<Geometry>>();
   final _items = Expando<List<Mesh>>();
-  (RoomItem, String, Region)? _previewKey;
+  Object? _previewKey;
   List<Mesh> _preview = [];
 
   List<Geometry> surfaceGeometry(RoomSurface surface) =>
@@ -37,7 +37,17 @@ class RoomRenderCache {
   }
 
   List<Mesh> previewMeshes(RoomEntity entity) {
-    final key = (entity.item, entity.id, entity.object.region);
+    final f = entity.frame;
+    final key = (
+      entity.item,
+      entity.id,
+      entity.object.region,
+      entity.quarterTurns,
+      entity.alignment,
+      (f.origin.x, f.origin.y, f.origin.z),
+      (f.u.x, f.u.y, f.u.z),
+      (f.v.x, f.v.y, f.v.z),
+    );
     if (key != _previewKey) {
       _previewKey = key;
       const color = Color(0xffb8d8b8);

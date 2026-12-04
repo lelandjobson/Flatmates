@@ -43,6 +43,12 @@ Map<String, List<Vector3>> wallRevealTargets(
           ),
         );
   }
+  final targets = result.values.expand((points) => points).toList();
+  for (final partition in world.entities.values.where(
+    (e) => e.item == RoomItem.partition,
+  )) {
+    result[partition.id] = targets;
+  }
   return result;
 }
 
@@ -52,14 +58,16 @@ Map<String, List<Vector3>> wallRevealTargets(
 double wallObstruction(
   RoomSurface wall,
   Camera camera,
-  Iterable<Vector3> targets,
-) {
+  Iterable<Vector3> targets, {
+  bool twoSided = false,
+}) {
   var weight = 0.0;
   for (final target in targets) {
     final towardEye = camera.projection == ProjectionType.orthographic
         ? -camera.forward
         : (camera.position - target).normalized();
-    if (towardEye.dot(wall.frame.normal) <= geometryEpsilon) continue;
+    final facing = towardEye.dot(wall.frame.normal);
+    if ((twoSided ? facing.abs() : facing) <= geometryEpsilon) continue;
     final hit = Camera.intersectPlane(
       ray: CameraRay(origin: target, direction: towardEye),
       point: wall.frame.origin,
