@@ -57,6 +57,38 @@ Widget app(RoomBuilderController world) => RepaintBoundary(
 );
 void main() {
   setUpAll(loadScreenshotFonts);
+  testWidgets('devtools leaves the visible world available for trackpad zoom', (
+    tester,
+  ) async {
+    final world = RoomBuilderController();
+    addTearDown(world.dispose);
+    await tester.pumpWidget(app(world));
+    await tester.pumpAndSettle();
+    final camera = tester
+        .widget<SceneView>(find.byType(SceneView))
+        .scene
+        .camera!;
+    await tester.tap(find.text('devtools'));
+    await tester.pumpAndSettle();
+    final before = camera.orthographicScale;
+    final area = tester.getRect(find.byKey(const Key('room-world')));
+    final at = Offset(area.right - 60, area.center.dy);
+    final pinch = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+    await pinch.panZoomStart(at);
+    for (final scale in [1.04, 1.15, 1.4]) {
+      await pinch.panZoomUpdate(at, scale: scale);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await pinch.panZoomEnd();
+    await tester.pumpAndSettle();
+    expect(camera.orthographicScale, lessThan(before * .8));
+    expect(find.byTooltip('Close devtools'), findsOneWidget);
+    expect(world.rooms, isEmpty);
+    await tester.tap(find.byTooltip('Close devtools'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Close devtools'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
   for (final size in [
     const Size(320, 568),
     const Size(390, 844),

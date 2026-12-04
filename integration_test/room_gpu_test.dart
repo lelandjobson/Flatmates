@@ -46,11 +46,11 @@ void main() {
       );
       final capture = GlobalKey();
       await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData.dark(),
-          home: RepaintBoundary(
-            key: capture,
-            child: RoomBuilderView(controller: world),
+        RepaintBoundary(
+          key: capture,
+          child: MaterialApp(
+            theme: ThemeData.dark(),
+            home: RoomBuilderView(controller: world),
           ),
         ),
       );
@@ -72,6 +72,59 @@ void main() {
       expect(control.active, SceneBackend.gpu);
       expect(control.stats.value.textureUploads, 1);
       await tester.pumpAndSettle();
+      // Pinch must redraw the GPU camera before any rotate/tap can wake it up.
+      final sceneForZoom = tester
+          .widget<SceneView>(find.byType(SceneView))
+          .scene;
+      final worldBoundary = find
+          .descendant(
+            of: find.byKey(const Key('room-world')),
+            matching: find.byType(RepaintBoundary),
+          )
+          .first;
+      Future<List<int>> worldPixels() async {
+        late List<int> pixels;
+        await tester.runAsync(() async {
+          final image = await tester
+              .renderObject<RenderRepaintBoundary>(worldBoundary)
+              .toImage();
+          final data = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          pixels = data!.buffer.asUint8List().toList();
+          image.dispose();
+        });
+        return pixels;
+      }
+
+      for (final shadows in [false, true]) {
+        control.setShadows(shadows);
+        await tester.pumpAndSettle();
+        final beforePixels = await worldPixels();
+        final beforeScale = sceneForZoom.camera!.orthographicScale;
+        final pinch = await tester.createGesture(
+          kind: PointerDeviceKind.trackpad,
+        );
+        final center = tester.getCenter(find.byKey(const Key('room-world')));
+        await pinch.panZoomStart(center);
+        for (final scale in [1.04, 1.15, 1.4]) {
+          await pinch.panZoomUpdate(center, scale: scale);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await pinch.panZoomEnd();
+        await tester.pumpAndSettle();
+        expect(
+          sceneForZoom.camera!.orthographicScale,
+          lessThan(beforeScale * .8),
+        );
+        expect(
+          await worldPixels(),
+          isNot(orderedEquals(beforePixels)),
+          reason: 'Pinch must visibly zoom without a camera rotation',
+        );
+      }
+      control.setShadows(false);
+      await tester.pumpAndSettle();
       const dir = String.fromEnvironment('GPU_SCREENSHOTS');
       if (dir.isNotEmpty) {
         await tester.runAsync(() async {
@@ -87,6 +140,40 @@ void main() {
           image.dispose();
         });
       }
+      control.setShadows(true);
+      control.setSunAngle(1, 35);
+      await tester.pumpAndSettle();
+      expect(control.failure, isNull);
+      expect(control.active, SceneBackend.gpu);
+      await tester.tap(find.text('devtools'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lighting'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('shadow-resolution')));
+      await tester.pumpAndSettle();
+      final resolutionOption = find.text('2048').last;
+      expect(resolutionOption.hitTestable(), findsOneWidget);
+      await tester.tap(resolutionOption);
+      await tester.pumpAndSettle();
+      expect(control.shadowResolution, 2048);
+      if (dir.isNotEmpty) {
+        await tester.runAsync(() async {
+          final boundary =
+              capture.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await boundary.toImage();
+          final data = await image.toByteData(format: ui.ImageByteFormat.png);
+          await File(
+            '$dir/room-shadows-devtools.png',
+          ).writeAsBytes(data!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+      await tester.tap(find.byTooltip('Close devtools'));
+      await tester.pumpAndSettle();
+      control.setShadows(false);
+      control.resetSun();
+      await tester.pumpAndSettle();
       final uploads = control.stats.value.geometryUploads;
       final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
       scene.markNeedsPaint();

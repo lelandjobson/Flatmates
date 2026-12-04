@@ -65,6 +65,11 @@ void main() {
             blue = crossed('blue', Colors.blue, -1);
         Future<Uint8List> render(String name) async {
           await adapter.sync();
+          // Deterministic native fixture: await engine lighting resources too.
+          // ignore: invalid_use_of_internal_member
+          await adapter.scene.deferredResourcesSettled([
+            fs.RenderView(camera: gpuCamera(source.camera!)),
+          ]);
           final recorder = ui.PictureRecorder();
           final canvas = Canvas(recorder);
           adapter.scene.render(
@@ -218,6 +223,81 @@ void main() {
         );
         final backFace = await render('back-face');
         expect(backFace[center + 2], greaterThan(backFace[center] + 80));
+        final floor = crossed('shadow-floor', Colors.white, 0);
+        final caster = crossed('shadow-caster', Colors.white, 0)
+          ..setScale(Vector3.all(.15))
+          ..position.z = .3;
+        source.setMeshes([floor, caster]);
+        final shadowOff = await render('shadows-off');
+        final beforeShadows = controller.stats.value.geometryUploads;
+        controller.setShadows(true);
+        final shadowOn = await render('shadows-on');
+        var darkened = 0;
+        for (var y = 112; y < 155; y++) {
+          for (var x = 45; x < 100; x++) {
+            final p = (y * 192 + x) * 4;
+            if (shadowOff[p] - shadowOn[p] > 15) darkened++;
+          }
+        }
+        expect(
+          darkened,
+          greaterThan(20),
+          reason: 'The caster must shadow the receiving plane',
+        );
+        for (final resolution in SceneRendererController.shadowResolutions) {
+          controller.setShadowResolution(resolution);
+          final pixels = await render('shadows-$resolution');
+          expect(adapter.sun.shadowMapResolution, resolution);
+          expect(pixels, isNot(shadowOff));
+          if (resolution != 1024) expect(pixels, isNot(shadowOn));
+          expect(controller.stats.value.geometryUploads, beforeShadows);
+        }
+        controller.setShadowResolution(1024);
+        expect(await render('shadows-resolution-restored'), shadowOn);
+        caster.material = const MaterialModel(
+          color: Colors.white,
+          opacity: .5,
+          doubleSided: true,
+          strokeEdges: false,
+        );
+        final halfShadow = await render('shadows-half-caster');
+        var fullDarkness = 0, halfDarkness = 0;
+        for (var y = 112; y < 155; y++) {
+          for (var x = 45; x < 100; x++) {
+            final p = (y * 192 + x) * 4;
+            fullDarkness += shadowOff[p] - shadowOn[p];
+            halfDarkness += shadowOff[p] - halfShadow[p];
+          }
+        }
+        expect(halfDarkness, greaterThan(0));
+        expect(
+          halfDarkness,
+          lessThan(fullDarkness * .9),
+          reason: 'A faded caster must not leave a solid shadow',
+        );
+        caster.material = const MaterialModel(
+          color: Colors.white,
+          doubleSided: true,
+          strokeEdges: false,
+        );
+        controller.setSunAngle(2, 180);
+        final rotated = await render('shadows-rotated');
+        expect(rotated, isNot(shadowOn));
+        controller.setShadows(false);
+        expect(await render('shadows-disabled-again'), shadowOff);
+        expect(controller.stats.value.geometryUploads, beforeShadows);
+        controller.setShadows(true);
+        caster.castsShadow = false;
+        expect(await render('preview-no-shadow'), shadowOff);
+        caster.castsShadow = true;
+        caster.material = const MaterialModel(
+          color: Colors.white,
+          opacity: 0,
+          doubleSided: true,
+          strokeEdges: false,
+        );
+        expect(await render('hidden-caster'), shadowOff);
+        controller.setShadows(false);
         source.clearMeshes();
         await adapter.sync();
         expect(controller.stats.value.nodes, 0);

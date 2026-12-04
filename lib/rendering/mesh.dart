@@ -29,6 +29,7 @@ class Mesh extends Transformable {
     this.textureUp,
     this.shadeEdges = false,
     this.gpuUnlit = false,
+    this.castsShadow = true,
     this.gpuLineWidth,
   }) : _geometry = geometry,
        _material = material,
@@ -49,6 +50,9 @@ class Mesh extends Transformable {
 
   /// Surface ink and editing marks keep their authored color in the GPU path.
   final bool gpuUnlit;
+
+  /// Preview geometry can receive lighting without casting into the world.
+  bool castsShadow;
 
   /// GPU-only annotation segments: two-index faces, with camera-facing width.
   /// Updating width changes shader state without uploading endpoints again.

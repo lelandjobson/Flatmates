@@ -53,6 +53,7 @@ class _GpuSceneViewState extends State<GpuSceneView>
     WidgetsBinding.instance.addObserver(this);
     widget.scene.addListener(_changed);
     widget.controller.frameTimings.addListener(_quality);
+    widget.controller.addListener(_changed);
     unawaited(_initialize());
   }
 
@@ -111,6 +112,8 @@ class _GpuSceneViewState extends State<GpuSceneView>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.frameTimings.removeListener(_quality);
+      oldWidget.controller.removeListener(_changed);
+      widget.controller.addListener(_changed);
       widget.controller.frameTimings.addListener(_quality);
     }
     if (oldWidget.scene != widget.scene ||
@@ -161,6 +164,7 @@ class _GpuSceneViewState extends State<GpuSceneView>
     WidgetsBinding.instance.removeObserver(this);
     widget.scene.removeListener(_changed);
     widget.controller.frameTimings.removeListener(_quality);
+    widget.controller.removeListener(_changed);
     _adapter?.dispose();
     super.dispose();
   }

@@ -5,6 +5,9 @@ void main(List<String> args) => build(args, (input, output) async {
   await buildMaterials(
     buildInput: input,
     buildOutput: output,
-    materials: ['assets/renderer/paper.fmat'],
+    materials: [
+      'assets/renderer/paper.fmat',
+      'assets/renderer/paper_shadow.fmat',
+    ],
   );
 });

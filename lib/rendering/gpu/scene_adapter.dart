@@ -15,13 +15,17 @@ class _Entry {
   final gpu.Node node;
   final gpu.PreprocessedMaterial material;
   final int triangles;
-  gpu.PreprocessedMaterial? outline;
+  gpu.PreprocessedMaterial? outline, shadowMaterial;
   gpu.LineSegmentsGeometry? edges, strokes;
 }
 
 /// Owns only presentation resources. Gameplay IDs and CPU geometry stay in Scene.
 class GpuSceneAdapter {
   GpuSceneAdapter(this.source, this.controller) {
+    sunNode.addComponent(
+      gpu.DirectionalLightComponent.aimed(sun, vm.Vector3(-1, -2, -1)),
+    );
+    scene.add(sunNode);
     scene.toneMapping = gpu.ToneMappingMode.linear;
     scene.exposure = 1;
     scene.antiAliasingMode = gpu.AntiAliasingMode.msaa;
@@ -34,6 +38,18 @@ class GpuSceneAdapter {
       ..maxRenderScale = 1
       ..adaptiveTiers = false;
   }
+  final sun = gpu.DirectionalLight(
+    intensity: 1,
+    shadowMapResolution: 1024,
+    shadowCascadeCount: 1,
+    shadowMaxDistance: 30,
+    shadowFadeRange: 2,
+    shadowSoftness: .035,
+    shadowDepthBias: .003,
+    shadowNormalBias: .004,
+    shadowCasterFaces: gpu.ShadowCasterFaces.both,
+  );
+  final sunNode = gpu.Node(name: 'room-sun');
   final Scene source;
   ui.Size viewport = const ui.Size(800, 800);
   final SceneRendererController controller;
@@ -74,6 +90,11 @@ class GpuSceneAdapter {
     await _prepareWarmUp();
     if (_disposed) return;
     final watch = Stopwatch()..start();
+    sun.castsShadow = controller.shadows;
+    sun.shadowMapResolution = controller.shadowResolution;
+    sunNode.localTransform = vm.Matrix4.fromList(
+      controller.sunRotation.storage,
+    );
     final meshes = [...source.meshes, ...source.gpuOverlays];
     final live = meshes.map((m) => m.id).toSet();
     for (final id in _entries.keys.where((id) => !live.contains(id)).toList()) {
@@ -178,7 +199,24 @@ class GpuSceneAdapter {
         ..localTransform = vm.Matrix4.fromList(mesh.transformMatrix.storage)
         ..visible = mesh.visible && mesh.material.opacity > 0;
       if (mesh.gpuLineWidth != null) entry.strokes!.width = mesh.gpuLineWidth!;
-      final material = entry.material;
+      final receivesShadow =
+          controller.shadows &&
+          !mesh.gpuUnlit &&
+          mesh.gpuLineWidth == null &&
+          !mesh.material.wireframe &&
+          !mesh.material.strokeEdges;
+      if (receivesShadow && entry.shadowMaterial == null) {
+        entry.shadowMaterial = await gpu.loadFmatMaterial(
+          'assets/renderer/paper_shadow.fmat',
+        );
+        if (_disposed) return;
+      }
+      final material = receivesShadow ? entry.shadowMaterial! : entry.material;
+      entry.node.mesh!.primitives.first.material = material;
+      entry.node.shadowCastingMode =
+          receivesShadow && mesh.castsShadow && entry.node.visible
+          ? gpu.ShadowCastingMode.doubleSided
+          : gpu.ShadowCastingMode.off;
       material.doubleSided = mesh.material.doubleSided;
       final tint =
           mesh.highlightColor ??
@@ -199,7 +237,9 @@ class GpuSceneAdapter {
         ..setFloat('highlighted', mesh.highlightColor == null ? 0 : 1);
       for (var i = 0; i < 4; i++) {
         final light = i < source.lights.length ? source.lights[i] : null;
-        final d = light?.direction;
+        final d = i == 0 && light != null
+            ? controller.sunDirection
+            : light?.direction;
         material.parameters.setVec4(
           'light$i',
           vm.Vector4(

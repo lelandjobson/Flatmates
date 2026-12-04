@@ -458,33 +458,25 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         final top = button == null
             ? padding.top + 104
             : button.localToGlobal(Offset(0, button.size.height)).dy + 8;
-        return Stack(
-          children: [
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _closeDevTools,
-              ),
-            ),
-            Positioned(
-              left: padding.left + 8,
-              top: top,
-              width: math.min(
-                420,
-                math.max(1, size.width - padding.horizontal - 16),
-              ),
-              height: math.min(
-                460,
-                math.max(1, size.height - top - padding.bottom - 8),
-              ),
-              child: RoomBuilderDevTools(
-                world: world,
-                renderer: renderer,
-                onClose: _closeDevTools,
-                onClear: _clearWorld,
-              ),
-            ),
-          ],
+        // Like Protoplane, only the panel intercepts input. A full-window
+        // dismissal barrier silently consumes pinches over the visible world.
+        return Positioned(
+          left: padding.left + 8,
+          top: top,
+          width: math.min(
+            420,
+            math.max(1, size.width - padding.horizontal - 16),
+          ),
+          height: math.min(
+            460,
+            math.max(1, size.height - top - padding.bottom - 8),
+          ),
+          child: RoomBuilderDevTools(
+            world: world,
+            renderer: renderer,
+            onClose: _closeDevTools,
+            onClear: _clearWorld,
+          ),
         );
       },
     );

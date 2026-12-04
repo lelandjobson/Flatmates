@@ -19,9 +19,26 @@ triangle winding is converted to match the GPU camera convention.
 with an opaque depth-writing material. Fades use a stable screen-pixel coverage
 mask and discard uncovered fragments. This resolves intersecting surfaces per
 pixel without sorting transparent polygons. It intentionally produces a fine
-stipple during fades rather than translucent glass. Keep depth-prepass effects,
-shadows, and PBR postprocessing disabled unless their shaders are updated to use
-the same coverage rule.
+stipple during fades rather than translucent glass. Keep additional depth-prepass
+effects and PBR postprocessing disabled unless their shaders use the same
+coverage rule.
+
+Devtools → Lighting enables optional sun shadows (off by default, session-only).
+A directional light node uses a single shadow map, with a session-only resolution
+selector offering 512, 1024 (default), 2048, and 4096 pixels per side. Changes apply
+live without rebuilding geometry, and can be selected while shadows are off.
+Doubling the edge resolution quadruples map pixels/storage; actual frame cost
+depends on the scene and device. The existing rotated Poisson filter is retained.
+Separate X/Y/Z
+rotation sliders rotate the original paper key light around fixed world axes,
+applied X then Y then Z; Reset sun restores its original direction. These controls
+require the GPU backend. Rotations affect paper shading even with shadows off.
+`paper_shadow.fmat` retains the original paper surface and uses Flutter Scene's
+lighting hooks only for shadow visibility, without introducing specular lighting.
+Its alpha-to-coverage depth variant applies the same discard rule to fading
+casters. Hidden surfaces, ink, and placement previews do not cast shadows.
+Both paper material variants must retain matching Surface implementations.
+Lighting updates reuse geometry; shadow materials load lazily on first enable.
 
 The paper atlas is shared across all mapped surfaces and uploaded once per image
 revision. Surface drawings, tool strokes, cut previews, and zoom grid pips are
@@ -49,7 +66,8 @@ entry. Run `flutter pub get`, then build normally. iOS/macOS plist and Android
 manifest enable Flutter GPU. A full native rebuild is necessary after installing
 this change; hot reload cannot enable the engine or install build-hook shaders.
 
-Room devtools offers `auto`, `gpu`, and `canvas`, plus the active backend and any
+Room devtools uses Protoplane's compact 75% control scale, with World, Lighting,
+Renderer, and Inventory tabs. The Renderer tab offers `auto`, `gpu`, and `canvas`, plus the active backend and any
 initialization error. Auto and GPU attempt the native backend and fall back to
 Canvas on a caught initialization/rendering failure. Headless widget tests use
 that fallback. The adapter rejects legacy crop boxes, terrain occlusion, and
@@ -81,8 +99,9 @@ their shader backend is different from the native Impeller runtime.
 
 The native raster fixture checks intersecting surfaces in both submission orders,
 coverage fades, cut openings, annotation occlusion, front/back culling, stable
-geometry under camera/material changes, and node removal. The room fixture checks
-paper atlas reuse, focus, switching backends, and route teardown. The profile
+geometry under camera/material changes, shadow enable/disable and sun rotation,
+fading/hidden/non-casting objects, and node removal. The room fixture checks
+paper atlas reuse, shadows and lighting controls, focus, switching backends, and route teardown. The profile
 benchmark builds deterministic 1/4/16/64-room furnished scenes and compares Canvas
 and GPU through the actual navigation path. Its timings exclude initial warm-up;
 retain cold-start observations separately. Use physical Android and iOS results
@@ -91,7 +110,7 @@ before claiming a broad 60 fps mobile target.
 ## Recorded desktop profile
 
 [December 4 benchmark data](benchmarks/room-renderer-macos.json) records the
-native profile run on an Apple M5 Mac with Flutter 3.47.8. In the 64-room fixture,
+native profile run on an Apple M5 Mac with Flutter 3.47.8, with shadows off. In the 64-room fixture,
 median UI frame cost decreased from 18.890 to 9.829 ms; p95 decreased from
 153.297 to 10.912 ms. GPU p95 raster cost was 0.973 ms. These are thread timings
 for this fixture and machine, not end-to-end input latency or mobile FPS.

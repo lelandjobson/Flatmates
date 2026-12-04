@@ -58,6 +58,9 @@ class RoomRenderCache {
         }
       }
     }
+    for (final mesh in _preview) {
+      mesh.castsShadow = false;
+    }
     return _preview;
   }
 }

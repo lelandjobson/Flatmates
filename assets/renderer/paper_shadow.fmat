@@ -1,0 +1,59 @@
+material {
+  name: "FlatmatesPaperShadow",
+  shading_model: lit,
+  environment_lighting: false,
+  alpha_to_coverage: true,
+  blending: opaque,
+  culling: back,
+  parameters: [
+    { type: vec4, name: tint, hint: source_color, default: [1, 1, 1, 1] },
+    { type: float, name: coverage, default: 1 },
+    { type: float, name: highlighted, default: 0 },
+    { type: float, name: unlit, default: 0 },
+    { type: float, name: ambient, default: 0.7 },
+    { type: vec4, name: light0, default: [0, 1, 0, 0] },
+    { type: vec4, name: light1, default: [0, 1, 0, 0] },
+    { type: vec4, name: light2, default: [0, 1, 0, 0] },
+    { type: vec4, name: light3, default: [0, 1, 0, 0] },
+    { type: sampler2d, name: paper, hint: default_white },
+  ],
+}
+fragment {
+  // Carry only visibility through the lighting hooks; preserve our paper
+  // shading instead of adding specular/PBR lighting or a second overlay pass.
+  LightTerms Light(MaterialInputs material, LightContext light) {
+    LightTerms terms;
+    terms.diffuse = vec3(light.shadow);
+    terms.specular = vec3(0.0);
+    return terms;
+  }
+  highp vec4 Composite(MaterialInputs material, LightingResult result) {
+    float visibility = clamp(result.direct_diffuse.r, 0.0, 1.0);
+    return vec4(material.base_color.rgb * mix(0.62, 1.0, visibility), 1.0);
+  }
+
+  vec3 PaperSRGB(vec3 c) {
+    return mix(12.92 * c, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+  }
+  void Surface(inout MaterialInputs material) {
+    // Fixed in screen pixels, with no time-varying noise or alpha blending.
+    // All skins of an object use the same mask: hidden skins cannot fill it in.
+    vec2 pixel = floor(gl_FragCoord.xy);
+    float threshold = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+    if (material_params.coverage <= threshold) discard;
+    vec3 normal = normalize(GetWorldNormal());
+    if (dot(normal, GetViewDirection()) < 0.0) normal = -normal;
+    float shade = material_params.ambient;
+    shade += max(0.0, dot(normal, material_params.light0.xyz)) * material_params.light0.w;
+    shade += max(0.0, dot(normal, material_params.light1.xyz)) * material_params.light1.w;
+    shade += max(0.0, dot(normal, material_params.light2.xyz)) * material_params.light2.w;
+    shade += max(0.0, dot(normal, material_params.light3.xyz)) * material_params.light3.w;
+    shade = mix(clamp(shade, 0.0, 1.0), 1.0, material_params.unlit);
+    vec2 uv = GetUV0();
+    vec3 texel = uv.x < 0.0 ? vec3(1.0) : texture(paper, uv).rgb;
+    vec3 color = material_params.tint.rgb * mix(GetVertexColor().rgb, vec3(1.0), material_params.highlighted) * texel;
+    // Match the app's paper shading rather than changing its color response.
+    material.base_color = vec4(SRGBToLinear(PaperSRGB(color) * shade), 1.0);
+    PrepareMaterial(material);
+  }
+}

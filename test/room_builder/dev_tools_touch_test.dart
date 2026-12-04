@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/dev_tools.dart';
+import 'package:flatmates/rendering/scene_view.dart';
+import 'package:flatmates/rendering/gpu/renderer_controller.dart';
 import 'package:flatmates/ui/game/dev_tools_button.dart';
 import 'view_test.dart' show app;
 
@@ -52,5 +54,36 @@ void main() {
         await tester.pumpWidget(const SizedBox());
       },
     );
+    testWidgets('devtools dropdown opens above its overlay at $size', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final world = RoomBuilderController();
+      addTearDown(world.dispose);
+      await tester.pumpWidget(app(world));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('devtools'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Renderer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('auto'));
+      await tester.pumpAndSettle();
+        final option = find.widgetWithText(MenuItemButton, 'canvas');
+      expect(option.hitTestable(), findsOneWidget);
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SceneView>(find.byType(SceneView)).renderer!.requested,
+        SceneBackend.canvas,
+      );
+      expect(find.byType(RoomBuilderDevTools), findsOneWidget);
+      expect(world.rooms, isEmpty);
+      await tester.tap(find.byTooltip('Close devtools'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    });
   }
 }
