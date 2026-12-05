@@ -1,6 +1,7 @@
 // flutter drive --driver=test_driver/renderer_benchmark.dart
 // --target=integration_test/room_renderer_benchmark_test.dart -d <device>
 // --profile --dart-define=ROOM_RENDER_BENCHMARK=true
+// Add --dart-define=MOBILE_BENCHMARK=true for graph/retro/shadow comparisons.
 import 'dart:convert';
 import 'dart:ui' show FrameTiming;
 import 'dart:math' as math;
@@ -67,7 +68,48 @@ void main() {
       }
 
       const retroBenchmark = bool.fromEnvironment('RETRO_BENCHMARK');
-      final configurations = retroBenchmark
+      const mobileBenchmark = bool.fromEnvironment('MOBILE_BENCHMARK');
+      final configurations = mobileBenchmark
+          ? [
+              (
+                'gpu_graphs_on',
+                SceneBackend.gpu,
+                const RetroRenderSettings(),
+                false,
+                false,
+              ),
+              (
+                'gpu_graphs_off',
+                SceneBackend.gpu,
+                const RetroRenderSettings(),
+                false,
+                false,
+              ),
+              (
+                'retro_graphs_on',
+                SceneBackend.gpu,
+                RetroRenderSettings.preset,
+                false,
+                false,
+              ),
+              if (count == 16) ...[
+                (
+                  'shadows_graphs_on',
+                  SceneBackend.gpu,
+                  const RetroRenderSettings(),
+                  true,
+                  false,
+                ),
+                (
+                  'edit_graphs_on',
+                  SceneBackend.gpu,
+                  const RetroRenderSettings(),
+                  false,
+                  true,
+                ),
+              ],
+            ]
+          : retroBenchmark
           ? [
               (
                 'modern',
@@ -120,6 +162,7 @@ void main() {
             ];
       var editing = false;
       for (final (label, mode, retro, shadows, guides) in configurations) {
+        world.showGraph.value = label != 'gpu_graphs_off';
         renderer.select(mode);
         renderer.updateRetro(retro);
         renderer.setShadows(shadows);
@@ -159,8 +202,15 @@ void main() {
         }
 
         // A complete scroll cycle leaves every style at the same camera pose.
-        await measureFrames(retroBenchmark ? 40 : 30);
+        await measureFrames(retroBenchmark || mobileBenchmark ? 40 : 30);
         final uploads = renderer.stats.value.geometryUploads;
+        final graph = world.objectGraph;
+        final syncSamples = <double>[], encodeSamples = <double>[];
+        void sampleSceneStats() {
+          syncSamples.add(renderer.stats.value.syncMs);
+          encodeSamples.add(renderer.stats.value.encodeMs);
+        }
+
         final key = '${label}_$count';
         // Collect engine timings directly: watchPerformance's GC tracing
         // connects to a host VM-service URL that wireless iOS cannot reach.
@@ -168,13 +218,27 @@ void main() {
         final frames = <FrameTiming>[];
         final callback = frames.addAll;
         binding.addTimingsCallback(callback);
+        renderer.stats.addListener(sampleSceneStats);
         try {
           await measureFrames(120);
           await Future<void>.delayed(const Duration(seconds: 2));
         } finally {
           binding.removeTimingsCallback(callback);
+          renderer.stats.removeListener(sampleSceneStats);
         }
         expect(frames, isNotEmpty);
+        expect(world.objectGraph, same(graph));
+        Map<String, Object> distribution(List<double> values) {
+          final sorted = values.toList()..sort();
+          if (sorted.isEmpty) return {'samples': 0};
+          return {
+            'samples': sorted.length,
+            'meanMs': sorted.reduce((a, b) => a + b) / sorted.length,
+            'p95Ms': sorted[(sorted.length * .95).ceil() - 1],
+            'maxMs': sorted.last,
+          };
+        }
+
         binding.reportData ??= {};
         binding.reportData![key] = FrameTimingSummarizer(frames).summary;
         final stats = renderer.stats.value;
@@ -187,6 +251,25 @@ void main() {
         }
         final result = <String, Object?>{
           'fixture': key,
+          'graphDisplay': world.showGraph.value,
+          'objectNodes': graph.nodes.length,
+          'objectLinks': graph.proximity.length,
+          'objectCandidateChecks': graph.candidateChecks,
+          'ui': distribution(
+            frames.map((f) => f.buildDuration.inMicroseconds / 1000).toList(),
+          ),
+          'raster': distribution(
+            frames.map((f) => f.rasterDuration.inMicroseconds / 1000).toList(),
+          ),
+          'sync': distribution(syncSamples),
+          'encode': distribution(encodeSamples),
+          'overBudgetFrames': frames
+              .where(
+                (f) =>
+                    f.buildDuration.inMicroseconds > 16667 ||
+                    f.rasterDuration.inMicroseconds > 16667,
+              )
+              .length,
           'timings': binding.reportData?[key],
           'meshes': view.scene.meshes.length,
           'draws': mode == SceneBackend.gpu

@@ -19,6 +19,90 @@ import 'package:flatmates/screens/room_builder_view.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
+    'touch pinch redraws without rebuilding room graphs or geometry',
+    (tester) async {
+      final world = RoomBuilderController();
+      expect(
+        world.place(world.preview(RoomItem.square, const Offset(.75, .75))),
+        isNull,
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: RoomBuilderView(controller: world)),
+      );
+      await tester.pumpAndSettle();
+      final view = tester.widget<SceneView>(find.byType(SceneView));
+      final control = view.renderer!;
+      for (
+        var i = 0;
+        i < 50 && control.active != SceneBackend.gpu && control.failure == null;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(control.failure, isNull);
+      expect(control.active, SceneBackend.gpu);
+      final camera = view.scene.camera!;
+      final scale = camera.orthographicScale;
+      final topology = world.volumeGraph;
+      final rooms = world.roomGraph;
+      final objects = world.objectGraph;
+      final uploads = control.stats.value.geometryUploads;
+      final center = tester.getCenter(find.byKey(const Key('room-world')));
+      final left = await tester.startGesture(
+        center - const Offset(30, 0),
+        pointer: 101,
+      );
+      final right = await tester.startGesture(
+        center + const Offset(30, 0),
+        pointer: 102,
+      );
+      for (final distance in [32.0, 40.0, 50.0, 60.0]) {
+        await left.moveTo(center - Offset(distance, 0));
+        await right.moveTo(center + Offset(distance, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await left.up();
+      await right.up();
+      await tester.pumpAndSettle();
+      expect(camera.orthographicScale, lessThan(scale * .8));
+      expect(control.stats.value.geometryUploads, uploads);
+      expect(world.volumeGraph, same(topology));
+      expect(world.roomGraph, same(rooms));
+      expect(world.objectGraph, same(objects));
+      expect(
+        world.entities.length,
+        1,
+        reason: 'A pinch must not place a volume',
+      );
+      await tester.tap(find.byTooltip('Next controls'));
+      await tester.pumpAndSettle();
+      final inkUploads = control.stats.value.geometryUploads;
+      final surfaces = world.surfaces;
+      expect(
+        world.draw(world.rooms.single.id, 'floor', [
+          const Offset(.2, .2),
+          const Offset(.5, .2),
+        ], cut: false),
+        isNull,
+      );
+      await tester.pumpAndSettle();
+      expect(world.surfaces, same(surfaces));
+      expect(world.objectGraph, same(objects));
+      expect(
+        control.stats.value.geometryUploads,
+        inkUploads + 1,
+        reason: 'Only the new ink needs a GPU upload after a pencil stroke',
+      );
+      await tester.pumpWidget(const SizedBox());
+      world.dispose();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'room builder runs GPU with paper, ink, focus, and backend switching',
     (tester) async {
       final world = RoomBuilderController();

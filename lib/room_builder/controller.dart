@@ -803,6 +803,7 @@ class RoomBuilderController extends ChangeNotifier {
           cut: cut,
         ),
       ),
+      geometryChanged: cut,
     );
     return null;
   }
@@ -826,17 +827,22 @@ class RoomBuilderController extends ChangeNotifier {
     VoidCallback body, {
     bool volumesChanged = false,
     bool partitionsChanged = false,
+    bool geometryChanged = true,
   }) {
     _undo.add(_worldJson());
     if (_undo.length > 100) _undo.removeAt(0);
     _redo.clear();
     body();
-    _roomCandidates.clear();
-    _surfaces = null;
-    _partitionEdges = null;
+    // Pencil strokes change ink only. Retain geometry identities and graph
+    // caches so finishing a stroke does not re-upload every room on mobile.
+    if (geometryChanged || volumesChanged || partitionsChanged) {
+      _roomCandidates.clear();
+      _surfaces = null;
+      _partitionEdges = null;
+      _objectGraph = null;
+    }
     if (volumesChanged) _volumeGraph = null;
     if (volumesChanged || partitionsChanged) _roomGraph = null;
-    _objectGraph = null;
     notifyListeners();
   }
 

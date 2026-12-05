@@ -1,4 +1,5 @@
 import 'dart:ui';
+import 'package:vector_math/vector_math_64.dart' show Vector3;
 import '../geometry/geometry.dart' show Geometry, MaterialModel;
 import '../protoplane/meshes.dart' as meshes;
 import '../rendering/mesh.dart';
@@ -25,7 +26,7 @@ class RoomRenderCache {
       ]);
 
   List<Mesh> itemMeshes(RoomEntity entity, {Color? tint}) {
-    final result = _items[entity] ??= presentation.itemMeshes(entity);
+    final result = _items[entity] ??= _batchItem(entity);
     for (final mesh in result) {
       mesh.material = MaterialModel(
         color: tint ?? presentation.roomWallColor,
@@ -34,6 +35,42 @@ class RoomRenderCache {
       );
     }
     return result;
+  }
+
+  // Item parts share an opaque material and already contain world-space
+  // vertices. Submit them together: a chair needs one draw, not six. Preserve
+  // every face (and its winding) so normals, shadows and CPU picking agree.
+  // Keep translucent previews separate for per-part transparency sorting.
+  List<Mesh> _batchItem(RoomEntity entity) {
+    final parts = presentation.itemMeshes(entity);
+    if (parts.length <= 1) return parts;
+    final vertices = <Vector3>[];
+    final faces = <List<int>>[];
+    for (final part in parts) {
+      final start = vertices.length;
+      vertices.addAll(part.geometry.vertices);
+      faces.addAll([
+        for (final face in part.geometry.faces)
+          [for (final index in face) start + index],
+      ]);
+    }
+    final id = '${entity.id}/body';
+    return [
+      Mesh(
+        id: id,
+        name: entity.item.label,
+        geometry: Geometry(
+          id: id,
+          name: entity.item.label,
+          vertices: vertices,
+          faces: faces,
+          colorSeed: parts.first.geometry.colorSeed,
+        ),
+        material: parts.first.material,
+        textureUp: entity.frame.u,
+        shadeEdges: true,
+      ),
+    ];
   }
 
   List<Mesh> previewMeshes(RoomEntity entity) {

@@ -191,5 +191,50 @@ backend switching, clear, and route teardown. Wireless test discovery needed
 explicit `--device-vmservice-port=53100 --host-vmservice-port=53101` when using
 `flutter drive`.
 
-Physical iPhone performance collection was interrupted after wireless runner
-issues; no mobile frame-rate claim is made from the desktop benchmark.
+## Physical iPhone profile
+
+[December 4 mobile results](benchmarks/room-mobile-iphone.json) record before/after
+profile runs on the iPhone 17 Pro, iOS 27.2.1, Flutter 3.47.8. Reproduce with:
+
+```sh
+flutter drive --driver=test_driver/renderer_benchmark.dart \
+  --target=integration_test/room_renderer_benchmark_test.dart \
+  -d <device> --profile \
+  --device-vmservice-port=53100 --host-vmservice-port=53101 \
+  --dart-define=ROOM_RENDER_BENCHMARK=true \
+  --dart-define=MOBILE_BENCHMARK=true
+```
+
+Each of 14 scenarios measures 120 frames after 40 warm-up frames. Worlds contain
+1/4/16/64 volumes with a desk, chair, bed and ink stroke per volume. Scenarios
+compare graph display on/off and the retro preset; 16 volumes also exercise
+shadows and focused editing. The camera follows the same local zoom cycle in
+both runs, so the larger worlds include offscreen entities. Modern rendering
+stays at full resolution (1206×1466); retro uses 134×163.
+
+Batching each opaque item's parts into one cached mesh reduced the 64-volume,
+192-item scene from 1,184 to 288 meshes, with exactly the same 14,336 triangles.
+With graphs enabled, mean UI frame work fell from 7.744 to 4.985 ms (p95 8.364 to
+5.501 ms); renderer synchronization fell from 7.118 to 1.905 ms, and CPU command
+encoding from 4.748 to 1.793 ms. The shadowed 16-volume fixture dropped from 247
+to 83 draw calls and mean UI work from 8.927 to 6.207 ms. Translucent previews
+retain separate parts for transparency sorting; selection and entity picking
+retain their original object identity.
+
+All 1,680 measured frames in each run stayed below 16.667 ms on both Flutter
+threads. Navigation uploaded no new geometry, each scene uploaded its paper
+atlas once, and graph caches retained their identities. Graph display remains
+enabled by default: in the optimized 64-volume fixture its measured difference
+was about 0.37 ms UI and 0.29 ms raster work.
+
+These are CPU/thread measurements, not GPU execution time or measured display
+FPS. They come from one before/after run on a recent iPhone, without a sustained
+thermal/battery workload or Android/older-phone coverage. The fixture does not
+show all 64 volumes simultaneously.
+
+Pencil strokes additionally retain surface, placement and graph caches. Only
+the ink changes; cuts and entity changes still invalidate geometry. Native room
+regressions cover two-touch pinch without accidental placement or geometry
+uploads, and a completed pencil stroke requiring just one ink upload. Unit
+coverage compares every packed triangle, normal and UV before/after item
+batching, including rotated furniture and vertical opening frames.
