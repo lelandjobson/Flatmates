@@ -182,7 +182,7 @@ void main() {
         }
         await tester.pumpWidget(app(world));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Build controls'));
+        await tester.tap(find.byTooltip('Edit controls'));
         await tester.pumpAndSettle();
         final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
         final navigation = state.navigation as MapLookCameraController;
@@ -261,6 +261,53 @@ void main() {
       },
     );
   }
+
+  testWidgets('Build fades walls with zoom while only Edit accepts shakes', (
+    tester,
+  ) async {
+    final world = RoomBuilderController();
+    addTearDown(world.dispose);
+    world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
+    await tester.pumpWidget(app(world));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
+    final nav = state.navigation as MapLookCameraController;
+    final hidden = state.visibility as RoomVisibility;
+    final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
+    final wall = world.surface(world.volumes.single.id, 'wall-0-0')!;
+    final center = wall.frame.point(const Offset(.75, .5));
+    nav.animateLookAt(center, preserveHeight: true);
+    nav.animateDistance(.6);
+    await tester.pumpAndSettle();
+    double opacity() => scene.meshes
+        .firstWhere((m) => m.id.startsWith('${wall.owner}/${wall.key}/'))
+        .material
+        .opacity;
+    expect(opacity(), inInclusiveRange(.05, .99));
+    nav.animateDistance(4.8);
+    await tester.pumpAndSettle();
+    expect(opacity(), 1);
+    for (final toggle in [null, 'Build controls', 'Properties']) {
+      if (toggle != null) await tester.tap(find.byTooltip(toggle));
+      nav.animateLookAt(center, preserveHeight: true);
+      await tester.pumpAndSettle();
+      await shakeCamera(tester);
+      await tester.pumpAndSettle();
+      expect(hidden.hasHidden, false);
+    }
+    await tester.tap(find.byTooltip('Edit controls'));
+    nav.animateLookAt(center, preserveHeight: true);
+    await tester.pumpAndSettle();
+    await shakeCamera(tester);
+    await tester.pumpAndSettle();
+    expect(hidden.hasHidden, true);
+    await tester.tap(find.byTooltip('Build controls'));
+    await tester.pumpAndSettle();
+    expect(hidden.hasHidden, false);
+    expect(opacity(), 1);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('ordinary pan and focused drawing do not hide walls', (
     tester,

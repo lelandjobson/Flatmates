@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/room_builder/controller.dart';
+import 'package:flatmates/room_builder/dev_tools.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/room_builder/focus_reticle.dart';
@@ -105,7 +106,19 @@ void main() {
       await tester.tap(find.text('devtools'));
       await tester.pumpAndSettle();
       final slider = find.byKey(const Key('volume-snap-distance'));
-      await tester.ensureVisible(slider);
+      await tester.scrollUntilVisible(
+        slider,
+        100,
+        scrollable: find.descendant(
+          of: find
+              .descendant(
+                of: find.byType(RoomBuilderDevTools),
+                matching: find.byType(ListView),
+              )
+              .first,
+          matching: find.byType(Scrollable),
+        ),
+      );
       await tester.pumpAndSettle();
       final rect = tester.getRect(slider);
       await tester.tapAt(Offset(rect.right - 24, rect.center.dy));

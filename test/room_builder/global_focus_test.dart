@@ -107,6 +107,9 @@ void main() {
       Offset at(RoomSurface s, Offset point) =>
           origin + camera.projectToScreen(s.frame.point(point), size)!;
       for (final wall in walls) {
+        await tester.tapAt(at(wall, const Offset(.5, .5)));
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pumpAndSettle();
         final g = await tester.startGesture(at(wall, const Offset(.25, .5)));
         await g.moveTo(at(wall, const Offset(.75, .5)));
         await tester.pump();

@@ -7,10 +7,13 @@ import '../rendering/scene/camera.dart';
 import 'controller.dart';
 import 'model.dart';
 import 'presentation.dart';
+import 'pencil_ink.dart';
 
 /// Batched, depth-tested face decorations. Cache by content; camera panning
 /// does not re-upload unchanged marks. Zoom changes line shader widths without uploading endpoints.
 class RoomGpuInk {
+  RoomGpuInk({RoomPencilInk? ink}) : ink = ink ?? RoomPencilInk();
+  final RoomPencilInk ink;
   final _cache = <String, (Object, Mesh)>{};
   List<Mesh> build(
     RoomBuilderController world,
@@ -40,13 +43,22 @@ class RoomGpuInk {
         frame.origin.x,
         frame.origin.y,
         frame.origin.z,
-        Object.hashAll(polygons.map(Object.hashAll)),
-        color,
-        coverage,
+        (frame.u.x, frame.u.y, frame.u.z),
+        (frame.v.x, frame.v.y, frame.v.z),
+        id.startsWith('@ink/')
+            ? polygons
+            : Object.hashAll(polygons.map(Object.hashAll)),
+      );
+      final material = MaterialModel(
+        color: color,
+        opacity: coverage,
+        doubleSided: true,
+        strokeEdges: false,
       );
       final old = _cache[id];
       if (old != null && old.$1 == key) {
         old.$2.gpuLineWidth = lineWidth;
+        old.$2.material = material;
         output.add(old.$2);
         return;
       }
@@ -69,12 +81,8 @@ class RoomGpuInk {
           faces: faces,
           colorSeed: 0,
         ),
-        material: MaterialModel(
-          color: color,
-          opacity: coverage,
-          doubleSided: true,
-          strokeEdges: false,
-        ),
+        material: material,
+        castsShadow: false,
       );
       _cache[id] = (key, mesh);
       output.add(mesh);
@@ -86,29 +94,16 @@ class RoomGpuInk {
       return 1 / math.max(1, a == null || b == null ? 100 : (b - a).distance);
     }
 
-    final byFace = <String, List<FaceMark>>{};
-    for (final mark in world.marks.where((m) => !m.cut)) {
-      final key = '${mark.room}/${mark.face}';
-      if (visible.contains(key)) byFace.putIfAbsent(key, () => []).add(mark);
-    }
-    for (final marks in byFace.values) {
-      final s = world.surface(marks.first.room, marks.first.face);
-      if (s == null) continue;
+    for (final entry in ink.segments(world, visible).entries) {
+      final s = entry.key;
+      final appearance = pencilAppearance(camera, viewport, s.frame);
       add(
         '@ink/${s.owner}/${s.key}',
         s.frame,
-        [
-          for (final mark in marks)
-            for (var i = 1; i < mark.points.length; i++)
-              for (final (a, b) in intactSegments(
-                mark.points[i - 1],
-                mark.points[i],
-                s.regions,
-              ))
-                [a, b],
-        ],
-        const Color(0xff686052),
-        lineWidth: pixel(s.frame) * 2,
+        entry.value,
+        pencilColor,
+        coverage: appearance.opacity,
+        lineWidth: appearance.worldWidth,
       );
     }
     if (focus != null) {
@@ -135,7 +130,7 @@ class RoomGpuInk {
           )
             if (s.regions.any((r) => r.contains(Offset(x, y))))
               disc(Offset(x, y), unit * 1.7),
-      ], const Color(0xff726e65));
+      ], roomDotColor);
       add('@vertices/${s.owner}/${s.key}', f, [
         for (final p in f.region.outer)
           if (s.regions.any((r) => r.contains(p))) disc(p, unit * 2.5),
@@ -153,7 +148,12 @@ class RoomGpuInk {
               [a, b],
         ],
         roomAccent,
-        lineWidth: unit * 3,
+        coverage: cutting
+            ? 1
+            : pencilAppearance(camera, viewport, f).opacity / .42 * .65,
+        lineWidth: cutting
+            ? unit * 3
+            : pencilAppearance(camera, viewport, f).worldWidth,
       );
       if (cutting) {
         final region = contourCut(stroke, f.region, spacing);

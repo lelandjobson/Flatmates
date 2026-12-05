@@ -6,7 +6,9 @@ import '../rendering/mesh.dart';
 import '../rendering/scene/camera.dart';
 import 'model.dart';
 import 'controller.dart';
+import 'pencil_ink.dart';
 
+const roomDotColor = Color(0xff343731);
 const roomSurfaceDepth = .01;
 
 /// The render slab extends from zero to roomSurfaceDepth along the normal.
@@ -126,7 +128,9 @@ class FaceInkPainter extends CustomPainter {
     this.stroke = const [],
     this.spacing = .125,
     this.cutting = false,
-  });
+    RoomPencilInk? pencilInk,
+  }) : pencilInk = pencilInk ?? RoomPencilInk();
+  final RoomPencilInk pencilInk;
   final RoomBuilderController world;
   final Camera camera;
   final Set<String> visible;
@@ -165,19 +169,17 @@ class FaceInkPainter extends CustomPainter {
       );
     }
 
-    for (final m in world.marks.where((m) => !m.cut)) {
-      if (!visible.contains('${m.room}/${m.face}')) continue;
-      final s = world.surface(m.room, m.face);
-      if (s != null) {
-        for (var i = 1; i < m.points.length; i++) {
-          for (final (a, b) in intactSegments(
-            m.points[i - 1],
-            m.points[i],
-            s.regions,
-          )) {
-            path(s.frame, [a, b], const Color(0xff686052), 2);
-          }
-        }
+    for (final entry in pencilInk.segments(world, visible).entries) {
+      final s = entry.key;
+      final appearance = pencilAppearance(camera, size, s.frame);
+      if (appearance.opacity <= 0) continue;
+      for (final segment in entry.value) {
+        path(
+          s.frame,
+          segment,
+          pencilColor.withValues(alpha: appearance.opacity),
+          appearance.pixels,
+        );
       }
     }
     final s = focus;
@@ -200,7 +202,7 @@ class FaceInkPainter extends CustomPainter {
           size,
         );
         if (at != null) {
-          canvas.drawCircle(at, 1.7, Paint()..color = const Color(0x99726e65));
+          canvas.drawCircle(at, 1.7, Paint()..color = roomDotColor);
         }
       }
     }
@@ -231,7 +233,17 @@ class FaceInkPainter extends CustomPainter {
         }
       }
     }
-    path(s.frame, stroke, roomAccent, 3);
+    final appearance = pencilAppearance(camera, size, s.frame);
+    if (cutting || appearance.opacity > 0) {
+      path(
+        s.frame,
+        stroke,
+        cutting
+            ? roomAccent
+            : roomAccent.withValues(alpha: appearance.opacity / .42 * .65),
+        cutting ? 3 : appearance.pixels,
+      );
+    }
   }
 
   @override

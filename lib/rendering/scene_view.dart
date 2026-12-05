@@ -865,14 +865,23 @@ class ScenePainter extends CustomPainter {
         Rect? textureBounds;
         PlanarTexture? faceAtlas;
         final atlas = mesh.planarTexture;
+        // Atlas coordinates are local to the source geometry. Compute the
+        // slab offset there, then apply `world` once; moving cut pieces must
+        // not translate their texture twice or lose it when rotating.
+        final atlasNormal = atlas == null
+            ? null
+            : _faceNormal([for (final index in face) geometry.vertices[index]]);
         if (atlas != null &&
             atlas.onFaces &&
             atlas.atlas.image != null &&
-            normal.cross(atlas.u.cross(atlas.v).normalized()).length < 1e-6) {
+            atlasNormal!.cross(atlas.u.cross(atlas.v).normalized()).length <
+                1e-6) {
           // Shift to this side of the thin panel; front and back share UVs.
-          final offset = (faceCenter - atlas.origin).dot(normal);
+          final offset = (geometry.vertices[face.first] - atlas.origin).dot(
+            atlasNormal,
+          );
           final mapped = PlanarTexture(
-            origin: atlas.origin + normal * offset,
+            origin: atlas.origin + atlasNormal * offset,
             u: atlas.u,
             v: atlas.v,
             bounds: atlas.bounds,

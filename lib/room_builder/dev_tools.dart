@@ -2,6 +2,7 @@ import '../debug/frame_timing_stats.dart';
 import '../rendering/gpu/renderer_controller.dart';
 import 'package:flutter/material.dart';
 import 'controller.dart';
+import 'cut_effect.dart';
 import 'model.dart';
 import 'demos.dart';
 
@@ -410,6 +411,17 @@ class RoomBuilderDevTools extends StatelessWidget {
                                 ),
                               ),
                             ),
+                            ValueListenableBuilder<bool>(
+                              valueListenable: world.fadeNearbyObjects,
+                              builder: (context, value, _) => SwitchListTile(
+                                key: const Key('fade-nearby-objects'),
+                                dense: true,
+                                title: const Text('Fade nearby objects'),
+                                value: value,
+                                onChanged: (v) =>
+                                    world.fadeNearbyObjects.value = v,
+                              ),
+                            ),
                             ValueListenableBuilder<double>(
                               valueListenable: world.shakeTravelFraction,
                               builder: (context, value, _) => _slider(
@@ -461,6 +473,51 @@ class RoomBuilderDevTools extends StatelessWidget {
                                 title: const Text('Graph display'),
                                 value: value,
                                 onChanged: (v) => world.showGraph.value = v,
+                              ),
+                            ),
+                            ListenableBuilder(
+                              listenable: world.cutEffects,
+                              builder: (context, _) => Column(
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Expanded(
+                                          child: Text('Cut animation'),
+                                        ),
+                                        _choice<CutEffectStyle>(
+                                          key: const Key('cut-animation-style'),
+                                          value: world.cutEffects.style,
+                                          values: CutEffectStyle.values,
+                                          label: (style) => style.label,
+                                          onChanged: (style) =>
+                                              world.cutEffects.style = style,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  for (final style in CutEffectStyle.values)
+                                    _slider(
+                                      '${style.label} duration',
+                                      '${world.cutEffects.durationMs(style)} ms',
+                                      Slider(
+                                        key: Key('cut-duration-${style.name}'),
+                                        value: world.cutEffects
+                                            .durationMs(style)
+                                            .toDouble(),
+                                        max: 1000,
+                                        divisions: 40,
+                                        onChanged: (value) =>
+                                            world.cutEffects.setDurationMs(
+                                              style,
+                                              value.round(),
+                                            ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                             _stat('Level', '${world.level}'),

@@ -43,25 +43,30 @@ haptic feedback, fade, and world blur. X, Back, or Escape closes the overlay.
 Blueprint edits are saved separately and never spend or produce world inventory.
 
 In Edit mode, double tap anywhere in the world to enter **global focus**.
-The camera locks at its current position, angle and zoom; all rooms stay visible.
+The object under the centered reticle becomes the key object, with persistent
+dots and 100% opacity. The camera initially locks at its current pose.
 A centered square reticle expands into a glowing viewport border using
 `easeInOutCubic` over 300 ms, with its stroke increasing from 2 to 6 pixels.
 Leaving focus collapses the border back to the centered reticle over 150 ms.
 Reduced motion switches immediately.
 
 While globally focused, the tool reticle follows touch, drag or mouse hover.
-Pencil and scissors drags pick a room face at the start of each stroke and snap
-to its contextual grid, vertices and boundaries. Dots, ink, stroke and cut previews
+Pencil and scissors drags stay on the key room face and snap to its contextual
+grid, vertices and boundaries; hovering and dragging do not change the key. Dots, ink, stroke and cut previews
 sit just outside the camera-facing side of the rendered wall slab. Drawing picks
 that visible surface and snaps on the same plane as the dots, so both sides are
 editable without the wall covering its own guides. Marks use the same canonical
-wall coordinates from either side. A later stroke can use another
-face without leaving focus. Closed scissors outlines make holes; outlines
+wall coordinates from either side. Tapping another opaque object makes it the
+key. Double-tapping a faded object selects it despite click-through and pans
+the camera to its center without changing zoom or rotation; the previous key
+returns to its distance-mapped opacity. Furniture keys show dots on the picked
+mesh face; pencil/scissors edits remain available on room surfaces. Closed scissors outlines make holes; outlines
 ending on the outer boundary remove the smaller enclosed region, previewed in
 orange. Trash taps or drags highlight objects; tapping a highlighted object
 removes it. Undo/redo covers world changes within the session.
 
-Double tap again, pinch to zoom out, or scroll outward to leave global focus.
+Double tap the current key or empty space, pinch to zoom out, or scroll outward
+to leave global focus.
 Two-finger gestures cancel pending strokes, and the exiting pinch is consumed
 so it cannot also move the camera or create a mark. Returning to Build also
 leaves global focus. Outside focus, drags pan and pinch/scroll zoom normally.
@@ -100,8 +105,17 @@ an existing attachment. Drawings clip to intact material after a cut.
 
 Rooms stay flat for this iteration. Columns, desks, chairs and beds attach to
 floors; pillows also attach to furniture tops. Windows attach to exterior walls
-or partitions. Walls remain opaque at every zoom until deliberately hidden.
-A back-and-forth pan hides the wall or furniture under the center reticle at the
+or partitions. Devtools → World has **Fade nearby objects**, enabled by default.
+Walls and furniture fade linearly from 5% at zero distance to 100% at 1.5 volume
+widths, measured from the virtual zoom eye to the nearest object surface. This
+keeps fading tied to zoom even though the physical orthographic eye stays back.
+Floors remain solid placement surfaces. Faded objects pass ordinary placement,
+selection and trash clicks through; focused double-taps can select them. The key
+face (or whole furniture object) stays opaque. Attached objects inherit their
+support's fade. This setting is session-only and does not change saves/history.
+Disabling it restores proximity-faded objects; shake-hidden objects keep their
+independent visibility state.
+In Edit mode only, a back-and-forth pan hides the wall or furniture under the center reticle at the
 start of that gesture. The default requires at least 500 ms of continuous motion,
 total travel of 20% of viewport width, and two prominent reversals (three legs).
 Travel is measured along the oscillation axis, so vertical and diagonal shakes
@@ -119,7 +133,8 @@ Zooming out 15% from the closest distance reached since hiding restores the
 objects over 200 ms. An outward zoom at the maximum zoom distance also restores
 them. Reduced motion switches visibility immediately. This state is local to the
 view: it never deletes geometry, changes navigation, spends inventory or enters
-save/history. Hidden geometry is excluded from picking and editing until restored.
+save/history. Leaving Edit clears shake hiding; Build continues to use the
+default-on zoom-distance fade. Properties and closed toolsets ignore shakes. Hidden geometry is excluded from picking and editing until restored.
 Shared-edge walls remain absent because of structure geometry, independently of
 this presentation state.
 
@@ -158,7 +173,7 @@ undo/redo do not replay creation; reduced motion skips the animation.
 
 The view reuses SceneView, MapLookCameraController, SceneHitTester, room panel
 geometry and polygon operations. Intersections and boundary interval clipping
-use the repository's Boost-derived geometry primitives. Global focus pauses camera navigation; each stroke uses its own supporting
+use the repository's Boost-derived geometry primitives. Global focus pauses free camera navigation; each stroke uses its pinned supporting
 face frame without modifying the camera or world coordinates. Saves are isolated,
 versioned, queued and atomically renamed; an unreadable save blocks editing so
 it cannot be overwritten by a fresh world.
@@ -248,7 +263,7 @@ Aiming a floor item at a visible wall drops its preview to the wall base, aligns
 
 Nearby parallel furniture/wall edges attract within 0.065 units, subject to the full support and overlap checks. Boundary contact is allowed; actual positive-area overlap remains invalid.
 
-The old Wall fade distance setting has been removed. Camera shakes control temporary visibility for both exterior walls and partitions; zoom alone never hides them.
+The old Wall fade distance setting has been removed. Camera shakes control temporary disappearance for exterior walls and partitions; the separate default-on nearby fade maps their opacity with zoom distance.
 
 ### Volume, room, and object graphs
 
@@ -327,6 +342,11 @@ Cubeboy, Frogman, and Conico characters. Encounter IDs are unique per earned
 level and discovery positions persist. These use the existing prefab geometry,
 eye expressions, facing behavior, hop style, and thought system. Small rounded
 white emoji bubbles and edge waypoints expose their current state.
+
+Friend eye size and spacing vary independently by persistent friend ID. Size
+scales range from 0.75–1.15 and spacing from 0.8–1.2 of the template proportions.
+The same proportions are reused for every expression, blink, frame, actor
+recreation and save reload; no animation or navigation random stream is changed.
 
 Friends belong to this saved world. Clear resets them to the initial encounter;
 undo/redo restores collection and assignment alongside the world command.
@@ -537,3 +557,67 @@ loading, encouragement, contention, unreachable nodes, idle choices, animation
 independence, canceled activities and history. `activities_view_test.dart`
 covers the calendar controls, encouragement, live friend status, and compact
 portrait/landscape layouts.
+
+### Scissors effects and pencil ink
+
+Successful scissors cuts emit a transient snapshot of the material actually
+removed, clipped against the intact surface so existing holes stay empty.
+The scrap keeps its paper texture and surface tint. **Pop** is the default:
+it moves 0.24 world units perpendicular to the face toward the camera, twists
+about 10 degrees around the face normal, and fades. **Fade fall** drops the
+piece with acceleration along world-down while fading. **Fade static** fades
+in place. Each defaults to **250 ms**; Devtools → World exposes the style and
+an independent 0–1000 ms duration for each. These are session settings. Zero
+or reduced-motion mode skips the visual effect. A successful cut produces one
+light haptic tap; rejected cuts, drawing, loading, and undo/redo do not.
+
+Scraps share the existing polygon clipping and paper atlas, build geometry once,
+and animate transforms and opacity in both Canvas and GPU renderers. They are
+not pickable, do not cast shadows, and never enter saves or history. Multiple
+cuts may animate concurrently. Undo, clear, and removing the supporting room
+cancel affected scraps. An animation snapshots its settings when it starts.
+
+Pencil strokes use 0.006 world-unit thickness, capped at 1.5 logical pixels
+close up, with 42% maximum opacity. A smooth coverage fade suppresses strokes
+as their projected width approaches 0.15 pixels; they no longer keep a thick
+screen-space width while zooming out. The active pencil stroke uses the same
+width and fade with a slightly brighter accent. Scissors guides retain their
+existing visibility. Perspective and orthographic views share the appearance
+rule; edge-on walls do not artificially thicken strokes.
+
+Canvas and GPU share a cache of pencil segments clipped to intact surfaces.
+Panning, zooming and effects do not repeat clipping. GPU zoom updates width and
+coverage uniforms on the same endpoint geometry, including when distant ink
+becomes invisible. Edits, cuts, undo and clear invalidate the relevant cached
+content. Tests verify geometry identity and a single clipping build across 50
+zoom changes, as well as haptics, cut timing/direction, holes, history, and
+independent durations.
+
+### Move and target filters
+
+Edit includes **Move** beside pencil, scissors and trash. Press a collected
+friend or furniture item, drag its lifted preview, then release to drop. The
+preview carries the original appearance; a green/red footprint marks valid or
+invalid support. Furniture brings its supported items (for example a pillow on
+a bed). The cursor changes to a grabbing hand on desktop. Blank-space drags
+still pan; Move does not activate the wall-hide shake gesture.
+
+Move validates the final placement again on release: intact support, overlap,
+wall clearance and friend space all apply. It cannot move architecture or room
+volumes, or collect an undiscovered friend. An invalid drop restores the original
+presentation with no save/history/inventory change. Escape, pointer cancellation,
+a second touch, switching tools, or a world change cancel pickup. Camera navigation
+and friend animation do not displace the held object during the drag.
+
+A valid move is one atomic undoable world change. Entity IDs, inventory and
+supported-object relationships survive moves and save/load. A friend's new
+floor determines its home room; dropping it cancels the current activity without
+awarding XP or changing the clock. It chooses again next phase. Furniture moves
+also reconcile activities that no longer have a usable destination.
+
+Properties and Edit use compact, independently toggleable category icons instead
+of a dropdown. Friends, furniture and rooms can be included/excluded; Edit shows
+the categories relevant to the active tool. Housing assignment temporarily locks
+the Properties filter to rooms. Disabling the selected category stops following
+that target. Tool and filter controls have accessible labels and 44-pixel or
+larger touch targets.

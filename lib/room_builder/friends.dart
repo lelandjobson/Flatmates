@@ -1,7 +1,31 @@
 import 'dart:ui';
+import 'dart:math' as math;
 import '../gameplay/friends/friend_instance.dart';
 import '../user/friend_provider.dart';
 import 'activities.dart';
+
+/// Independent, bounded eye proportions derived from persistent identity.
+/// Keep randomness separate from animation and movement random streams.
+class FriendEyeVariation {
+  const FriendEyeVariation(this.size, this.spacing);
+  factory FriendEyeVariation.forId(String id) {
+    var seed = 0;
+    for (final code in id.codeUnits) {
+      seed = (seed * 31 + code) & 0x7fffffff;
+    }
+    final random = math.Random(seed);
+    return FriendEyeVariation(
+      .75 + random.nextDouble() * .4,
+      .8 + random.nextDouble() * .4,
+    );
+  }
+  final double size, spacing;
+
+  Offset point(Offset p, Offset center) => Offset(
+    center.dx * spacing + (p.dx - center.dx) * size,
+    center.dy + (p.dy - center.dy) * size,
+  );
+}
 
 /// Persistent identity and housing; animation state is deliberately separate.
 class RoomFriend {
@@ -20,6 +44,7 @@ class RoomFriend {
   }) : position = position ?? discovery,
        visits = visits ?? {};
   final String id;
+  late final eyeVariation = FriendEyeVariation.forId(id);
   final int kind, level;
   final Offset discovery;
   bool collected;

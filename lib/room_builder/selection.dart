@@ -100,7 +100,8 @@ class RoomSelection extends ChangeNotifier {
 
   /// Explicit selections, including reselecting a pinned target.
   int selectionRevision = 0;
-  SelectionKind? filter;
+  final filters = <SelectionKind>{SelectionKind.friend, SelectionKind.object};
+  SelectionKind? get filter => filters.length == 1 ? filters.single : null;
   String? assigning;
   void select(RoomTarget? target) {
     selected = target;
@@ -116,8 +117,19 @@ class RoomSelection extends ChangeNotifier {
   }
 
   void setFilter(SelectionKind? kind) {
-    filter = kind;
+    filters
+      ..clear()
+      ..addAll(
+        kind == null ? [SelectionKind.friend, SelectionKind.object] : [kind],
+      );
     hover(null);
+    notifyListeners();
+  }
+
+  void toggleFilter(SelectionKind kind) {
+    if (!filters.remove(kind)) filters.add(kind);
+    if (selected != null && !filters.contains(selected!.kind)) selected = null;
+    hovered = null;
     notifyListeners();
   }
 
@@ -168,9 +180,13 @@ class RoomSelection extends ChangeNotifier {
     Scene scene,
     Camera camera,
     Size viewport,
-    RoomFriendSimulation actors,
-  ) {
-    final wanted = assigning != null ? SelectionKind.room : filter;
+    RoomFriendSimulation actors, {
+    bool Function(Mesh)? acceptsMesh,
+    Set<SelectionKind>? kinds,
+  }) {
+    final allowed =
+        kinds ?? (assigning != null ? {SelectionKind.room} : filters);
+    final wantsRooms = allowed.contains(SelectionKind.room);
     final ray = camera.unprojectRay(point, viewport);
     if (ray == null) return null;
     final hits =
@@ -182,6 +198,7 @@ class RoomSelection extends ChangeNotifier {
           point,
           includeMesh: (m) =>
               m.visible &&
+              (acceptsMesh?.call(m) ?? true) &&
               _rayHitsBounds(m, ray) &&
               m.material.opacity >= .4 &&
               (m.id.startsWith('@friend/') ||
@@ -189,28 +206,27 @@ class RoomSelection extends ChangeNotifier {
         );
     RoomTarget? target(Mesh? m, String id) {
       if (id.startsWith('@friend/')) {
-        return wanted == null || wanted == SelectionKind.friend
+        return allowed.contains(SelectionKind.friend)
             ? (kind: SelectionKind.friend, id: id.split('/')[1])
             : null;
       }
       final e = world.entities[id.split('/').first];
       if (e == null) return null;
-      if (wanted == SelectionKind.room && e.item.isRoom) {
+      if (wantsRooms && e.item.isRoom) {
         return (
           kind: SelectionKind.room,
           id: world.roomGraph.roomOfVolume[e.id]!,
         );
       }
       final kind = e.item.isRoom ? SelectionKind.volume : SelectionKind.object;
-      if (kind == SelectionKind.volume && wanted == null) return null;
-      return wanted == null || wanted == kind ? (kind: kind, id: e.id) : null;
+      return allowed.contains(kind) ? (kind: kind, id: e.id) : null;
     }
 
     final direct = hits.isEmpty ? null : target(null, hits.first.meshId);
     if (direct != null) return direct;
     // Expand small characters to a touch-sized target, but never through an
     // opaque wall. Actual ray hits still determine foreground occlusion.
-    if (wanted == null || wanted == SelectionKind.friend) {
+    if (allowed.contains(SelectionKind.friend)) {
       for (final a in actors.actors.values) {
         if (!a.body.visible) continue;
         final t = (kind: SelectionKind.friend, id: a.id);
@@ -235,7 +251,7 @@ class RoomSelection extends ChangeNotifier {
     for (final hit in hits) {
       final picked = target(null, hit.meshId);
       if (picked != null) return picked;
-      if (wanted != SelectionKind.room && wanted != SelectionKind.volume) break;
+      if (!wantsRooms && !allowed.contains(SelectionKind.volume)) break;
     }
     return null;
   }

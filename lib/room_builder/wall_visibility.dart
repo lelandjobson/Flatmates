@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 import 'dart:ui';
 import 'model.dart';
+import 'graphs.dart';
+import 'friend_navigation.dart' show pointSegmentDistance;
+import 'package:vector_math/vector_math_64.dart' show Vector3;
 
 typedef SceneHideTarget = ({String owner, String? face});
 
@@ -87,6 +90,84 @@ class PanShakeDetector {
   }
 }
 
+/// Proximity is measured from the zoom's virtual eye, independently of the
+/// physical orthographic eye kept outside the room for clipping safety.
+class RoomProximityFade {
+  final _opacity = <SceneHideTarget, double>{};
+  static double atDistance(double distance, double volumeWidth) =>
+      .05 + .95 * (distance / (volumeWidth * 1.5)).clamp(0.0, 1.0);
+
+  double _regionDistance(Offset point, Iterable<Region> regions) {
+    var distance = double.infinity;
+    for (final region in regions) {
+      if (region.contains(point)) return 0;
+      for (final ring in region.rings) {
+        for (final (a, b) in edges(ring)) {
+          distance = math.min(distance, pointSegmentDistance(point, a, b));
+        }
+      }
+    }
+    return distance;
+  }
+
+  void update({
+    required bool enabled,
+    required Vector3 eye,
+    required double volumeWidth,
+    required Iterable<RoomSurface> surfaces,
+    required Iterable<ObjectGraphNode> objects,
+  }) {
+    _opacity.clear();
+    if (!enabled) return;
+    for (final surface in surfaces.where((s) => s.wall)) {
+      final frame = surface.frame;
+      final along = _regionDistance(frame.local(eye), surface.regions);
+      final depth = (eye - frame.origin).dot(frame.normal);
+      final normal = depth < 0 ? -depth : math.max(0.0, depth - .01);
+      _opacity[(owner: surface.owner, face: surface.key)] = atDistance(
+        math.sqrt(along * along + normal * normal),
+        volumeWidth,
+      );
+    }
+    for (final node in objects) {
+      if (node.entity.item.isWallStructure) continue;
+      final along = _regionDistance(Offset(eye.x, -eye.z), [node.footprint]);
+      final vertical = eye.y < node.bottom
+          ? node.bottom - eye.y
+          : math.max(0.0, eye.y - node.top);
+      _opacity[(owner: node.entity.id, face: null)] = atDistance(
+        math.sqrt(along * along + vertical * vertical),
+        volumeWidth,
+      );
+    }
+  }
+
+  double opacity(SceneHideTarget target) => _opacity[target] ?? 1;
+  double entityOpacity(RoomEntity entity, Map<String, RoomEntity> entities) {
+    var result = 1.0;
+    RoomEntity? current = entity;
+    final visited = <String>{};
+    while (current != null && visited.add(current.id)) {
+      result = math.min(result, opacity((owner: current.id, face: null)));
+      if (current.support == null) break;
+      result = math.min(
+        result,
+        opacity((owner: current.support!, face: current.face)),
+      );
+      current = entities[current.support];
+    }
+    return result;
+  }
+
+  double surfaceOpacity(
+    RoomSurface surface,
+    Map<String, RoomEntity> entities,
+  ) => math.min(
+    opacity((owner: surface.owner, face: surface.key)),
+    entityOpacity(entities[surface.owner]!, entities),
+  );
+}
+
 class _HiddenObject {
   _HiddenObject(this.distance, this.opacity);
   double distance, opacity;
@@ -99,6 +180,7 @@ class RoomVisibility {
   static const restoreZoomRatio = 1.15;
   final _hidden = <SceneHideTarget, _HiddenObject>{};
   bool get hasHidden => _hidden.isNotEmpty;
+  void clear() => _hidden.clear();
   bool get animating => _hidden.values.any((h) => h.restoring || h.opacity > 0);
 
   void hide(

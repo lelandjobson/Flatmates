@@ -11,10 +11,70 @@ import 'package:flatmates/room_builder/friend_navigation.dart';
 import 'package:flatmates/room_builder/friend_simulation.dart';
 import 'package:flatmates/room_builder/friend_widgets.dart';
 import 'package:flatmates/room_builder/selection.dart';
+import 'package:flatmates/room_builder/tool_filters.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'view_test.dart' show app, screenshot;
 
 void main() {
+  test(
+    'eye size and spacing vary independently by friend and survive recreation',
+    () {
+      final source = RoomBuilderController(),
+          restored = RoomBuilderController();
+      final simulation = RoomFriendSimulation(),
+          recreated = RoomFriendSimulation();
+      addTearDown(source.dispose);
+      addTearDown(restored.dispose);
+      addTearDown(simulation.dispose);
+      addTearDown(recreated.dispose);
+      source.friends.clear();
+      restored.friends.clear();
+      for (var i = 1; i <= 12; i++) {
+        final friend = RoomFriend(
+          id: 'friend-$i',
+          kind: 0,
+          level: i,
+          discovery: Offset(i.toDouble(), 0),
+        );
+        source.friends[friend.id] = friend;
+        restored.friends[friend.id] = RoomFriend.fromJson(friend.toJson());
+        final variation = friend.eyeVariation;
+        expect(variation.size, inInclusiveRange(.75, 1.15));
+        expect(variation.spacing, inInclusiveRange(.8, 1.2));
+        expect(restored.friends[friend.id]!.eyeVariation.size, variation.size);
+        expect(
+          restored.friends[friend.id]!.eyeVariation.spacing,
+          variation.spacing,
+        );
+      }
+      simulation.sync(source);
+      recreated.sync(restored);
+      final widths = <double>{}, separations = <double>{};
+      for (final actor in simulation.actors.values) {
+        final geometry = actor.eyes.geometry;
+        final left = [
+          for (final i in geometry.faces.first) geometry.vertices[i],
+        ];
+        final right = [
+          for (final i in geometry.faces.last) geometry.vertices[i],
+        ];
+        final xs = left.map((p) => p.x).toList()..sort();
+        widths.add(xs.last - xs.first);
+        double center(List<Vector3> eye) =>
+            eye.fold(0.0, (sum, p) => sum + p.x) / eye.length;
+        separations.add(center(right) - center(left));
+        expect(
+          recreated.actors[actor.id]!.eyes.geometry.vertices,
+          orderedEquals(geometry.vertices),
+        );
+        simulation.sync(source);
+        expect(actor.eyes.geometry, same(geometry));
+      }
+      expect(widths.length, 12);
+      expect(separations.length, 12);
+    },
+  );
+
   RoomBuilderController world() {
     final w = RoomBuilderController();
     addTearDown(w.dispose);
@@ -293,46 +353,43 @@ void main() {
     },
   );
 
-  testWidgets(
-    'moving occupants leave walls opaque and preserve meshes',
-    (tester) async {
-      final w = world();
-      place(w, const Offset(.75, .75));
-      await tester.pumpWidget(
-        MaterialApp(home: RoomBuilderView(controller: w)),
-      );
-      for (var i = 0; i < 10; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
-      final sim = tester
-          .widget<RoomFriendOverlay>(find.byType(RoomFriendOverlay))
-          .simulation;
-      final friend = w.friends['friend-1']!;
-      friend.position = const Offset(.75, .3);
-      sim.sync(w);
-      scene.camera!.setTarget(Vector3(.75, 0, .6));
-      scene.camera!.setPosition(Vector3(.75, 1.5, 2.1));
-      for (var i = 0; i < 4; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      final wall = scene.meshes.firstWhere(
-        (m) => m.id.startsWith('object-0/wall-0-0/'),
-      );
-      final geometry = wall.geometry, graph = w.objectGraph;
-      expect(wall.material.opacity, 1);
-      friend.position = const Offset(.75, 1.2);
-      sim.sync(w);
-      for (var i = 0; i < 4; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      expect(wall.material.opacity, 1);
-      expect(scene.meshes.firstWhere((m) => m.id == wall.id), same(wall));
-      expect(wall.geometry, same(geometry));
-      expect(w.objectGraph, same(graph));
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+  testWidgets('moving occupants leave walls opaque and preserve meshes', (
+    tester,
+  ) async {
+    final w = world();
+    place(w, const Offset(.75, .75));
+    await tester.pumpWidget(MaterialApp(home: RoomBuilderView(controller: w)));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
+    final sim = tester
+        .widget<RoomFriendOverlay>(find.byType(RoomFriendOverlay))
+        .simulation;
+    final friend = w.friends['friend-1']!;
+    friend.position = const Offset(.75, .3);
+    sim.sync(w);
+    scene.camera!.setTarget(Vector3(.75, 0, .6));
+    scene.camera!.setPosition(Vector3(.75, 1.5, 2.1));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final wall = scene.meshes.firstWhere(
+      (m) => m.id.startsWith('object-0/wall-0-0/'),
+    );
+    final geometry = wall.geometry, graph = w.objectGraph;
+    expect(wall.material.opacity, 1);
+    friend.position = const Offset(.75, 1.2);
+    sim.sync(w);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(wall.material.opacity, 1);
+    expect(scene.meshes.firstWhere((m) => m.id == wall.id), same(wall));
+    expect(wall.geometry, same(geometry));
+    expect(w.objectGraph, same(graph));
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('background lifecycle pauses agents without catch-up', (
     tester,
@@ -391,11 +448,9 @@ void main() {
       expect(panel.selection.assigning, 'friend-1');
       expect(
         tester
-            .widget<DropdownButton<SelectionKind?>>(
-              find.byKey(const Key('selection-filter')),
-            )
-            .value,
-        SelectionKind.room,
+            .widget<RoomToolFilters>(find.byKey(const Key('selection-filter')))
+            .enabled,
+        {SelectionKind.room},
       );
       await tester.tap(find.byKey(const Key('cancel-assignment')));
       await tester.pumpAndSettle();

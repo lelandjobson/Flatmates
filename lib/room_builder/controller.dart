@@ -11,6 +11,7 @@ import 'model.dart';
 import 'graphs.dart';
 import 'friends.dart';
 import 'friend_navigation.dart';
+import 'cut_effect.dart';
 import 'doorways.dart';
 import 'wall_visibility.dart' show PanShakeDetector;
 export 'doorways.dart';
@@ -19,6 +20,7 @@ export 'graphs.dart';
 export 'activities.dart';
 
 part 'activities_controller.dart';
+part 'move_controller.dart';
 
 class RoomBuilderController extends ChangeNotifier {
   RoomBuilderController({math.Random? random, this.roomSide = defaultRoomSide})
@@ -32,6 +34,9 @@ class RoomBuilderController extends ChangeNotifier {
     sync: true,
   );
   Stream<OperationEvent> get operationEvents => _operationEvents.stream;
+  final cutEffects = CutEffectSettings();
+  final _cutEvents = StreamController<RoomCut>.broadcast(sync: true);
+  Stream<RoomCut> get cutEvents => _cutEvents.stream;
 
   String _reject(OperationOpcode opcode, String reason) {
     _operationEvents.add(OperationEvent(opcode, reason: reason));
@@ -41,9 +46,12 @@ class RoomBuilderController extends ChangeNotifier {
   @override
   void dispose() {
     _operationEvents.close();
+    _cutEvents.close();
+    cutEffects.dispose();
     roomSnapTolerance.dispose();
     shakeTravelFraction.dispose();
     shakeDurationMs.dispose();
+    fadeNearbyObjects.dispose();
     showRoomColors.dispose();
     showGraph.dispose();
     super.dispose();
@@ -283,6 +291,7 @@ class RoomBuilderController extends ChangeNotifier {
   final shakeDurationMs = ValueNotifier<int>(
     PanShakeDetector.defaultDuration.inMilliseconds,
   );
+  final fadeNearbyObjects = ValueNotifier<bool>(true);
   final showRoomColors = ValueNotifier<bool>(true);
   final showGraph = ValueNotifier<bool>(true);
   VolumeGraph? _volumeGraph;
@@ -706,10 +715,14 @@ class RoomBuilderController extends ChangeNotifier {
     return const RoomPlacement(null, 'Choose a supporting floor');
   }
 
-  Iterable<Offset> _contactOffsets(RoomEntity item) sync* {
+  Iterable<Offset> _contactOffsets(
+    RoomEntity item, [
+    Set<String> ignored = const {},
+  ]) sync* {
     final obstacles = [
       for (final other in entities.values)
-        if (other.support != null &&
+        if (!ignored.contains(other.id) &&
+            other.support != null &&
             !other.item.isWallStructure &&
             !other.item.isOpening)
           if (_mapCoplanar(other.frame, other.object.region, item.frame)
@@ -754,6 +767,8 @@ class RoomBuilderController extends ChangeNotifier {
     int quarterTurns = 0,
     double alignment = 0,
     bool snap = true,
+    Set<String> ignoredEntities = const {},
+    bool consumeStock = true,
   }) {
     final id = 'object-$_serial';
     if (item == RoomItem.partition) return _previewPartition(point);
@@ -833,7 +848,10 @@ class RoomBuilderController extends ChangeNotifier {
       issue = 'The item needs intact support';
     }
     for (final other in entities.values.where(
-      (e) => e.support != null && e.item != RoomItem.partition,
+      (e) =>
+          e.support != null &&
+          e.item != RoomItem.partition &&
+          !ignoredEntities.contains(e.id),
     )) {
       final mapped = _mapCoplanar(other.frame, other.object.region, f);
       if (issue == null && mapped != null && r.overlaps(mapped)) {
@@ -843,14 +861,16 @@ class RoomBuilderController extends ChangeNotifier {
     if (issue == null && surfaces.any((wall) => _wallIntersectsItem(wall, e))) {
       issue = 'The item intersects a wall';
     }
-    if (stock[item]! == 0) issue = 'No ${item.label.toLowerCase()} left';
+    if (consumeStock && stock[item]! == 0) {
+      issue = 'No ${item.label.toLowerCase()} left';
+    }
     if (snap &&
         support != null &&
         !item.isOpening &&
         (support.key == 'floor' ||
             (support.key == 'top' && item == RoomItem.pillow)) &&
-        stock[item]! > 0) {
-      for (final offset in _contactOffsets(e)) {
+        (stock[item]! > 0 || !consumeStock)) {
+      for (final offset in _contactOffsets(e, ignoredEntities)) {
         final contact = preview(
           item,
           center + offset,
@@ -858,6 +878,8 @@ class RoomBuilderController extends ChangeNotifier {
           quarterTurns: turns,
           alignment: alignment,
           snap: false,
+          ignoredEntities: ignoredEntities,
+          consumeStock: consumeStock,
         );
         if (contact.valid) return contact;
       }
@@ -1003,8 +1025,9 @@ class RoomBuilderController extends ChangeNotifier {
     if (cut && region == null) {
       return _reject(opcode, 'Close the cut or end it on the face boundary');
     }
+    final removedRegions = cut ? region!.clipTo(s.regions) : <Region>[];
     if (cut) {
-      final removed = region!.clipTo(s.regions).fold(0.0, (n, r) => n + r.area);
+      final removed = removedRegions.fold(0.0, (n, r) => n + r.area);
       final intact = s.regions.fold(0.0, (n, r) => n + r.area);
       if (removed < geometryEpsilon || removed >= intact - geometryEpsilon) {
         return _reject(opcode, 'Keep part of the face intact');
@@ -1012,7 +1035,7 @@ class RoomBuilderController extends ChangeNotifier {
       for (final e in entities.values.where(
         (e) => e.support != null && e.item != RoomItem.partition,
       )) {
-        final mapped = _mapCoplanar(s.frame, region, e.frame);
+        final mapped = _mapCoplanar(s.frame, region!, e.frame);
         if (mapped != null && mapped.overlaps(e.object.region)) {
           return _reject(opcode, 'Remove the supported item first');
         }
@@ -1028,18 +1051,18 @@ class RoomBuilderController extends ChangeNotifier {
     })) {
       return _reject(opcode, 'Draw on an intact face');
     }
-    _change(
-      () => marks.add(
-        FaceMark(
-          'mark-${_serial++}',
-          room,
-          face,
-          List.of(cut ? region!.outer : points),
-          cut: cut,
-        ),
-      ),
-      geometryChanged: cut,
+    final mark = FaceMark(
+      'mark-$_serial',
+      room,
+      face,
+      List.of(cut ? region!.outer : points),
+      cut: cut,
     );
+    _change(() {
+      _serial++;
+      marks.add(mark);
+    }, geometryChanged: cut);
+    if (cut) _cutEvents.add(RoomCut(mark.id, s, removedRegions));
     return null;
   }
 

@@ -6,6 +6,7 @@ import 'controller.dart';
 import 'friends.dart';
 import 'friend_simulation.dart';
 import 'selection.dart';
+import 'tool_filters.dart';
 
 class RoomDayControls extends StatelessWidget {
   const RoomDayControls({
@@ -91,32 +92,21 @@ class RoomProperties extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: DropdownButton<SelectionKind?>(
+                  child: RoomToolFilters(
                     key: const Key('selection-filter'),
-                    isExpanded: true,
-                    value: selection.assigning != null
-                        ? SelectionKind.room
-                        : selection.filter,
-                    items: [
-                      const DropdownMenuItem(value: null, child: Text('All')),
-                      for (final k in [
-                        SelectionKind.friend,
-                        SelectionKind.object,
-                        if (selection.assigning != null) SelectionKind.room,
-                      ])
-                        DropdownMenuItem(
-                          value: k,
-                          child: Text(switch (k) {
-                            SelectionKind.friend => 'Friends',
-                            SelectionKind.object => 'Objects',
-                            SelectionKind.volume => 'Volumes',
-                            SelectionKind.room => 'Rooms',
-                          }),
-                        ),
-                    ],
-                    onChanged: selection.assigning != null
+                    available: selection.assigning != null
+                        ? const [SelectionKind.room]
+                        : const [
+                            SelectionKind.friend,
+                            SelectionKind.object,
+                            SelectionKind.room,
+                          ],
+                    enabled: selection.assigning != null
+                        ? const {SelectionKind.room}
+                        : selection.filters,
+                    onToggle: selection.assigning != null
                         ? null
-                        : selection.setFilter,
+                        : selection.toggleFilter,
                   ),
                 ),
                 if (selection.assigning != null)
@@ -207,7 +197,9 @@ class RoomFriendOverlay extends StatelessWidget {
     required this.properties,
     required this.onFriend,
     required this.onRoster,
+    this.heldFriend,
   });
+  final String? heldFriend;
   final RoomBuilderController world;
   final RoomFriendSimulation simulation;
   final RoomSelection selection;
@@ -275,6 +267,7 @@ class RoomFriendOverlay extends StatelessWidget {
       final occupied = <Rect>[];
       var overflow = 0;
       for (final f in world.friends.values) {
+        if (f.id == heldFriend) continue;
         final actor = simulation.actors[f.id];
         if (actor == null || !actor.body.visible) continue;
         final projection = camera.projectToScreenOrEdge(

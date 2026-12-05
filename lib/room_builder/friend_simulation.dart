@@ -290,7 +290,9 @@ class RoomFriendSimulation extends ChangeNotifier {
     final faces = <List<int>>[];
     for (final eye in [pose.left, pose.right]) {
       final start = vertices.length;
-      for (final p in eye.ring) {
+      final center = eye.center;
+      for (final point in eye.ring) {
+        final p = f.eyeVariation.point(point, center);
         vertices.add(
           Vector3(
             p.dx * config.eyeSpacing * a.scale,

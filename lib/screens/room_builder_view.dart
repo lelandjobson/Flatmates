@@ -5,9 +5,11 @@ import '../room_builder/friends.dart';
 import '../room_builder/demos.dart';
 import '../room_builder/friend_simulation.dart';
 import '../room_builder/selection.dart';
+import '../room_builder/tool_filters.dart';
 import '../room_builder/selection_glow.dart';
 import '../room_builder/friend_widgets.dart';
 import '../room_builder/gpu_ink.dart';
+import '../room_builder/pencil_ink.dart';
 import '../rendering/gpu/renderer_controller.dart';
 import '../room_builder/wall_visibility.dart';
 import 'dart:async';
@@ -41,6 +43,8 @@ import '../ui/game/control_set_switcher.dart';
 import '../ui/game/dev_tools_button.dart';
 import '../room_builder/dev_tools.dart';
 import '../room_builder/volume_creation.dart';
+import '../room_builder/cut_animation.dart';
+import '../room_builder/cut_effect.dart';
 import '../room_builder/paper_atlas.dart';
 import '../room_builder/placement_overlay.dart';
 import '../room_builder/graph_display.dart';
@@ -49,7 +53,7 @@ import 'pipeline_node_editor.dart';
 
 enum _Mode { build, edit, properties }
 
-enum _Tool { pencil, scissors, trash }
+enum _Tool { pencil, scissors, move, trash }
 
 class RoomBuilderView extends StatefulWidget {
   const RoomBuilderView({
@@ -78,6 +82,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   double _saveClock = 0, _hoverClock = 0;
   final visibility = RoomVisibility();
   final panShake = PanShakeDetector();
+  final proximity = RoomProximityFade();
   SceneHideTarget? _shakeTarget;
   late final Ticker visibilityTicker;
   Duration? _visibilityTime;
@@ -155,7 +160,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _friendTick(Duration elapsed) {
     final last = _friendTime;
-    if (last == null || loading || renderer.preparing || overlay || !mounted) {
+    if (last == null ||
+        loading ||
+        renderer.preparing ||
+        overlay ||
+        _moving != null ||
+        !mounted) {
       _friendTime = elapsed;
       return;
     }
@@ -228,6 +238,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
               viewport.center(Offset.zero),
               includeMesh: (mesh) =>
                   mesh.visible &&
+                  _acceptsMesh(mesh) &&
                   mesh.material.opacity >= .4 &&
                   world.entities.containsKey(mesh.id.split('/').first),
             )
@@ -244,7 +255,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _hideShakeTarget() {
     final target = _shakeTarget;
-    if (target == null) return;
+    if (mode != _Mode.edit || target == null) return;
     visibility.hide(
       target,
       navigation.distance,
@@ -267,6 +278,31 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     setState(() {});
   }
 
+  bool _isKey(String owner, [String? face]) =>
+      globalFocus &&
+      focus?.owner == owner &&
+      (!world.entities[owner]!.item.isWallStructure || focus?.key == face);
+
+  double _surfaceOpacity(RoomSurface surface) =>
+      _isKey(surface.owner, surface.key)
+      ? 1
+      : math.min(
+          visibility.surfaceOpacity(surface, world.entities),
+          proximity.surfaceOpacity(surface, world.entities),
+        );
+
+  bool _acceptsMesh(Mesh mesh) {
+    if (mesh.id.startsWith('@cut/')) return false;
+    final parts = mesh.id.split('/');
+    final entity = world.entities[parts.first];
+    if (entity == null) return true;
+    if (_isKey(entity.id, parts.length > 1 ? parts[1] : null)) return true;
+    final fade = entity.item.isWallStructure && parts.length > 1
+        ? proximity.opacity((owner: entity.id, face: parts[1]))
+        : proximity.entityOpacity(entity, world.entities);
+    return fade >= 1 - geometryEpsilon;
+  }
+
   void _applyVisibility(Iterable<Mesh> meshes) {
     for (final mesh in meshes) {
       final parts = mesh.id.split('/');
@@ -274,15 +310,24 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       final entity =
           world.entities[blob && parts.length > 1 ? parts[1] : parts.first];
       if (entity == null) continue;
-      var opacity = visibility.entityOpacity(entity, world.entities);
+      var opacity = math.min(
+        visibility.entityOpacity(entity, world.entities),
+        proximity.entityOpacity(entity, world.entities),
+      );
       if (entity.item.isWallStructure && !blob && parts.length > 1) {
         opacity = math.min(
           opacity,
-          visibility.opacity((owner: entity.id, face: parts[1])),
+          math.min(
+            visibility.opacity((owner: entity.id, face: parts[1])),
+            proximity.opacity((owner: entity.id, face: parts[1])),
+          ),
         );
         opacity *= volumeCreationOpacity(
           creationAnimations[entity.id]?.value ?? 1,
         );
+      }
+      if (_isKey(entity.id, !blob && parts.length > 1 ? parts[1] : null)) {
+        opacity = 1;
       }
       if (blob) opacity *= .38;
       final material = mesh.material;
@@ -316,6 +361,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     if (state == AppLifecycleState.resumed && widget.animateFriends) {
       if (!friendTicker.isActive) friendTicker.start();
     } else {
+      _cancelMove();
       friendTicker.stop();
       _saveFriendPositions();
     }
@@ -339,6 +385,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         camera,
         viewport,
         friendSimulation,
+        acceptsMesh: _acceptsMesh,
       ),
     );
   }
@@ -383,10 +430,16 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   OverlayEntry? devToolsEntry;
   final devToolsButtonKey = GlobalKey();
   StreamSubscription<OperationEvent>? operationSubscription;
+  StreamSubscription<RoomCut>? cutSubscription;
+  late final cutAnimations = RoomCutAnimations(
+    vsync: this,
+    onChanged: _refresh,
+  );
   final Map<String, AnimationController> creationAnimations = {};
   final paperAtlas = RoomPaperAtlas();
   final renderCache = RoomRenderCache();
-  final gpuInk = RoomGpuInk();
+  final pencilInk = RoomPencilInk();
+  late final gpuInk = RoomGpuInk(ink: pencilInk);
   late final previewFade = RoomPreviewFade(vsync: this, onChanged: _refresh);
   final renderer = SceneRendererController();
   late final Camera camera;
@@ -398,6 +451,17 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   final placementTurns = <RoomItem, int>{};
   _Mode? mode = _Mode.build;
   _Tool tool = _Tool.pencil;
+  final toolFilters = <SelectionKind>{
+    SelectionKind.friend,
+    SelectionKind.object,
+    SelectionKind.room,
+  };
+  RoomTarget? _moving;
+  Set<String> _movingIds = {};
+  Vector3? _moveOrigin, _moveGrabOffset, _moveDelta;
+  RoomPlacement? _movePlacement;
+  Offset? _friendDrop;
+  bool _moveValid = false, _moveGesture = false;
   RoomSurface? focus;
   bool globalFocus = false, exitedFocusGesture = false;
   RoomPlacement? preview;
@@ -489,8 +553,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       world.addListener(_worldChanged);
       world.roomSnapTolerance.addListener(_previewSettingsChanged);
       world.showGraph.addListener(_previewSettingsChanged);
+      world.fadeNearbyObjects.addListener(_previewSettingsChanged);
       world.showRoomColors.addListener(_previewSettingsChanged);
       operationSubscription = world.operationEvents.listen(_operationEvent);
+      cutSubscription = world.cutEvents.listen(_cutCreated);
       if (store != null) await store!.save(world);
     } catch (e) {
       loadError = 'Could not load the room world. Close and retry.';
@@ -538,6 +604,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     devToolsEntry?.remove();
     devToolsEntry?.dispose();
     operationSubscription?.cancel();
+    cutSubscription?.cancel();
+    cutAnimations.dispose();
     for (final animation in creationAnimations.values) {
       animation.dispose();
     }
@@ -545,6 +613,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     previewFade.dispose();
     world.roomSnapTolerance.removeListener(_previewSettingsChanged);
     world.showGraph.removeListener(_previewSettingsChanged);
+    world.fadeNearbyObjects.removeListener(_previewSettingsChanged);
     world.showRoomColors.removeListener(_previewSettingsChanged);
     world.removeListener(_worldChanged);
     if (widget.controller == null) world.dispose();
@@ -552,6 +621,23 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     scene.dispose();
     paperAtlas.dispose();
     super.dispose();
+  }
+
+  void _cutCreated(RoomCut cut) {
+    if (!mounted) return;
+    HapticFeedback.lightImpact();
+    cutAnimations.play(
+      cut,
+      settings: world.cutEffects,
+      eye: camera.position,
+      color: cut.surface.key == 'floor'
+          ? (world.showRoomColors.value
+                ? roomDisplayColor(world.roomGraph, cut.surface.owner)
+                : roomFloorColor)
+          : roomWallColor,
+      texture: paperAtlas.forSurface(cut.surface),
+      reducedMotion: MediaQuery.disableAnimationsOf(context),
+    );
   }
 
   void _operationEvent(OperationEvent event) {
@@ -582,6 +668,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _worldChanged() {
     if (!mounted) return;
+    _cancelMove(refresh: false);
+    cutAnimations.retain(
+      world.marks.where((m) => m.cut).map((m) => m.id).toSet(),
+    );
     friendSimulation.sync(world);
     selection.reconcile(world);
     for (final id in creationAnimations.keys.toList()) {
@@ -590,7 +680,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       }
     }
     if (focus != null) {
-      focus = world.surface(focus!.owner, focus!.key);
+      focus =
+          world.surface(focus!.owner, focus!.key) ??
+          (world.entities.containsKey(focus!.owner) &&
+                  focus!.key.startsWith('@mesh/')
+              ? focus
+              : null);
       if (focus == null) stroke.clear();
     }
     if (selectedObject != null && !world.entities.containsKey(selectedObject)) {
@@ -615,13 +710,13 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _cameraChanged() {
-    if (mounted && !globalFocus && !overlay) {
+    if (mounted && !overlay) {
       visibility.zoom(
         navigation.distance,
         reducedMotion: MediaQuery.disableAnimationsOf(context),
       );
       _animateVisibility();
-      if (_followingCamera) {
+      if (_followingCamera && !world.fadeNearbyObjects.value) {
         // Camera-only follow: retain meshes/geometry; refresh projection uniforms.
         scene.notifyListeners();
         _hoverSelection();
@@ -724,6 +819,13 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       Vector3(center.dx + radius, 0, -center.dy + radius),
       applyPose: false,
     );
+    proximity.update(
+      enabled: world.fadeNearbyObjects.value,
+      eye: camera.target - camera.forward * navigation.distance,
+      volumeWidth: world.roomSide,
+      surfaces: world.surfaces,
+      objects: world.objectGraph.nodes.values,
+    );
     visible.clear();
     final meshes = <Mesh>[];
     visibility.retainOwners(world.entities.keys.toSet());
@@ -731,13 +833,21 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       if (s.key == 'roof') continue;
       final e = world.entities[s.owner]!;
       if (!e.item.isWallStructure) {
-        if (visibility.surfaceOpacity(s, world.entities) > .4) {
+        if (_surfaceOpacity(s) > .4 &&
+            (_isKey(s.owner, s.key) ||
+                proximity.surfaceOpacity(s, world.entities) >=
+                    1 - geometryEpsilon)) {
           visible.add('${s.owner}/${s.key}');
         }
         continue;
       }
-      final opacity = visibility.surfaceOpacity(s, world.entities);
-      if (opacity > .4) visible.add('${s.owner}/${s.key}');
+      final opacity = _surfaceOpacity(s);
+      if (opacity > .4 &&
+          (_isKey(s.owner, s.key) ||
+              proximity.surfaceOpacity(s, world.entities) >=
+                  1 - geometryEpsilon)) {
+        visible.add('${s.owner}/${s.key}');
+      }
       for (final (index, geometry) in renderCache.surfaceGeometry(s).indexed) {
         final mesh = Mesh(
           id: '${s.owner}/${s.key}/$index',
@@ -768,6 +878,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       }
     }
     for (final e in world.visibleItems) {
+      if (_movingIds.contains(e.id)) continue;
       meshes.addAll(
         renderCache.itemMeshes(
           e,
@@ -826,11 +937,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         reducedMotion: MediaQuery.disableAnimationsOf(context),
       ),
     );
-    final nearby =
-        (globalFocus ? focus : null) ??
-        (mode == _Mode.edit && navigation.distance < 3
-            ? _surfaceHit(viewport.center(Offset.zero))?.surface
-            : null);
+    final nearby = globalFocus
+        ? focus
+        : (mode == _Mode.edit && navigation.distance < 3
+              ? _surfaceHit(viewport.center(Offset.zero))?.surface
+              : null);
     scene.gpuOverlays = renderer.active == SceneBackend.gpu
         ? gpuInk.build(
             world,
@@ -839,16 +950,32 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             visible,
             focus:
                 nearby != null &&
-                    world.entities[nearby.owner]!.item.isWallStructure
+                    (globalFocus ||
+                        world.entities[nearby.owner]!.item.isWallStructure)
                 ? nearby
                 : null,
             stroke: stroke,
             cutting: tool == _Tool.scissors,
           )
         : const [];
-    meshes.addAll(friendSimulation.meshes);
+    meshes.addAll(cutAnimations.meshes);
+    meshes.addAll(
+      friendSimulation.meshes.where(
+        (m) =>
+            _moving?.kind != SelectionKind.friend ||
+            !m.id.startsWith('@friend/${_moving!.id}/'),
+      ),
+    );
+    meshes.addAll(_moveMeshes());
     blobShadows.rebuild(world, friendSimulation, renderer.blobShadows);
-    meshes.addAll(blobShadows.meshes);
+    meshes.addAll(
+      blobShadows.meshes.where(
+        (m) =>
+            !_movingIds.contains(m.id.split('/').elementAtOrNull(1)) &&
+            !(_moving?.kind == SelectionKind.friend &&
+                m.id.contains(_moving!.id)),
+      ),
+    );
     selectionGlow.apply(world, meshes);
     _applyVisibility(meshes);
     scene.setMeshes(meshes);
@@ -949,6 +1076,14 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _setMode(_Mode? next) {
     if (next == mode) return;
+    _cancelMove();
+    if (mode == _Mode.edit && next != _Mode.edit) {
+      visibility.clear();
+      visibilityTicker.stop();
+      _visibilityTime = null;
+      panShake.reset();
+      _shakeTarget = null;
+    }
     if (next != _Mode.edit && globalFocus) _leaveFocus();
     selection.select(null);
     setState(() {
@@ -977,8 +1112,198 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     _refresh();
   }
 
+  bool _toolAccepts(RoomEntity e) => toolFilters.contains(
+    e.item.isWallStructure ? SelectionKind.room : SelectionKind.object,
+  );
+
+  void _beginMove(Offset at) {
+    if (loading || overlay || loadError != null) return;
+    multitouch = false;
+    final target = selection.pick(
+      at,
+      world,
+      scene,
+      camera,
+      viewport,
+      friendSimulation,
+      acceptsMesh: _acceptsMesh,
+      kinds: toolFilters.intersection({
+        SelectionKind.friend,
+        SelectionKind.object,
+      }),
+    );
+    if (target == null) return;
+    if (target.kind == SelectionKind.friend) {
+      final friend = world.friends[target.id]!;
+      if (!friend.collected) return;
+      _moveOrigin = Vector3(friend.position.dx, 0, -friend.position.dy);
+    } else {
+      if (!world.canPickUp(target.id)) return;
+      final e = world.entities[target.id]!;
+      _moveOrigin = e.frame.point(e.object.region.bounds.center);
+      _movingIds = world.dependents(target.id);
+    }
+    navigation.pauseForHandoff();
+    selection.select(null);
+    _moving = target;
+    _moveGesture = true;
+    final plane = target.kind == SelectionKind.friend
+        ? groundFrame('move')
+        : world.entities[target.id]!.frame;
+    final hit = _onPlane(at, plane);
+    _moveGrabOffset = hit == null ? Vector3.zero() : _moveOrigin! - hit;
+    HapticFeedback.selectionClick();
+    _updateMove(at);
+  }
+
+  void _updateMove(Offset at) {
+    final target = _moving;
+    if (target == null) return;
+    operationAt = at;
+    RoomSurface? support;
+    Vector3? point;
+    var distance = double.infinity;
+    final item = target.kind == SelectionKind.object
+        ? world.entities[target.id]!.item
+        : null;
+    for (final s in world.surfaces) {
+      if (_movingIds.contains(s.owner) ||
+          (s.key != 'floor' && !(item == RoomItem.pillow && s.key == 'top'))) {
+        continue;
+      }
+      final hit = _onPlane(at, s.frame);
+      if (hit == null) continue;
+      final adjusted = hit + _moveGrabOffset!;
+      if (!s.frame.region.contains(s.frame.local(adjusted))) continue;
+      final next = (hit - camera.position).length;
+      if (next < distance) {
+        distance = next;
+        support = s;
+        point = adjusted;
+      }
+    }
+    final ground = camera.intersectGround(at, viewport);
+    if (point == null && ground != null) point = ground + _moveGrabOffset!;
+    if (point == null) {
+      _moveValid = false;
+      _movePlacement = const RoomPlacement(null, 'Choose a supporting surface');
+      _friendDrop = null;
+      _refresh();
+      setState(() {});
+      return;
+    }
+    if (target.kind == SelectionKind.friend) {
+      _friendDrop = Offset(point.x, -point.z);
+      final issue = world.friendDropIssue(target.id, _friendDrop!);
+      _moveValid = issue == null;
+      final markerFrame = groundFrame('friend-drop');
+      _movePlacement = RoomPlacement(
+        RoomEntity(
+          RoomItem.pillow,
+          CraftObject(
+            id: '@friend-drop',
+            planeId: markerFrame.id,
+            kind: CraftKind.solidVolume,
+            region: rectangle(
+              .24,
+              .24,
+              origin: _friendDrop! - const Offset(.12, .12),
+            ),
+            depth: 0,
+          ),
+          markerFrame,
+          support: support?.owner,
+          face: 'floor',
+        ),
+        issue,
+      );
+      _moveDelta = Vector3(point.x, 0, point.z) - _moveOrigin!;
+    } else {
+      _movePlacement = world.previewMove(
+        target.id,
+        support?.frame.local(point) ?? Offset(point.x, -point.z),
+        support: support,
+      );
+      _moveValid = _movePlacement!.valid;
+      final e = _movePlacement!.entity;
+      _moveDelta = e == null
+          ? point - _moveOrigin!
+          : e.frame.point(e.object.region.bounds.center) - _moveOrigin!;
+    }
+    _refresh();
+    setState(() {});
+  }
+
+  Iterable<Mesh> _moveMeshes() sync* {
+    final target = _moving, delta = _moveDelta;
+    if (target == null || delta == null) return;
+    final sources = target.kind == SelectionKind.friend
+        ? friendSimulation.actors[target.id]!.meshes
+        : _movingIds.expand(
+            (id) => renderCache.itemMeshes(world.entities[id]!),
+          );
+    for (final source in sources) {
+      yield Mesh(
+        id: '@move/${source.id}',
+        name: source.name,
+        geometry: source.geometry,
+        position: source.position + delta + Vector3(0, .16, 0),
+        rotation: source.rotation.clone(),
+        scale: source.scale.clone(),
+        material: MaterialModel(
+          color: _moveValid ? source.material.color : const Color(0xffed8277),
+          opacity: .85,
+          doubleSided: true,
+          strokeEdges: false,
+        ),
+        gpuUnlit: source.gpuUnlit,
+        textureUp: source.textureUp,
+        shadeEdges: source.shadeEdges,
+        planarTexture: source.planarTexture,
+        castsShadow: false,
+      );
+    }
+    if (_movePlacement case final placement?) {
+      final footprint = placementFootprintMesh(placement, camera, viewport);
+      if (footprint != null) yield footprint;
+    }
+  }
+
+  void _dropMove() {
+    final target = _moving, placement = _movePlacement, point = _friendDrop;
+    _cancelMove(refresh: false);
+    if (target == null) return;
+    final issue = target.kind == SelectionKind.friend
+        ? (point == null
+              ? 'Choose clear floor space'
+              : world.moveFriend(target.id, point))
+        : world.moveFurniture(
+            target.id,
+            placement ??
+                const RoomPlacement(null, 'Choose a supporting surface'),
+          );
+    if (issue == null) HapticFeedback.lightImpact();
+    _refresh();
+    setState(() {});
+  }
+
+  void _cancelMove({bool refresh = true}) {
+    if (_moving == null) return;
+    _moving = null;
+    _movingIds = {};
+    _moveOrigin = _moveGrabOffset = _moveDelta = null;
+    _movePlacement = null;
+    _friendDrop = null;
+    _moveValid = false;
+    if (refresh && mounted) {
+      _refresh();
+      setState(() {});
+    }
+  }
+
   void _tap(Offset at) {
     if (overlay || loading || loadError != null) return;
+    if (mode == _Mode.edit && tool == _Tool.move) return;
     if (mode == _Mode.properties) {
       _hoverSelection();
       final picked = selection.hovered;
@@ -998,6 +1323,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     }
     if (mode == _Mode.build) {
       if (preview != null) world.place(preview!);
+    } else if (globalFocus && tool != _Tool.trash) {
+      final next = _focusHit(at, includeFaded: false);
+      if (next != null) _chooseFocus(next);
     } else if (globalFocus && tool == _Tool.trash) {
       operationAt = at;
       final hit = _trashHit(at);
@@ -1016,28 +1344,107 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           .hitTestAll(
             at,
             includeMesh: (mesh) =>
+                mesh.visible &&
+                _acceptsMesh(mesh) &&
                 mesh.material.opacity >= .4 &&
-                world.entities.containsKey(mesh.id.split('/').first),
+                world.entities.containsKey(mesh.id.split('/').first) &&
+                _toolAccepts(world.entities[mesh.id.split('/').first]!),
           )
           .firstOrNull
           ?.meshId
           .split('/')
           .first;
 
+  RoomSurface? _focusHit(Offset at, {required bool includeFaded}) {
+    final hit =
+        SceneHitTester(scene: scene, camera: camera, viewportSize: viewport)
+            .hitTestAll(
+              at,
+              includeMesh: (mesh) {
+                final parts = mesh.id.split('/');
+                final entity = world.entities[parts.first];
+                if (entity == null ||
+                    !_toolAccepts(entity) ||
+                    !mesh.visible ||
+                    (!includeFaded && !_acceptsMesh(mesh))) {
+                  return false;
+                }
+                final manual = entity.item.isWallStructure && parts.length > 1
+                    ? visibility.opacity((owner: entity.id, face: parts[1]))
+                    : visibility.entityOpacity(entity, world.entities);
+                return manual > .4;
+              },
+            )
+            .firstOrNull;
+    if (hit == null) return null;
+    final parts = hit.meshId.split('/');
+    final entity = world.entities[parts.first]!;
+    if (entity.item.isWallStructure) return world.surface(entity.id, parts[1]);
+    // Furniture uses the actual picked mesh face, so dots sit on its visible
+    // surface (seat, back, top, side), rather than an imaginary bounding top.
+    final mesh = scene.meshes.firstWhere((m) => m.id == hit.meshId);
+    final points = [
+      for (final index in mesh.geometry.faces[hit.faceIndex])
+        mesh.transformMatrix.transformed3(mesh.geometry.vertices[index]),
+    ];
+    final origin = points.first;
+    final u = (points[1] - origin).normalized();
+    var normal = hit.normal.normalized();
+    if (normal.dot(camera.position - origin) < 0) normal = -normal;
+    final v = normal.cross(u).normalized();
+    final region = Region([
+      for (final p in points) Offset((p - origin).dot(u), (p - origin).dot(v)),
+    ]);
+    final frame = CraftPlane(
+      id: '${entity.id}/focus',
+      origin: origin,
+      u: u,
+      v: v,
+      region: region,
+      grids: [],
+      owner: entity.id,
+    );
+    return RoomSurface(entity.id, '@mesh/${hit.faceIndex}', frame, [region]);
+  }
+
+  void _chooseFocus(RoomSurface next, {bool center = false}) {
+    focus = next;
+    stroke.clear();
+    selectedObject = null;
+    _refresh();
+    setState(() {});
+    if (center) {
+      final entity = world.entities[next.owner]!;
+      final target = entity.item.isWallStructure
+          ? next.frame.point(next.frame.region.bounds.center)
+          : world.objectGraph.nodes[entity.id]?.position ??
+                next.frame.point(next.frame.region.bounds.center);
+      navigation.animateLookAt(target, preserveHeight: true);
+    }
+  }
+
   void _toggleFocus() {
     if (globalFocus) {
-      _leaveFocus();
+      final next = _focusHit(doubleAt, includeFaded: true);
+      if (next != null &&
+          (next.owner != focus?.owner || next.key != focus?.key)) {
+        _chooseFocus(next, center: true);
+      } else {
+        _leaveFocus();
+      }
       return;
     }
     if (mode != _Mode.edit || overlay || loading || loadError != null) return;
     navigation.pauseForHandoff();
     globalFocus = true;
-    _pointAt(doubleAt);
+    focus = _focusHit(viewport.center(Offset.zero), includeFaded: true);
+    operationAt = doubleAt;
     setState(() {});
     _refresh();
   }
 
   void _leaveFocus() {
+    navigation.stopLookAt();
     globalFocus = false;
     selectedObject = null;
     focus = null;
@@ -1049,17 +1456,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     }
   }
 
-  void _pointAt(Offset at, {bool pickSurface = true}) {
-    if (!globalFocus) return;
-    operationAt = at;
-    if (pickSurface) {
-      final hit = _surfaceHit(at);
-      focus =
-          hit != null && world.entities[hit.surface.owner]!.item.isWallStructure
-          ? hit.surface
-          : null;
-    }
+  void _pointAt(Offset at) {
+    if (globalFocus) operationAt = at;
   }
+
+  bool get _canDrawFocus =>
+      focus != null && world.entities[focus!.owner]!.item.isWallStructure;
 
   Offset? _snap(Offset at) {
     final s = focus;
@@ -1098,15 +1500,22 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       travelFraction: world.shakeTravelFraction.value,
       minimumDuration: Duration(milliseconds: world.shakeDurationMs.value),
     );
-    _shakeTarget = !globalFocus && d.pointerCount == 1 ? _shakeHit() : null;
+    _shakeTarget =
+        mode == _Mode.edit &&
+            tool != _Tool.move &&
+            !globalFocus &&
+            d.pointerCount == 1
+        ? _shakeHit()
+        : null;
     exitedFocusGesture = false;
     multitouch = d.pointerCount > 1;
+    if (_moving != null && !multitouch) return;
     if (!globalFocus) navigation.beginZoom();
     stroke.clear();
     if (globalFocus && !multitouch) {
       _pointAt(pointerStart ?? d.localFocalPoint);
       operationAt = d.localFocalPoint;
-      if (tool != _Tool.trash) {
+      if (tool != _Tool.trash && _canDrawFocus) {
         final p = _snap(pointerStart ?? d.localFocalPoint);
         if (p != null) stroke.add(p);
         final current = _snap(d.localFocalPoint);
@@ -1114,7 +1523,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             (stroke.isEmpty || !near(current, stroke.last))) {
           stroke.add(current);
         }
-      } else {
+      } else if (tool == _Tool.trash) {
         selectedObject = _trashHit(d.localFocalPoint);
         _refresh();
       }
@@ -1124,6 +1533,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   void _update(ScaleUpdateDetails d) {
     if (exitedFocusGesture) return;
     if (d.pointerCount > 1) {
+      if (_moveGesture) {
+        _moveGesture = false;
+        navigation.beginZoom();
+      }
+      _cancelMove();
       panShake.reset();
       _shakeTarget = null;
       multitouch = true;
@@ -1140,14 +1554,15 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         navigation.zoomByScale(d.scale / lastScale);
       }
     } else if (!multitouch) {
+      if (_moving != null) return;
       if (globalFocus) {
-        _pointAt(d.localFocalPoint, pickSurface: false);
-        if (tool != _Tool.trash) {
+        _pointAt(d.localFocalPoint);
+        if (tool != _Tool.trash && _canDrawFocus) {
           final p = _snap(d.localFocalPoint);
           if (p != null && (stroke.isEmpty || !near(p, stroke.last))) {
             stroke.add(p);
           }
-        } else {
+        } else if (tool == _Tool.trash) {
           selectedObject = _trashHit(d.localFocalPoint);
           _refresh();
         }
@@ -1169,10 +1584,19 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _end(ScaleEndDetails d) {
+    if (_moveGesture) {
+      _moveGesture = false;
+      stroke.clear();
+      return;
+    }
     panShake.reset();
     _shakeTarget = null;
     if (!globalFocus && !exitedFocusGesture) navigation.endZoom();
-    if (globalFocus && focus != null && stroke.length > 1 && !multitouch) {
+    if (globalFocus &&
+        (tool == _Tool.pencil || tool == _Tool.scissors) &&
+        _canDrawFocus &&
+        stroke.length > 1 &&
+        !multitouch) {
       final s = focus!;
       world.draw(
         s.owner,
@@ -1284,373 +1708,476 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
   );
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: roomBackground,
-    body: Stack(
-      children: [
-        SafeArea(
-          child: loading
-              ? const SceneLoadingView()
-              : loadError != null
-              ? Center(child: Text(loadError!))
-              : Column(
-                  children: [
-                    Row(
-                      children: [
-                        _button(
-                          Icons.rotate_left,
-                          'Rotate left',
-                          !globalFocus
-                              ? navigation.rotateCounterClockwise
-                              : null,
-                        ),
-                        Expanded(
-                          child: Center(
-                            child: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 240),
-                              child: Row(
-                                key: ValueKey(world.level),
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.layers_outlined,
-                                    size: 18,
-                                    color: roomAccent,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    '${world.level}',
-                                    style: const TextStyle(color: roomAccent),
-                                  ),
-                                  const SizedBox(width: 14),
-                                  const Icon(
-                                    Icons.crop_square,
-                                    size: 18,
-                                    color: Colors.white54,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    '${world.level * 2 - 1}×${world.level * 2 - 1}',
-                                    style: const TextStyle(
-                                      color: Colors.white54,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        _button(
-                          Icons.rotate_right,
-                          'Rotate right',
-                          !globalFocus ? navigation.rotateClockwise : null,
-                        ),
-                      ],
-                    ),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 12,
-                      children: [
-                        DevToolsButton(
-                          key: devToolsButtonKey,
-                          minimumSize: const Size(80, 48),
-                          active: devToolsEntry != null,
-                          onPressed: _toggleDevTools,
-                        ),
-                        RoomDayControls(
-                          world: world,
-                          onAdvance: () {
-                            stroke.clear();
-                            world.advancePhase();
-                          },
-                        ),
-                      ],
-                    ),
-                    if (saveFailed)
+  Widget build(BuildContext context) => Focus(
+    autofocus: true,
+    onKeyEvent: (_, event) {
+      if (event is KeyDownEvent &&
+          event.logicalKey == LogicalKeyboardKey.escape &&
+          _moving != null) {
+        _cancelMove();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    },
+    child: Scaffold(
+      backgroundColor: roomBackground,
+      body: Stack(
+        children: [
+          SafeArea(
+            child: loading
+                ? const SceneLoadingView()
+                : loadError != null
+                ? Center(child: Text(loadError!))
+                : Column(
+                    children: [
                       Row(
                         children: [
-                          const Expanded(
-                            child: Text('Could not save the world.'),
+                          _button(
+                            Icons.rotate_left,
+                            'Rotate left',
+                            !globalFocus
+                                ? navigation.rotateCounterClockwise
+                                : null,
                           ),
-                          _button(Icons.refresh, 'Retry save', _worldChanged),
-                        ],
-                      ),
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          final size = constraints.biggest;
-                          if (viewport != size) {
-                            viewport = size;
-                            navigation.setViewportSize(size);
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted) {
-                                if (!_demoFramed &&
-                                    widget.demo?.friends != null) {
-                                  _demoFramed = true;
-                                  // Keep the entire household visible on narrow phones.
-                                  navigation.restorePose(
-                                    lookAt: camera.target,
-                                    distance:
-                                        widget.demo!.distance *
-                                        math.max(1, size.height / size.width),
-                                    yaw: MapLookCameraController.defaultYaw,
-                                  );
-                                }
-                                _refresh();
-                                setState(() {});
-                              }
-                            });
-                          }
-                          final nearby =
-                              (globalFocus ? focus : null) ??
-                              (mode == _Mode.edit && navigation.distance < 3
-                                  ? _surfaceHit(
-                                      viewport.center(Offset.zero),
-                                    )?.surface
-                                  : null);
-                          final gridSurface =
-                              nearby != null &&
-                                  world
-                                      .entities[nearby.owner]!
-                                      .item
-                                      .isWallStructure
-                              ? nearby
-                              : null;
-                          return Listener(
-                            onPointerSignal: _scroll,
-                            onPointerHover: (e) {
-                              if (globalFocus && pointers.isEmpty) {
-                                setState(() => _pointAt(e.localPosition));
-                                if (renderer.active == SceneBackend.gpu) {
-                                  _refresh();
-                                }
-                              }
-                            },
-                            onPointerDown: (e) {
-                              if (pointers.isEmpty) {
-                                pointerStart = e.localPosition;
-                              }
-                              pointers.add(e.pointer);
-                              if (globalFocus && pointers.length == 1) {
-                                setState(() => _pointAt(e.localPosition));
-                                if (renderer.active == SceneBackend.gpu) {
-                                  _refresh();
-                                }
-                              }
-                              if (pointers.length > 1) {
-                                multitouch = true;
-                                setState(() => stroke.clear());
-                              }
-                            },
-                            onPointerMove: (e) {
-                              if (globalFocus &&
-                                  pointers.length == 1 &&
-                                  !multitouch) {
-                                setState(() => operationAt = e.localPosition);
-                              }
-                            },
-                            onPointerUp: (e) => pointers.remove(e.pointer),
-                            onPointerCancel: (e) {
-                              pointers.remove(e.pointer);
-                              setState(() => stroke.clear());
-                            },
-                            child: GestureDetector(
-                              key: const Key('room-world'),
-                              behavior: HitTestBehavior.opaque,
-                              onTapUp: (d) => _tap(d.localPosition),
-                              // Build taps must not wait for the double-tap timeout.
-                              // Global focus is an Edit-mode gesture only.
-                              onDoubleTapDown: mode == _Mode.edit
-                                  ? (d) => doubleAt = d.localPosition
-                                  : null,
-                              onDoubleTap: mode == _Mode.edit
-                                  ? _toggleFocus
-                                  : null,
-                              onScaleStart: _start,
-                              onScaleUpdate: _update,
-                              onScaleEnd: _end,
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  RepaintBoundary(
-                                    child: SceneView(
-                                      scene: scene,
-                                      renderer: renderer,
-                                      debugOptions: const SceneDebugOptions(
-                                        showWorldXyPlane: false,
+                          Expanded(
+                            child: Center(
+                              child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 240),
+                                child: Row(
+                                  key: ValueKey(world.level),
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.layers_outlined,
+                                      size: 18,
+                                      color: roomAccent,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '${world.level}',
+                                      style: const TextStyle(color: roomAccent),
+                                    ),
+                                    const SizedBox(width: 14),
+                                    const Icon(
+                                      Icons.crop_square,
+                                      size: 18,
+                                      color: Colors.white54,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '${world.level * 2 - 1}×${world.level * 2 - 1}',
+                                      style: const TextStyle(
+                                        color: Colors.white54,
                                       ),
                                     ),
-                                  ),
-                                  if (renderer.active != SceneBackend.gpu)
-                                    IgnorePointer(
-                                      child: CustomPaint(
-                                        painter: FaceInkPainter(
-                                          world,
-                                          camera,
-                                          Set.of(visible),
-                                          focus: gridSurface,
-                                          stroke: List.of(stroke),
-                                          cutting: tool == _Tool.scissors,
-                                          spacing: gridSurface == null
-                                              ? .125
-                                              : faceSpacing(
-                                                  camera,
-                                                  viewport,
-                                                  gridSurface.frame,
-                                                ),
-                                        ),
-                                      ),
-                                    ),
-                                  if (world.showGraph.value)
-                                    IgnorePointer(
-                                      child: CustomPaint(
-                                        key: const Key('room-graph-overlay'),
-                                        painter: RoomGraphPainter(
-                                          volumes: world.volumeGraph,
-                                          rooms: world.roomGraph,
-                                          objects: world.objectGraph,
-                                          doorways: world.doorwayGraph,
-                                          camera: camera,
-                                        ),
-                                      ),
-                                    ),
-                                  if (mode == _Mode.build && preview != null)
-                                    RoomPlacementOverlay(
-                                      placement: preview!,
-                                      camera: camera,
-                                      viewport: viewport,
-                                      onAction: _placementAction,
-                                    ),
-                                  RoomFriendOverlay(
-                                    world: world,
-                                    simulation: friendSimulation,
-                                    selection: selection,
-                                    scene: scene,
-                                    camera: camera,
-                                    viewport: viewport,
-                                    properties: mode == _Mode.properties,
-                                    onFriend: _visitFriend,
-                                    onRoster: _friendRoster,
-                                  ),
-                                  if (mode != null)
-                                    RoomFocusReticle(
-                                      events: world.operationEvents,
-                                      focused: globalFocus,
-                                      selectable:
-                                          mode != _Mode.build ||
-                                          (preview?.valid ?? false),
-                                      pointer: globalFocus ? operationAt : null,
-                                    ),
-                                  if (gridSurface != null)
-                                    Positioned(
-                                      left: 12,
-                                      bottom: 12,
-                                      child: FaceScaleIndicator(
-                                        camera: camera,
-                                        viewport: viewport,
-                                        frame: gridSurface.frame,
-                                      ),
-                                    ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                    ControlSetSwitcher(
-                      selectedIndex: mode?.index,
-                      onChanged: (index) =>
-                          _setMode(index == null ? null : _Mode.values[index]),
-                      sets: [
-                        for (final controlMode in _Mode.values)
-                          ControlSet(
-                            label: switch (controlMode) {
-                              _Mode.build => 'Build controls',
-                              _Mode.edit => 'Edit controls',
-                              _Mode.properties => 'Properties',
-                            },
-                            icon: switch (controlMode) {
-                              _Mode.build => Icons.add_box_outlined,
-                              _Mode.edit => Icons.tune,
-                              _Mode.properties => Icons.ads_click,
-                            },
-                            child: controlMode == _Mode.properties
-                                ? RoomProperties(
-                                    world: world,
-                                    selection: selection,
-                                    onRoster: _friendRoster,
-                                  )
-                                : controlMode == _Mode.build
-                                ? RoomCatalog(
-                                    selected: selected,
-                                    stock: world.stock,
-                                    onSelected: _select,
-                                    onBlueprint: _blueprint,
-                                  )
-                                : Center(
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            for (final t in _Tool.values)
-                                              _button(
-                                                switch (t) {
-                                                  _Tool.pencil => Icons.edit,
-                                                  _Tool.scissors =>
-                                                    Icons.content_cut,
-                                                  _Tool.trash =>
-                                                    Icons.delete_outline,
-                                                },
-                                                t.name,
-                                                () => setState(() {
-                                                  tool = t;
-                                                  stroke.clear();
-                                                  selectedObject = null;
-                                                  _refresh();
-                                                }),
-                                                active: tool == t,
-                                              ),
-                                          ],
-                                        ),
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            _button(
-                                              Icons.undo,
-                                              'Undo',
-                                              world.canUndo
-                                                  ? () => world.history(false)
-                                                  : null,
-                                            ),
-                                            _button(
-                                              Icons.redo,
-                                              'Redo',
-                                              world.canRedo
-                                                  ? () => world.history(true)
-                                                  : null,
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
                           ),
-                      ],
-                    ),
-                  ],
-                ),
-        ),
-        if (!loading && loadError == null && renderer.preparing)
-          const Positioned.fill(
-            child: AbsorbPointer(child: SceneLoadingView()),
+                          _button(
+                            Icons.rotate_right,
+                            'Rotate right',
+                            !globalFocus ? navigation.rotateClockwise : null,
+                          ),
+                        ],
+                      ),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 12,
+                        children: [
+                          DevToolsButton(
+                            key: devToolsButtonKey,
+                            minimumSize: const Size(80, 48),
+                            active: devToolsEntry != null,
+                            onPressed: _toggleDevTools,
+                          ),
+                          RoomDayControls(
+                            world: world,
+                            onAdvance: () {
+                              stroke.clear();
+                              world.advancePhase();
+                            },
+                          ),
+                        ],
+                      ),
+                      if (saveFailed)
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text('Could not save the world.'),
+                            ),
+                            _button(Icons.refresh, 'Retry save', _worldChanged),
+                          ],
+                        ),
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final size = constraints.biggest;
+                            if (viewport != size) {
+                              viewport = size;
+                              navigation.setViewportSize(size);
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted) {
+                                  if (!_demoFramed &&
+                                      widget.demo?.friends != null) {
+                                    _demoFramed = true;
+                                    // Keep the entire household visible on narrow phones.
+                                    navigation.restorePose(
+                                      lookAt: camera.target,
+                                      distance:
+                                          widget.demo!.distance *
+                                          math.max(1, size.height / size.width),
+                                      yaw: MapLookCameraController.defaultYaw,
+                                    );
+                                  }
+                                  _refresh();
+                                  setState(() {});
+                                }
+                              });
+                            }
+                            final nearby = globalFocus
+                                ? focus
+                                : (mode == _Mode.edit && navigation.distance < 3
+                                      ? _surfaceHit(
+                                          viewport.center(Offset.zero),
+                                        )?.surface
+                                      : null);
+                            final gridSurface =
+                                nearby != null &&
+                                    (globalFocus ||
+                                        world
+                                            .entities[nearby.owner]!
+                                            .item
+                                            .isWallStructure)
+                                ? nearby
+                                : null;
+                            return MouseRegion(
+                              cursor: _moving != null
+                                  ? SystemMouseCursors.grabbing
+                                  : mode == _Mode.edit && tool == _Tool.move
+                                  ? SystemMouseCursors.grab
+                                  : SystemMouseCursors.basic,
+                              child: Listener(
+                                onPointerSignal: _scroll,
+                                onPointerHover: (e) {
+                                  if (globalFocus && pointers.isEmpty) {
+                                    setState(() => _pointAt(e.localPosition));
+                                    if (renderer.active == SceneBackend.gpu) {
+                                      _refresh();
+                                    }
+                                  }
+                                },
+                                onPointerDown: (e) {
+                                  if (pointers.isEmpty) {
+                                    _moveGesture = false;
+                                    pointerStart = e.localPosition;
+                                  }
+                                  pointers.add(e.pointer);
+                                  if (pointers.length == 1 &&
+                                      mode == _Mode.edit &&
+                                      tool == _Tool.move) {
+                                    _beginMove(e.localPosition);
+                                  }
+                                  if (globalFocus && pointers.length == 1) {
+                                    setState(() => _pointAt(e.localPosition));
+                                    if (renderer.active == SceneBackend.gpu) {
+                                      _refresh();
+                                    }
+                                  }
+                                  if (pointers.length > 1) {
+                                    _cancelMove();
+                                    multitouch = true;
+                                    setState(() => stroke.clear());
+                                  }
+                                },
+                                onPointerMove: (e) {
+                                  if (_moving != null &&
+                                      pointers.length == 1 &&
+                                      !multitouch) {
+                                    _updateMove(e.localPosition);
+                                  }
+                                  if (globalFocus &&
+                                      pointers.length == 1 &&
+                                      !multitouch) {
+                                    setState(
+                                      () => operationAt = e.localPosition,
+                                    );
+                                  }
+                                },
+                                onPointerUp: (e) {
+                                  pointers.remove(e.pointer);
+                                  if (_moving != null && !multitouch) {
+                                    _dropMove();
+                                  }
+                                },
+                                onPointerCancel: (e) {
+                                  pointers.remove(e.pointer);
+                                  _cancelMove();
+                                  setState(() => stroke.clear());
+                                },
+                                child: GestureDetector(
+                                  key: const Key('room-world'),
+                                  behavior: HitTestBehavior.opaque,
+                                  onTapUp: (d) => _tap(d.localPosition),
+                                  // Build taps must not wait for the double-tap timeout.
+                                  // Global focus is an Edit-mode gesture only.
+                                  onDoubleTapDown:
+                                      mode == _Mode.edit && tool != _Tool.move
+                                      ? (d) => doubleAt = d.localPosition
+                                      : null,
+                                  onDoubleTap:
+                                      mode == _Mode.edit && tool != _Tool.move
+                                      ? _toggleFocus
+                                      : null,
+                                  onScaleStart: _start,
+                                  onScaleUpdate: _update,
+                                  onScaleEnd: _end,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      RepaintBoundary(
+                                        child: SceneView(
+                                          scene: scene,
+                                          renderer: renderer,
+                                          debugOptions: const SceneDebugOptions(
+                                            showWorldXyPlane: false,
+                                          ),
+                                        ),
+                                      ),
+                                      if (renderer.active != SceneBackend.gpu)
+                                        IgnorePointer(
+                                          child: CustomPaint(
+                                            painter: FaceInkPainter(
+                                              world,
+                                              camera,
+                                              Set.of(visible),
+                                              pencilInk: pencilInk,
+                                              focus: gridSurface,
+                                              stroke: List.of(stroke),
+                                              cutting: tool == _Tool.scissors,
+                                              spacing: gridSurface == null
+                                                  ? .125
+                                                  : faceSpacing(
+                                                      camera,
+                                                      viewport,
+                                                      gridSurface.frame,
+                                                    ),
+                                            ),
+                                          ),
+                                        ),
+                                      if (world.showGraph.value)
+                                        IgnorePointer(
+                                          child: CustomPaint(
+                                            key: const Key(
+                                              'room-graph-overlay',
+                                            ),
+                                            painter: RoomGraphPainter(
+                                              volumes: world.volumeGraph,
+                                              rooms: world.roomGraph,
+                                              objects: world.objectGraph,
+                                              doorways: world.doorwayGraph,
+                                              camera: camera,
+                                            ),
+                                          ),
+                                        ),
+                                      if (mode == _Mode.build &&
+                                          preview != null)
+                                        RoomPlacementOverlay(
+                                          placement: preview!,
+                                          camera: camera,
+                                          viewport: viewport,
+                                          onAction: _placementAction,
+                                        ),
+                                      RoomFriendOverlay(
+                                        heldFriend:
+                                            _moving?.kind ==
+                                                SelectionKind.friend
+                                            ? _moving!.id
+                                            : null,
+                                        world: world,
+                                        simulation: friendSimulation,
+                                        selection: selection,
+                                        scene: scene,
+                                        camera: camera,
+                                        viewport: viewport,
+                                        properties: mode == _Mode.properties,
+                                        onFriend: _visitFriend,
+                                        onRoster: _friendRoster,
+                                      ),
+                                      if (mode != null)
+                                        RoomFocusReticle(
+                                          events: world.operationEvents,
+                                          focused: globalFocus,
+                                          selectable:
+                                              mode != _Mode.build ||
+                                              (preview?.valid ?? false),
+                                          pointer: globalFocus
+                                              ? operationAt
+                                              : null,
+                                        ),
+                                      if (gridSurface != null)
+                                        Positioned(
+                                          left: 12,
+                                          bottom: 12,
+                                          child: FaceScaleIndicator(
+                                            camera: camera,
+                                            viewport: viewport,
+                                            frame: gridSurface.frame,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      ControlSetSwitcher(
+                        selectedIndex: mode?.index,
+                        onChanged: (index) => _setMode(
+                          index == null ? null : _Mode.values[index],
+                        ),
+                        sets: [
+                          for (final controlMode in _Mode.values)
+                            ControlSet(
+                              label: switch (controlMode) {
+                                _Mode.build => 'Build controls',
+                                _Mode.edit => 'Edit controls',
+                                _Mode.properties => 'Properties',
+                              },
+                              icon: switch (controlMode) {
+                                _Mode.build => Icons.add_box_outlined,
+                                _Mode.edit => Icons.tune,
+                                _Mode.properties => Icons.ads_click,
+                              },
+                              child: controlMode == _Mode.properties
+                                  ? RoomProperties(
+                                      world: world,
+                                      selection: selection,
+                                      onRoster: _friendRoster,
+                                    )
+                                  : controlMode == _Mode.build
+                                  ? RoomCatalog(
+                                      selected: selected,
+                                      stock: world.stock,
+                                      onSelected: _select,
+                                      onBlueprint: _blueprint,
+                                    )
+                                  : Center(
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          RoomToolFilters(
+                                            key: const Key(
+                                              'edit-target-filters',
+                                            ),
+                                            available: tool == _Tool.move
+                                                ? const [
+                                                    SelectionKind.friend,
+                                                    SelectionKind.object,
+                                                  ]
+                                                : const [
+                                                    SelectionKind.room,
+                                                    SelectionKind.object,
+                                                  ],
+                                            enabled: toolFilters,
+                                            onToggle: (kind) => setState(() {
+                                              _cancelMove();
+                                              if (!toolFilters.remove(kind)) {
+                                                toolFilters.add(kind);
+                                              }
+                                              stroke.clear();
+                                              selectedObject = null;
+                                              if (focus != null &&
+                                                  !toolFilters.contains(
+                                                    world
+                                                                    .entities[focus!
+                                                                        .owner]
+                                                                    ?.item
+                                                                    .isRoom ==
+                                                                true ||
+                                                            world
+                                                                    .entities[focus!
+                                                                        .owner]
+                                                                    ?.item ==
+                                                                RoomItem
+                                                                    .partition
+                                                        ? SelectionKind.room
+                                                        : SelectionKind.object,
+                                                  )) {
+                                                focus = null;
+                                              }
+                                              _refresh();
+                                            }),
+                                          ),
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              for (final t in _Tool.values)
+                                                _button(
+                                                  switch (t) {
+                                                    _Tool.pencil => Icons.edit,
+                                                    _Tool.scissors =>
+                                                      Icons.content_cut,
+                                                    _Tool.move =>
+                                                      Icons.open_with,
+                                                    _Tool.trash =>
+                                                      Icons.delete_outline,
+                                                  },
+                                                  t.name,
+                                                  () => setState(() {
+                                                    _cancelMove();
+                                                    if (t == _Tool.move) {
+                                                      _leaveFocus();
+                                                    }
+                                                    tool = t;
+                                                    stroke.clear();
+                                                    selectedObject = null;
+                                                    _refresh();
+                                                  }),
+                                                  active: tool == t,
+                                                ),
+                                            ],
+                                          ),
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              _button(
+                                                Icons.undo,
+                                                'Undo',
+                                                world.canUndo
+                                                    ? () => world.history(false)
+                                                    : null,
+                                              ),
+                                              _button(
+                                                Icons.redo,
+                                                'Redo',
+                                                world.canRedo
+                                                    ? () => world.history(true)
+                                                    : null,
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
           ),
-      ],
+          if (!loading && loadError == null && renderer.preparing)
+            const Positioned.fill(
+              child: AbsorbPointer(child: SceneLoadingView()),
+            ),
+        ],
+      ),
     ),
   );
 }

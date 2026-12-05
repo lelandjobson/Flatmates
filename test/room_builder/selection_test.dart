@@ -5,6 +5,7 @@ import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/friend_widgets.dart';
 import 'package:flatmates/room_builder/selection.dart';
+import 'package:flatmates/room_builder/tool_filters.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/rendering/scene/map_look_camera_controller.dart';
 import 'package:flatmates/screens/room_builder_view.dart';
@@ -230,13 +231,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(overlay.selection.selected, isNull);
         expect(find.byKey(const Key('selection-outline')), findsNothing);
-        final filter = tester.widget<DropdownButton<SelectionKind?>>(
+        final filter = tester.widget<RoomToolFilters>(
           find.byKey(const Key('selection-filter')),
         );
-        expect(filter.items!.map((item) => item.value), [
-          null,
+        expect(filter.available, [
           SelectionKind.friend,
           SelectionKind.object,
+          SelectionKind.room,
         ]);
         await tester.pumpWidget(const SizedBox());
       },
