@@ -264,13 +264,28 @@ class MapLookCameraController extends ChangeNotifier {
     _restartZoomSpring();
   }
 
-  /// Ease the look-at to [target] on the ground plane.
-  void animateLookAt(Vector3 target) {
+  /// Ease to [target], using the ground plane unless [preserveHeight] is set.
+  void animateLookAt(Vector3 target, {bool preserveHeight = false}) {
     _lookAtAnim.stop();
     _lookAtFrom = Vector3.copy(_lookAt);
-    _lookAtTo = Vector3(target.x, 0, target.z);
+    _lookAtTo = Vector3(target.x, preserveHeight ? target.y : 0, target.z);
     _lookAtAnim.forward(from: 0);
   }
+
+  /// Retarget a live subject without restarting its centering animation.
+  /// Once centered, preserve orbit/zoom while following its full 3D position.
+  void followLookAt(Vector3 target) {
+    if (_lookAtAnim.isAnimating) {
+      _lookAtTo = target.clone();
+      return;
+    }
+    if ((_lookAt - target).length2 < 1e-12) return;
+    _lookAt.setFrom(target);
+    _clampLookAt();
+    _applyPose();
+  }
+
+  void stopLookAt() => _lookAtAnim.stop();
 
   void _onLookAtTick() {
     final from = _lookAtFrom;
@@ -279,7 +294,7 @@ class MapLookCameraController extends ChangeNotifier {
     final t = Curves.easeInOut.transform(_lookAtAnim.value);
     _lookAt.setValues(
       from.x + (to.x - from.x) * t,
-      0,
+      from.y + (to.y - from.y) * t,
       from.z + (to.z - from.z) * t,
     );
     _clampLookAt();

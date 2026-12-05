@@ -346,6 +346,16 @@ class ScenePainter extends CustomPainter {
         if (face.gridPositions == null) flushGrid();
         final path = Path()..addPolygon(face.points, true);
 
+        if (face.blobShader case final shader?) {
+          canvas.drawPath(
+            path,
+            Paint()
+              ..shader = shader
+              ..isAntiAlias = false,
+          );
+          drawCalls++;
+          continue;
+        }
         if (face.isWireframe) {
           // Wireframe material: faint fill + colored edge stroke.
           final faintColor = face.color.withOpacity(0.05);
@@ -472,6 +482,17 @@ class ScenePainter extends CustomPainter {
           canvas.transform(face.edgeShadeTransform!.storage);
           face.edgeShade!.paint(canvas, face.opacity);
           canvas.restore();
+          drawCalls++;
+        }
+
+        if (face.selectionGlow > 0) {
+          canvas.drawPath(
+            path,
+            Paint()
+              ..color = Colors.white.withValues(
+                alpha: face.selectionGlow * face.opacity,
+              ),
+          );
           drawCalls++;
         }
 
@@ -674,6 +695,35 @@ class ScenePainter extends CustomPainter {
     required List<_ProjectedNormal> normalsToDraw,
     GridMotif? gridMotif,
   }) {
+    ui.Shader? blobShader;
+    if (mesh.blobShadow case final blob?) {
+      final y = geometry.vertices.isEmpty ? 0.0 : geometry.vertices.first.y;
+      final basis = Matrix4.identity()
+        ..setColumn(0, Vector4(blob.radius.width, 0, 0, 0))
+        ..setColumn(1, Vector4(0, 0, -blob.radius.height, 0))
+        ..setColumn(3, Vector4(blob.center.dx, y, -blob.center.dy, 1));
+      final viewport = Matrix4.identity()
+        ..setEntry(0, 0, size.width / 2)
+        ..setEntry(1, 1, -size.height / 2)
+        ..setEntry(0, 3, size.width / 2)
+        ..setEntry(1, 3, size.height / 2);
+      final softness = math.max(.001, blob.blur);
+      blobShader = ui.Gradient.radial(
+        Offset.zero,
+        1,
+        [
+          for (var i = 0; i <= 8; i++)
+            Colors.black.withValues(
+              alpha:
+                  mesh.material.opacity *
+                  (1 - (i / 8) * (i / 8) * (3 - 2 * i / 8)),
+            ),
+        ],
+        [for (var i = 0; i <= 8; i++) 1 - softness + softness * i / 8],
+        TileMode.clamp,
+        (viewport * viewProjection * basis).storage,
+      );
+    }
     final faces = geometry.faces;
 
     for (var faceIndex = 0; faceIndex < faces.length; faceIndex++) {
@@ -905,8 +955,10 @@ class ScenePainter extends CustomPainter {
         }
         facesToDraw.add(
           _ProjectedFace(
+            blobShader: blobShader,
             pencilShades: pencilShades,
             pencilOpacity: mesh.pencilOpacity,
+            selectionGlow: mesh.selectionGlow,
             edgeShade: edgeShade,
             edgeShadeTransform: edgeShadeTransform,
             appearanceFilter: mesh.appearanceFilter,
@@ -1091,8 +1143,10 @@ Matrix4? _planarTransform(
 
 class _ProjectedFace {
   _ProjectedFace({
+    this.blobShader,
     this.pencilShades = const [],
     this.pencilOpacity = .35,
+    this.selectionGlow = 0,
     this.edgeShade,
     this.edgeShadeTransform,
     this.appearanceFilter,
@@ -1115,9 +1169,11 @@ class _ProjectedFace {
     this.seamless = false,
   });
 
+  final ui.Shader? blobShader;
   final ColorFilter? appearanceFilter;
   final List<(SurfaceEdgeShade, Matrix4)> pencilShades;
   final double pencilOpacity;
+  final double selectionGlow;
   final SurfaceEdgeShade? edgeShade;
   final Matrix4? edgeShadeTransform;
   final SurfaceTexture? texture;

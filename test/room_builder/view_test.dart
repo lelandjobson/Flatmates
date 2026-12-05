@@ -51,7 +51,7 @@ Widget app(RoomBuilderController world) => RepaintBoundary(
   key: const Key('capture'),
   child: MaterialApp(
     theme: ThemeData.dark(useMaterial3: true),
-    home: RoomBuilderView(controller: world),
+    home: RoomBuilderView(controller: world, animateFriends: false),
   ),
 );
 void main() {
@@ -485,7 +485,10 @@ void main() {
     final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
     expect(
       scene.meshes.every(
-        (mesh) => world.entities.containsKey(mesh.id.split('/').first),
+        (mesh) =>
+            mesh.blobShadow != null ||
+            mesh.id.startsWith('@friend/') ||
+            world.entities.containsKey(mesh.id.split('/').first),
       ),
       isTrue,
     );
@@ -518,7 +521,10 @@ void main() {
     );
     expect(
       scene.meshes.every(
-        (mesh) => world.entities.containsKey(mesh.id.split('/').first),
+        (mesh) =>
+            mesh.blobShadow != null ||
+            mesh.id.startsWith('@friend/') ||
+            world.entities.containsKey(mesh.id.split('/').first),
       ),
       isTrue,
     );

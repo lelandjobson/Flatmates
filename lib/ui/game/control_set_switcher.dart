@@ -64,6 +64,23 @@ class _ControlSetSwitcherState extends State<ControlSetSwitcher>
   }
 
   @override
+  void didUpdateWidget(ControlSetSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialIndex != oldWidget.initialIndex &&
+        widget.initialIndex != index) {
+      pending.clear();
+      previous = index;
+      final target = widget.initialIndex;
+      direction =
+          (target - index + widget.sets.length) % widget.sets.length == 1
+          ? 1
+          : -1;
+      index = target;
+      animation.forward(from: 0);
+    }
+  }
+
+  @override
   void dispose() {
     animation.dispose();
     super.dispose();

@@ -350,7 +350,7 @@ void main() {
             .widget<SceneView>(find.byType(SceneView))
             .scene
             .meshes
-            .where((m) => m.id.contains('/floor/'))
+            .where((m) => m.blobShadow == null && m.id.contains('/floor/'))
             .every((m) => m.material.color == roomFloorColor),
         true,
       );

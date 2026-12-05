@@ -44,7 +44,11 @@ void main() {
       ], cut: true);
       expect(
         events
-            .where((e) => e.opcode != OperationOpcode.volumeCreated)
+            .where(
+              (e) =>
+                  e.opcode != OperationOpcode.volumeCreated &&
+                  e.opcode != OperationOpcode.friendCollected,
+            )
             .map((e) => e.opcode),
         [
           OperationOpcode.placementRejected,
@@ -65,7 +69,9 @@ void main() {
     final world = RoomBuilderController(roomSide: 1);
     addTearDown(world.dispose);
     await tester.pumpWidget(
-      MaterialApp(home: RoomBuilderView(controller: world)),
+      MaterialApp(
+        home: RoomBuilderView(controller: world, animateFriends: false),
+      ),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('catalog-door')));

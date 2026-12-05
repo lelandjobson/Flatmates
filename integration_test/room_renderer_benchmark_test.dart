@@ -49,7 +49,9 @@ void main() {
         );
       }
       await tester.pumpWidget(
-        MaterialApp(home: RoomBuilderView(controller: world)),
+        MaterialApp(
+          home: RoomBuilderView(controller: world, animateFriends: false),
+        ),
       );
       await tester.pumpAndSettle();
       final view = tester.widget<SceneView>(find.byType(SceneView));

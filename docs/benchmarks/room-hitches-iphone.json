@@ -1,0 +1,407 @@
+{
+  "date": "2026-12-04",
+  "device": "iPhone 17 Pro (iPhone18,1)",
+  "os": "iOS 27.2.1",
+  "mode": "Flutter profile, native Flutter GPU / flutter_scene 0.24.6",
+  "baseCommit": "915f48f4c7fe3739275330a9083bbc97e32d8f8d",
+  "workingTreeChanges": true,
+  "units": "Milliseconds, except memory bytes and counts",
+  "interpretation": [
+    "UI/raster CPU FrameTiming measurements; not direct GPU execution timing.",
+    "First-use shader work now happens behind the loading screen. Cold entry includes pipeline preparation and has three over-budget raster frames.",
+    "All five post-loading interaction phases stayed within 16.667 ms in this run.",
+    "Following coalesces camera and actor changes: 424 syncs/212 frames before, 213 syncs/212 frames after.",
+    "E2E action durations include test pumps and animation waits; they are not operation latency.",
+    "E2E frame aggregate includes loading and deliberate GC; six over-budget frames across 1112 reported frames are not attributed to individual actions.",
+    "Six build/edit/clear/dispose cycles showed no accumulating leak: RSS returned to its initial level and retained Dart heap decreased. This does not prove absence of leaks under every workload.",
+    "First-use phases passed in an initial run; its memory sampler failed due to desktop DDS loopback. The separate successful six-cycle run uses --no-dds.",
+    "The test runner exits the app; no matching Runner crash report was found."
+  ],
+  "before": [
+    {
+      "phase": "cold_entry",
+      "actionMs": 242.099,
+      "ui": {
+        "samples": 94,
+        "meanMs": 0.48401063829787233,
+        "p95Ms": 0.298,
+        "maxMs": 13.749
+      },
+      "raster": {
+        "samples": 94,
+        "meanMs": 1.4210957446808514,
+        "p95Ms": 1.575,
+        "maxMs": 9.071
+      },
+      "sync": {
+        "samples": 0
+      },
+      "overBudgetFrames": 0
+    },
+    {
+      "phase": "first_navigation",
+      "actionMs": 122.808,
+      "ui": {
+        "samples": 92,
+        "meanMs": 1.4417500000000003,
+        "p95Ms": 9.414,
+        "maxMs": 14.682
+      },
+      "raster": {
+        "samples": 92,
+        "meanMs": 1.493945652173913,
+        "p95Ms": 1.743,
+        "maxMs": 1.816
+      },
+      "sync": {
+        "samples": 16,
+        "meanMs": 0.90875,
+        "p95Ms": 1.787,
+        "maxMs": 1.787
+      },
+      "overBudgetFrames": 0
+    },
+    {
+      "phase": "first_follow",
+      "actionMs": 24.063,
+      "ui": {
+        "samples": 212,
+        "meanMs": 8.495919811320752,
+        "p95Ms": 9.753,
+        "maxMs": 12.886
+      },
+      "raster": {
+        "samples": 212,
+        "meanMs": 0.8088113207547172,
+        "p95Ms": 1.216,
+        "maxMs": 3.065
+      },
+      "sync": {
+        "samples": 424,
+        "meanMs": 0.5632995283018869,
+        "p95Ms": 1.215,
+        "maxMs": 1.462
+      },
+      "overBudgetFrames": 0
+    },
+    {
+      "phase": "sun_shadows_on",
+      "actionMs": 1.55,
+      "ui": {
+        "samples": 91,
+        "meanMs": 11.946142857142858,
+        "p95Ms": 11.529,
+        "maxMs": 276.257
+      },
+      "raster": {
+        "samples": 91,
+        "meanMs": 0.6375164835164834,
+        "p95Ms": 0.764,
+        "maxMs": 1.219
+      },
+      "sync": {
+        "samples": 184,
+        "meanMs": 0.48698913043478265,
+        "p95Ms": 1.144,
+        "maxMs": 2.363
+      },
+      "overBudgetFrames": 1
+    },
+    {
+      "phase": "retro_on",
+      "actionMs": 1.611,
+      "ui": {
+        "samples": 91,
+        "meanMs": 11.523175824175823,
+        "p95Ms": 12.494,
+        "maxMs": 165.285
+      },
+      "raster": {
+        "samples": 91,
+        "meanMs": 0.6323626373626373,
+        "p95Ms": 0.75,
+        "maxMs": 0.764
+      },
+      "sync": {
+        "samples": 184,
+        "meanMs": 0.6668152173913043,
+        "p95Ms": 1.527,
+        "maxMs": 3.33
+      },
+      "overBudgetFrames": 1
+    },
+    {
+      "phase": "modern_again",
+      "actionMs": 3.816,
+      "ui": {
+        "samples": 91,
+        "meanMs": 8.808296703296705,
+        "p95Ms": 10.088,
+        "maxMs": 13.819
+      },
+      "raster": {
+        "samples": 91,
+        "meanMs": 0.718,
+        "p95Ms": 0.786,
+        "maxMs": 0.853
+      },
+      "sync": {
+        "samples": 184,
+        "meanMs": 0.5918641304347826,
+        "p95Ms": 1.216,
+        "maxMs": 1.32
+      },
+      "overBudgetFrames": 0
+    }
+  ],
+  "after": [
+    {
+      "phase": "cold_entry",
+      "actionMs": 1827.732,
+      "ui": {
+        "samples": 104,
+        "meanMs": 0.37258653846153855,
+        "p95Ms": 0.28,
+        "maxMs": 8.922
+      },
+      "raster": {
+        "samples": 104,
+        "meanMs": 2.472826923076923,
+        "p95Ms": 1.546,
+        "maxMs": 58.191
+      },
+      "sync": {
+        "samples": 0
+      },
+      "overBudgetFrames": 3
+    },
+    {
+      "phase": "first_navigation",
+      "actionMs": 123.527,
+      "ui": {
+        "samples": 92,
+        "meanMs": 1.4443152173913045,
+        "p95Ms": 10.021,
+        "maxMs": 14.611
+      },
+      "raster": {
+        "samples": 92,
+        "meanMs": 1.4946630434782613,
+        "p95Ms": 1.719,
+        "maxMs": 1.813
+      },
+      "sync": {
+        "samples": 14,
+        "meanMs": 1.0815714285714286,
+        "p95Ms": 2.102,
+        "maxMs": 2.102
+      },
+      "overBudgetFrames": 0
+    },
+    {
+      "phase": "first_follow",
+      "actionMs": 23.607,
+      "ui": {
+        "samples": 212,
+        "meanMs": 8.316580188679248,
+        "p95Ms": 9.539,
+        "maxMs": 13.143
+      },
+      "raster": {
+        "samples": 212,
+        "meanMs": 0.8393773584905664,
+        "p95Ms": 1.261,
+        "maxMs": 2.976
+      },
+      "sync": {
+        "samples": 213,
+        "meanMs": 1.1462769953051644,
+        "p95Ms": 1.493,
+        "maxMs": 1.737
+      },
+      "overBudgetFrames": 0
+    },
+    {
+      "phase": "sun_shadows_on",
+      "actionMs": 1.338,
+      "ui": {
+        "samples": 91,
+        "meanMs": 9.60396703296703,
+        "p95Ms": 10.514,
+        "maxMs": 11.002
+      },
+      "raster": {
+        "samples": 91,
+        "meanMs": 0.7250879120879118,
+        "p95Ms": 0.8,
+        "maxMs": 1.3
+      },
+      "sync": {
+        "samples": 92,
+        "meanMs": 1.1137608695652172,
+        "p95Ms": 1.446,
+        "maxMs": 2.557
+      },
+      "overBudgetFrames": 0
+    },
+    {
+      "phase": "retro_on",
+      "actionMs": 1.203,
+      "ui": {
+        "samples": 91,
+        "meanMs": 10.455835164835166,
+        "p95Ms": 11.45,
+        "maxMs": 11.938
+      },
+      "raster": {
+        "samples": 91,
+        "meanMs": 0.7506263736263735,
+        "p95Ms": 0.808,
+        "maxMs": 0.825
+      },
+      "sync": {
+        "samples": 92,
+        "meanMs": 1.386663043478261,
+        "p95Ms": 1.694,
+        "maxMs": 3.317
+      },
+      "overBudgetFrames": 0
+    },
+    {
+      "phase": "modern_again",
+      "actionMs": 2.329,
+      "ui": {
+        "samples": 91,
+        "meanMs": 8.505054945054948,
+        "p95Ms": 9.613,
+        "maxMs": 13.467
+      },
+      "raster": {
+        "samples": 91,
+        "meanMs": 0.7630329670329673,
+        "p95Ms": 0.861,
+        "maxMs": 0.899
+      },
+      "sync": {
+        "samples": 92,
+        "meanMs": 1.2314347826086953,
+        "p95Ms": 1.545,
+        "maxMs": 1.643
+      },
+      "overBudgetFrames": 0
+    }
+  ],
+  "e2eActions": [
+    {
+      "cycle": 0,
+      "actionsMs": {
+        "buildFourVolumes": 4551.66,
+        "furniture": 2306.059,
+        "camera": 3801.837,
+        "editAndUndo": 3433.487,
+        "clear": 434.276
+      },
+      "nodesAfterClear": 2
+    },
+    {
+      "cycle": 1,
+      "actionsMs": {
+        "buildFourVolumes": 4568.815,
+        "furniture": 2305.793,
+        "camera": 3801.812,
+        "editAndUndo": 3433.485,
+        "clear": 442.469
+      },
+      "nodesAfterClear": 2
+    },
+    {
+      "cycle": 2,
+      "actionsMs": {
+        "buildFourVolumes": 4569.45,
+        "furniture": 2305.444,
+        "camera": 3810.105,
+        "editAndUndo": 3433.668,
+        "clear": 441.681
+      },
+      "nodesAfterClear": 2
+    },
+    {
+      "cycle": 3,
+      "actionsMs": {
+        "buildFourVolumes": 4552.208,
+        "furniture": 2297.459,
+        "camera": 3810.364,
+        "editAndUndo": 3433.291,
+        "clear": 441.871
+      },
+      "nodesAfterClear": 2
+    },
+    {
+      "cycle": 4,
+      "actionsMs": {
+        "buildFourVolumes": 4544.025,
+        "furniture": 2305.713,
+        "camera": 3810.186,
+        "editAndUndo": 3433.4,
+        "clear": 442.493
+      },
+      "nodesAfterClear": 2
+    },
+    {
+      "cycle": 5,
+      "actionsMs": {
+        "buildFourVolumes": 4569.196,
+        "furniture": 2297.087,
+        "camera": 3801.81,
+        "editAndUndo": 3441.528,
+        "clear": 433.892
+      },
+      "nodesAfterClear": 2
+    }
+  ],
+  "memoryCycles": [
+    {
+      "cycle": 0,
+      "rssBytes": 171704320,
+      "heapBytes": 43789088,
+      "externalBytes": 3344
+    },
+    {
+      "cycle": 1,
+      "rssBytes": 176570368,
+      "heapBytes": 43805744,
+      "externalBytes": 3344
+    },
+    {
+      "cycle": 2,
+      "rssBytes": 176504832,
+      "heapBytes": 31673712,
+      "externalBytes": 1872
+    },
+    {
+      "cycle": 3,
+      "rssBytes": 180404224,
+      "heapBytes": 31700384,
+      "externalBytes": 1872
+    },
+    {
+      "cycle": 4,
+      "rssBytes": 181534720,
+      "heapBytes": 31852768,
+      "externalBytes": 1872
+    },
+    {
+      "cycle": 5,
+      "rssBytes": 171655168,
+      "heapBytes": 31733824,
+      "externalBytes": 1872
+    }
+  ],
+  "e2eFrames": {
+    "count": 1112,
+    "maxUiMs": 16.946,
+    "overBudgetFrames": 6
+  },
+  "command": "flutter drive --profile --no-dds --driver=test_driver/renderer_benchmark.dart --target=integration_test/room_hitch_test.dart -d <device>",
+  "soakRunArguments": "--dart-define=ROOM_HITCH_PHASES=false"
+}

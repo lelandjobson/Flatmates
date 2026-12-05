@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_gpu/gpu.dart' as device;
 import 'package:flutter_scene/scene.dart' as gpu;
 import '../scene/scene.dart';
+import '../mesh.dart';
+import '../scene_loading_view.dart';
 import 'camera_adapter.dart';
 import 'renderer_controller.dart';
 import 'scene_adapter.dart';
@@ -27,6 +29,8 @@ class _GpuSceneViewState extends State<GpuSceneView>
   GpuSceneAdapter? _adapter;
   bool _failed = false, _syncing = false, _dirty = false, _active = true;
   int _slowWindows = 0, _fastWindows = 0;
+  bool _fullSync = true, _queuedSync = false, _ready = false, _warming = false;
+  final _pendingMeshes = <Mesh>{};
   void _quality() {
     final adapter = _adapter;
     if (!_active || _failed || adapter == null) return;
@@ -55,19 +59,38 @@ class _GpuSceneViewState extends State<GpuSceneView>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.scene.addListener(_changed);
+    widget.scene.addListener(_sceneChanged);
     widget.controller.frameTimings.addListener(_quality);
     widget.controller.addListener(_changed);
     unawaited(_initialize());
   }
 
   Future<void> _initialize() async {
+    _fullSync = true;
+    _ready = false;
     try {
+      widget.controller.beginPreparing();
       // Fail before constructing a GPU Scene on unsupported engines/headless tests.
       device.gpuContext.defaultDepthStencilFormat;
-      await gpu.Scene.initializeStaticResources();
+      await Future.wait([
+        gpu.Scene.initializeStaticResources(),
+        ?widget.scene.preparation,
+      ]);
       if (!mounted) return;
       _adapter = GpuSceneAdapter(widget.scene, widget.controller);
+      await _synchronize();
+      if (!mounted || _failed) return;
+      // Let LayoutBuilder provide the real viewport/DPR before warm-up.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || _failed) return;
+      _warming = true;
+      try {
+        await _adapter!.warmUp();
+      } finally {
+        _warming = false;
+      }
+      if (!mounted || _failed) return;
+      _ready = true;
       await _synchronize();
       if (!mounted || _failed) return;
       widget.controller.report(SceneBackend.gpu);
@@ -90,18 +113,42 @@ class _GpuSceneViewState extends State<GpuSceneView>
     });
   }
 
-  void _changed() {
+  void _sceneChanged() {
+    final changes = widget.scene.meshChanges;
+    if (changes == null) {
+      _changed();
+      return;
+    }
+    _pendingMeshes.addAll(changes);
     _dirty = true;
-    if (_active) unawaited(_synchronize());
+    if (_active) _queueSync();
+  }
+
+  void _changed() {
+    _fullSync = true;
+    _dirty = true;
+    if (_active) _queueSync();
+  }
+
+  void _queueSync() {
+    if (_queuedSync) return;
+    _queuedSync = true;
+    scheduleMicrotask(() {
+      _queuedSync = false;
+      if (mounted) unawaited(_synchronize());
+    });
   }
 
   Future<void> _synchronize() async {
-    if (_syncing || _adapter == null || _failed || !_active) return;
+    if (_syncing || _warming || _adapter == null || _failed || !_active) return;
     _syncing = true;
     try {
       do {
         _dirty = false;
-        await _adapter!.sync();
+        final updates = _fullSync ? null : Set<Mesh>.of(_pendingMeshes);
+        _fullSync = false;
+        _pendingMeshes.clear();
+        await _adapter!.sync(changedMeshes: updates);
       } while (mounted && _dirty && !_failed && _active);
       if (mounted && !_failed) setState(() {});
     } catch (error) {
@@ -122,8 +169,8 @@ class _GpuSceneViewState extends State<GpuSceneView>
     }
     if (oldWidget.scene != widget.scene ||
         oldWidget.controller != widget.controller) {
-      oldWidget.scene.removeListener(_changed);
-      widget.scene.addListener(_changed);
+      oldWidget.scene.removeListener(_sceneChanged);
+      widget.scene.addListener(_sceneChanged);
       _adapter?.dispose();
       _adapter = null;
       _failed = false;
@@ -140,7 +187,8 @@ class _GpuSceneViewState extends State<GpuSceneView>
   @override
   Widget build(BuildContext context) {
     final adapter = _adapter, camera = widget.scene.camera;
-    if (_failed || adapter == null || camera == null) return widget.fallback;
+    if (_failed) return widget.fallback;
+    if (adapter == null || camera == null) return const SceneLoadingView();
     return LayoutBuilder(
       builder: (context, constraints) {
         final dpr = View.of(context).devicePixelRatio;
@@ -152,7 +200,8 @@ class _GpuSceneViewState extends State<GpuSceneView>
         }
         adapter.viewport = constraints.biggest;
         adapter.pixelRatio = dpr;
-        adapter.configurePresentation();
+        if (!_warming) adapter.configurePresentation();
+        if (!_ready) return const SceneLoadingView();
         return IgnorePointer(
           child: Stack(
             fit: StackFit.expand,
@@ -162,9 +211,8 @@ class _GpuSceneViewState extends State<GpuSceneView>
                 camera: gpuCamera(camera),
                 autoTick: false,
                 maxFrameRate: 60,
-                warmUp: true,
-                warmUpExtraNodes: adapter.warmUpNodes,
-                loadingBuilder: (context, progress) => widget.fallback,
+                warmUp: false,
+                loadingBuilder: (context, progress) => const SceneLoadingView(),
                 errorBuilder: (context, error, retry) {
                   scheduleMicrotask(() => _fail(error));
                   return widget.fallback;
@@ -187,7 +235,7 @@ class _GpuSceneViewState extends State<GpuSceneView>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.scene.removeListener(_changed);
+    widget.scene.removeListener(_sceneChanged);
     widget.controller.frameTimings.removeListener(_quality);
     widget.controller.removeListener(_changed);
     _adapter?.dispose();

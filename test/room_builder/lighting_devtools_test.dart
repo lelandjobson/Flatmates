@@ -49,26 +49,57 @@ void main() {
       );
       await tester.tap(find.text('Lighting'));
       await tester.pumpAndSettle();
+      expect(renderer.blobShadows.enabled, true);
+      for (final id in ['blur', 'direction', 'offset', 'size']) {
+        final slider = find.byKey(Key('blob-$id'));
+        await tester.scrollUntilVisible(
+          slider,
+          80,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.pumpAndSettle();
+        await tester.drag(slider, const Offset(20, 0));
+        await tester.pumpAndSettle();
+      }
+      expect(renderer.blobShadows.offset, greaterThan(.06));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('shadow-resolution')),
+        80,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shadow-resolution')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('2048').last);
       await tester.pumpAndSettle();
       expect(renderer.shadowResolution, 2048);
       expect(renderer.shadows, isFalse);
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('room-shadows')),
+        -60,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('room-shadows')));
       await tester.pumpAndSettle();
       expect(renderer.shadows, isTrue);
       for (var axis = 0; axis < 3; axis++) {
         final slider = find.byKey(Key('sun-rotation-$axis'));
-        await tester.ensureVisible(slider);
+        await tester.scrollUntilVisible(
+          slider,
+          60,
+          scrollable: find.byType(Scrollable).last,
+        );
         await tester.pumpAndSettle();
         await tester.drag(slider, const Offset(25, 0));
         await tester.pumpAndSettle();
         expect(renderer.sunAngle(axis), greaterThan(0));
       }
-      Scrollable.of(
-        tester.element(find.byKey(const Key('sun-rotation-2'))),
-      ).position.jumpTo(0);
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('shadow-resolution')),
+        -60,
+        scrollable: find.byType(Scrollable).last,
+      );
       await tester.pumpAndSettle();
       renderer.report(SceneBackend.canvas);
       await tester.pumpAndSettle();
@@ -79,6 +110,12 @@ void main() {
             .onPressed,
         isNull,
       );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('room-shadows')),
+        -60,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
       expect(
         tester
             .widget<SwitchListTile>(find.byKey(const Key('room-shadows')))

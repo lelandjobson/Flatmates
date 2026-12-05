@@ -2,6 +2,8 @@
 /// instructions to show a particular widget. Presentation subscribes separately.
 enum OperationOpcode {
   volumeCreated,
+  friendCollected,
+  assignmentRejected,
   placementRejected,
   deletionRejected,
   drawingRejected,

@@ -7,7 +7,9 @@ import 'package:flutter_scene/scene.dart' as gpu;
 import 'package:vector_math/vector_math.dart' as vm;
 import '../../geometry/geometry.dart';
 import '../scene/scene.dart';
+import '../mesh.dart' show Mesh;
 import 'geometry_adapter.dart';
+import 'camera_adapter.dart';
 import 'renderer_controller.dart';
 
 class _Entry {
@@ -80,7 +82,7 @@ class GpuSceneAdapter {
   final gpu.Scene scene = gpu.Scene();
   final _entries = <String, _Entry>{};
   final _textures = <ui.Image, gpu.Texture2D>{};
-  int geometryUploads = 0, textureUploads = 0;
+  int geometryUploads = 0, textureUploads = 0, staticGeometryUploads = 0;
   bool _disposed = false;
   final warmUpNodes = <gpu.Node>[];
 
@@ -110,20 +112,51 @@ class GpuSceneAdapter {
     // Compile the optional surface pipelines during the existing loading phase,
     // rather than hitching on the first Retro preset tap.
     for (final path in [
+      'assets/renderer/paper_shadow.fmat',
       'flutter_scene_generated/retro/paper.fmat',
       'flutter_scene_generated/retro/paper_shadow.fmat',
       'assets/renderer/guide_occluder.fmat',
+      'assets/renderer/blob_shadow.fmat',
     ]) {
       final optional = await gpu.loadFmatMaterial(path);
       if (_disposed) return;
+      optional.doubleSided = true;
       warmUpNodes.add(
         gpu.Node(mesh: gpu.Mesh(triangle, optional))
-          ..shadowCastingMode = gpu.ShadowCastingMode.off,
+          ..shadowCastingMode = path.contains('paper')
+              ? gpu.ShadowCastingMode.doubleSided
+              : gpu.ShadowCastingMode.off,
       );
     }
   }
 
-  Future<void> sync() async {
+  /// Match the sample-count and directional-shadow variants used by both
+  /// normal and retro rendering before allowing interaction with the scene.
+  Future<void> warmUp() async {
+    if (_disposed || source.camera == null) return;
+    await _prepareWarmUp();
+    final antialiasing = scene.antiAliasingMode, shadows = sun.castsShadow;
+    try {
+      sun.castsShadow = true;
+      for (final aa in [gpu.AntiAliasingMode.msaa, gpu.AntiAliasingMode.none]) {
+        if (_disposed) return;
+        scene.antiAliasingMode = aa;
+        await scene.warmUp(
+          [gpu.RenderView(camera: gpuCamera(source.camera!))],
+          includeOffscreen: true,
+          extraNodes: warmUpNodes,
+          sliceBudget: const Duration(milliseconds: 8),
+        );
+      }
+    } finally {
+      if (!_disposed) {
+        sun.castsShadow = shadows;
+        scene.antiAliasingMode = antialiasing;
+      }
+    }
+  }
+
+  Future<void> sync({Set<Mesh>? changedMeshes}) async {
     if (_disposed) return;
     await _prepareWarmUp();
     if (_disposed) return;
@@ -161,9 +194,13 @@ class GpuSceneAdapter {
     sunNode.localTransform = vm.Matrix4.fromList(
       controller.sunRotation.storage,
     );
-    final meshes = [...source.meshes, ...source.gpuOverlays];
+    final meshes =
+        changedMeshes?.toList() ?? [...source.meshes, ...source.gpuOverlays];
     final live = meshes.map((m) => m.id).toSet();
-    for (final id in _entries.keys.where((id) => !live.contains(id)).toList()) {
+    for (final id
+        in changedMeshes != null
+            ? <String>[]
+            : _entries.keys.where((id) => !live.contains(id)).toList()) {
       final removed = _entries.remove(id)!;
       scene.remove(removed.node);
       if (removed.guideNode != null) guideScene?.remove(removed.guideNode!);
@@ -185,6 +222,7 @@ class GpuSceneAdapter {
         mesh.material.strokeEdges,
         mesh.material.wireframe,
         mesh.gpuLineWidth != null,
+        mesh.blobShadow != null,
       );
       var entry = _entries[mesh.id];
       if (entry == null ||
@@ -192,7 +230,11 @@ class GpuSceneAdapter {
           entry.mapping != mapping) {
         final material =
             entry?.material ??
-            await gpu.loadFmatMaterial('assets/renderer/paper.fmat');
+            await gpu.loadFmatMaterial(
+              mesh.blobShadow == null
+                  ? 'assets/renderer/paper.fmat'
+                  : 'assets/renderer/blob_shadow.fmat',
+            );
         if (_disposed) return;
         late gpu.Geometry geometry;
         late int triangles;
@@ -223,6 +265,10 @@ class GpuSceneAdapter {
           triangles = data.triangles;
         }
         geometryUploads++;
+        if (!mesh.id.startsWith('@friend/') &&
+            !mesh.id.startsWith('@blob/friend/')) {
+          staticGeometryUploads++;
+        }
         if (entry != null) {
           scene.remove(entry.node);
           if (entry.guideNode != null) guideScene?.remove(entry.guideNode!);
@@ -270,6 +316,22 @@ class GpuSceneAdapter {
         ..localTransform = vm.Matrix4.fromList(mesh.transformMatrix.storage)
         ..visible = mesh.visible && mesh.material.opacity > 0;
       if (mesh.gpuLineWidth != null) entry.strokes!.width = mesh.gpuLineWidth!;
+      if (mesh.blobShadow case final blob?) {
+        entry.material.parameters
+          ..setVec4(
+            'ellipse',
+            vm.Vector4(
+              blob.center.dx,
+              -blob.center.dy,
+              blob.radius.width,
+              blob.radius.height,
+            ),
+          )
+          ..setFloat('softness', blob.blur)
+          ..setFloat('opacity', mesh.material.opacity);
+        continue; // No lights, shadow casting, textures, or precision-guide copy.
+      }
+
       final receivesShadow =
           controller.shadows &&
           !mesh.gpuUnlit &&
@@ -326,6 +388,7 @@ class GpuSceneAdapter {
         )
         ..setFloat('ambient', source.globalIllumination)
         ..setFloat('unlit', mesh.gpuUnlit ? 1 : 0)
+        ..setFloat('selection_glow', mesh.selectionGlow)
         ..setFloat('highlighted', mesh.highlightColor == null ? 0 : 1);
       for (var i = 0; i < 4; i++) {
         final light = i < source.lights.length ? source.lights[i] : null;
@@ -458,7 +521,9 @@ class GpuSceneAdapter {
     }
     // Flutter GPU resources are native-finalized. Drop strong references as
     // soon as removed nodes/atlas revisions can no longer be submitted.
-    _textures.removeWhere((image, _) => !images.contains(image));
+    if (changedMeshes == null) {
+      _textures.removeWhere((image, _) => !images.contains(image));
+    }
     if (_disposed) return;
     controller.publish(
       GpuRenderStats(
@@ -468,6 +533,8 @@ class GpuSceneAdapter {
           (n, e) => n + e.triangles + (e.edges?.segmentCount ?? 0) * 2,
         ),
         geometryUploads: geometryUploads,
+        staticGeometryUploads: staticGeometryUploads,
+        updatedMeshes: meshes.length,
         textureUploads: textureUploads,
         textures: _textures.length,
         syncMs: watch.elapsedMicroseconds / 1000,

@@ -1,0 +1,93 @@
+{
+  "date": "2026-12-04",
+  "device": "MacBook Pro, Apple M5, 16 GB",
+  "mode": "profile",
+  "flutter": "3.47.8",
+  "fixture": "16 volumes, 48 furniture items, fixed camera, default graph overlay; 60 warm-up and 240 measured pumps",
+  "notes": [
+    "UI/raster CPU timing, not GPU execution time or mobile FPS.",
+    "Navigation now takes the rounded grid point fast path and bounds local wandering searches.",
+    "Graph identities and navigation build counts remain unchanged during animation.",
+    "Final run includes dynamic occupant wall reveals at 10 Hz; recording was off."
+  ],
+  "runs": [
+    {
+      "friends": 1,
+      "volumes": 16,
+      "meshes": 82,
+      "ui": {
+        "samples": 245,
+        "meanMs": 0.8355551020408163,
+        "p95Ms": 0.987,
+        "maxMs": 1.761
+      },
+      "raster": {
+        "samples": 245,
+        "meanMs": 0.46942448979591855,
+        "p95Ms": 0.514,
+        "maxMs": 1.199
+      },
+      "sync": {
+        "samples": 241,
+        "meanMs": 0.021049792531120298,
+        "p95Ms": 0.066,
+        "maxMs": 0.086
+      },
+      "maximumUpdatedMeshes": 2,
+      "staticUploadsDuringAnimation": 0,
+      "overBudgetFrames": 0
+    },
+    {
+      "friends": 8,
+      "volumes": 16,
+      "meshes": 96,
+      "ui": {
+        "samples": 247,
+        "meanMs": 3.387955465587047,
+        "p95Ms": 4.678,
+        "maxMs": 5.119
+      },
+      "raster": {
+        "samples": 247,
+        "meanMs": 1.4209433198380568,
+        "p95Ms": 1.777,
+        "maxMs": 2.526
+      },
+      "sync": {
+        "samples": 241,
+        "meanMs": 0.19105394190871358,
+        "p95Ms": 0.339,
+        "maxMs": 0.476
+      },
+      "maximumUpdatedMeshes": 16,
+      "staticUploadsDuringAnimation": 0,
+      "overBudgetFrames": 0
+    },
+    {
+      "friends": 32,
+      "volumes": 16,
+      "meshes": 144,
+      "ui": {
+        "samples": 247,
+        "meanMs": 3.45422672064777,
+        "p95Ms": 6.365,
+        "maxMs": 7.322
+      },
+      "raster": {
+        "samples": 247,
+        "meanMs": 0.9504817813765181,
+        "p95Ms": 1.489,
+        "maxMs": 3.138
+      },
+      "sync": {
+        "samples": 241,
+        "meanMs": 0.35015352697095453,
+        "p95Ms": 0.745,
+        "maxMs": 1.091
+      },
+      "maximumUpdatedMeshes": 64,
+      "staticUploadsDuringAnimation": 0,
+      "overBudgetFrames": 0
+    }
+  ]
+}

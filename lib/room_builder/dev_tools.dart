@@ -3,6 +3,7 @@ import '../rendering/gpu/renderer_controller.dart';
 import 'package:flutter/material.dart';
 import 'controller.dart';
 import 'model.dart';
+import 'demos.dart';
 
 /// Shares Protoplane's 75% control scale, material shell and scrollable tabs.
 class RoomBuilderDevTools extends StatelessWidget {
@@ -12,10 +13,16 @@ class RoomBuilderDevTools extends StatelessWidget {
     this.renderer,
     required this.onClose,
     required this.onClear,
+    this.onLoadDemo,
+    this.onReturnToWorld,
+    this.demo,
   });
   final RoomBuilderController world;
   final SceneRendererController? renderer;
   final VoidCallback onClose, onClear;
+  final ValueChanged<RoomDemo>? onLoadDemo;
+  final VoidCallback? onReturnToWorld;
+  final RoomDemo? demo;
 
   Widget _stat(String label, String value) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
@@ -187,6 +194,70 @@ class RoomBuilderDevTools extends StatelessWidget {
     ]);
   }
 
+  List<Widget> _blobControls(SceneRendererController control) {
+    final b = control.blobShadows;
+    Widget slider(
+      String name,
+      String value,
+      double current,
+      double min,
+      double max,
+      ValueChanged<double> change,
+    ) => _slider(
+      name,
+      value,
+      Slider(
+        key: Key('blob-${name.toLowerCase()}'),
+        value: current,
+        min: min,
+        max: max,
+        onChanged: b.enabled ? change : null,
+      ),
+    );
+    return [
+      SwitchListTile(
+        key: const Key('blob-shadows'),
+        dense: true,
+        title: const Text('Blob shadows'),
+        value: b.enabled,
+        onChanged: (v) => control.updateBlobShadows(b.copyWith(enabled: v)),
+      ),
+      slider(
+        'Blur',
+        '${(b.blur * 100).round()}%',
+        b.blur,
+        0,
+        1,
+        (v) => control.updateBlobShadows(b.copyWith(blur: v)),
+      ),
+      slider(
+        'Direction',
+        '${b.direction.round()}°',
+        b.direction,
+        -180,
+        180,
+        (v) => control.updateBlobShadows(b.copyWith(direction: v)),
+      ),
+      slider(
+        'Offset',
+        '${b.offset.toStringAsFixed(2)} u',
+        b.offset,
+        0,
+        1,
+        (v) => control.updateBlobShadows(b.copyWith(offset: v)),
+      ),
+      slider(
+        'Size',
+        '${b.size.toStringAsFixed(2)}×',
+        b.size,
+        .5,
+        3,
+        (v) => control.updateBlobShadows(b.copyWith(size: v)),
+      ),
+      const Divider(),
+    ];
+  }
+
   // DropdownButton pushes a Navigator route underneath this panel's custom
   // OverlayEntry. Anchored menus paint above their owning entry instead.
   Widget _choice<T>({
@@ -270,6 +341,41 @@ class RoomBuilderDevTools extends StatelessWidget {
                       builder: (context, _) => TabBarView(
                         children: [
                           _list([
+                            if (onLoadDemo != null)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                child: MenuAnchor(
+                                  useRootOverlay: true,
+                                  consumeOutsideTap: true,
+                                  menuChildren: [
+                                    for (final option in RoomDemo.values)
+                                      MenuItemButton(
+                                        key: Key('load-demo-${option.name}'),
+                                        onPressed: () => onLoadDemo!(option),
+                                        child: Text(option.label),
+                                      ),
+                                  ],
+                                  builder: (context, menu, _) =>
+                                      TextButton.icon(
+                                        key: const Key('load-demo'),
+                                        onPressed: () => menu.isOpen
+                                            ? menu.close()
+                                            : menu.open(),
+                                        icon: const Icon(Icons.arrow_drop_down),
+                                        label: const Text('Load demo'),
+                                      ),
+                                ),
+                              ),
+                            if (demo != null) _stat('Demo', demo!.label),
+                            if (onReturnToWorld != null)
+                              TextButton.icon(
+                                key: const Key('return-to-world'),
+                                onPressed: onReturnToWorld,
+                                icon: const Icon(Icons.arrow_back, size: 18),
+                                label: const Text('Return to world'),
+                              ),
                             Align(
                               alignment: Alignment.centerLeft,
                               child: Padding(
@@ -354,6 +460,7 @@ class RoomBuilderDevTools extends StatelessWidget {
                           ]),
                           if (renderer case final control?) ...[
                             _list([
+                              ..._blobControls(control),
                               SwitchListTile(
                                 dense: true,
                                 key: const Key('room-shadows'),

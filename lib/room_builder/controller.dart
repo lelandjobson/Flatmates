@@ -9,6 +9,8 @@ import '../pipeline/model.dart' show PipelineDefinition;
 import '../protoplane/room_geometry.dart';
 import 'model.dart';
 import 'graphs.dart';
+import 'friends.dart';
+import 'friend_navigation.dart';
 export 'graphs.dart';
 
 class RoomBuilderController extends ChangeNotifier {
@@ -17,6 +19,7 @@ class RoomBuilderController extends ChangeNotifier {
     final rng = random ?? math.Random();
     preset = {for (final item in RoomItem.values) item: 5 + rng.nextInt(6)};
     stock = Map.of(preset);
+    _discoverFriends();
   }
   final _operationEvents = StreamController<OperationEvent>.broadcast(
     sync: true,
@@ -45,6 +48,169 @@ class RoomBuilderController extends ChangeNotifier {
   final Map<String, PipelineDefinition> drafts = {};
   final List<Map<String, dynamic>> _undo = [], _redo = [];
   int level = 1, _serial = 0;
+  final Map<String, RoomFriend> friends = {};
+  final _friendNavigation = <String, (List<Object>, FriendNavigation)>{};
+  int navigationBuilds = 0;
+  String? friendRoom(RoomFriend friend) =>
+      roomGraph.roomOfVolume[friend.homeVolume];
+
+  FriendNavigation navigationFor(String roomId) {
+    final room = roomGraph.rooms[roomId];
+    if (room == null) return FriendNavigation([], []);
+    final items = objectGraph.nodes.values
+        .where(
+          (n) =>
+              n.rooms.contains(roomId) &&
+              !n.entity.item.isOpening &&
+              n.bottom < .25,
+        )
+        .toList();
+    final signature = <Object>[
+      for (final id in room.volumes) entities[id]!,
+      for (final item in items) item.entity,
+      for (final mark in marks)
+        if (mark.cut && room.volumes.contains(mark.room)) mark,
+    ];
+    final old = _friendNavigation[roomId];
+    if (old != null && listEquals(old.$1, signature)) return old.$2;
+    final floors = [
+      for (final id in room.volumes) ...?surface(id, 'floor')?.regions,
+    ];
+    final obstacles = <Region>[];
+    for (final node in items) {
+      if (node.entity.item == RoomItem.partition) {
+        final e = node.entity;
+        final a3 = e.frame.point(Offset.zero),
+            b3 = e.frame.point(Offset(e.object.region.bounds.width, 0));
+        final a = Offset(a3.x, -a3.z), b = Offset(b3.x, -b3.z), v = b - a;
+        final n = Offset(-v.dy, v.dx) / v.distance * .005;
+        obstacles.add(Region([a + n, b + n, b - n, a - n]));
+      } else {
+        obstacles.add(node.footprint);
+      }
+    }
+    final nav = FriendNavigation(floors, obstacles);
+    _friendNavigation[roomId] = (signature, nav);
+    navigationBuilds++;
+    return nav;
+  }
+
+  bool friendSpaceFree(Offset p, String except) => friends.values.every(
+    (f) =>
+        f.id == except ||
+        !f.collected ||
+        f.homeVolume == null ||
+        (f.position - p).distance >= friendClearance * 2,
+  );
+
+  String? assignFriend(String id, String roomId) {
+    final friend = friends[id], room = roomGraph.rooms[roomId];
+    if (friend == null || !friend.collected || room == null) {
+      return _reject(
+        OperationOpcode.assignmentRejected,
+        'Choose a collected friend and room',
+      );
+    }
+    final cell = navigationFor(
+      roomId,
+    ).nearest(friend.position, available: (p) => friendSpaceFree(p, id));
+    if (cell == null) {
+      return _reject(OperationOpcode.assignmentRejected, 'No free floor space');
+    }
+    _change(() {
+      friend.position = FriendNavigation.at(cell);
+      friend.homeVolume = room.volumes.firstWhere(
+        (v) => entities[v]!.object.region.contains(friend.position),
+        orElse: () => room.volumes.first,
+      );
+    }, geometryChanged: false);
+    return null;
+  }
+
+  void _discoverFriends() {
+    for (var earned = 1; earned <= level; earned++) {
+      final id = 'friend-$earned';
+      if (friends.containsKey(id)) continue;
+      var point = Offset(roomSide / 2, roomSide * math.sqrt(3) / 6);
+      if (earned > 1 && volumes.isNotEmpty) {
+        final candidates = [
+          ..._candidates(RoomItem.square),
+          ..._candidates(RoomItem.triangle),
+        ].where((r) => !_overlapsRoom(r)).toList();
+        candidates.sort(
+          (a, b) => a.bounds.center.dx != b.bounds.center.dx
+              ? a.bounds.center.dx.compareTo(b.bounds.center.dx)
+              : a.bounds.center.dy.compareTo(b.bounds.center.dy),
+        );
+        final available = candidates
+            .map(
+              (r) =>
+                  r.outer.reduce((a, b) => a + b) / r.outer.length.toDouble(),
+            )
+            .where(
+              (p) =>
+                  friends.values.every((f) => (f.discovery - p).distance > .3),
+            )
+            .toList();
+        if (available.isEmpty) continue;
+        point = available[(earned * 7) % available.length];
+      }
+      friends[id] = RoomFriend(
+        id: id,
+        kind: (earned - 1) % 3,
+        level: earned,
+        discovery: point,
+      );
+    }
+  }
+
+  void _reconcileFriends({RoomEntity? capture}) {
+    _friendNavigation.removeWhere((id, _) => !roomGraph.rooms.containsKey(id));
+    for (final friend in friends.values) {
+      if (!friend.collected &&
+          capture != null &&
+          capture.object.region.contains(friend.position)) {
+        friend.collected = true;
+        friend.homeVolume = capture.id;
+        _operationEvents.add(
+          OperationEvent(OperationOpcode.friendCollected, entityId: friend.id),
+        );
+      }
+      if (!friend.collected || friend.homeVolume == null) continue;
+      // A split follows the component containing the actual occupant.
+      final oldRoom = friendRoom(friend);
+      final at = volumes
+          .where((v) => v.object.region.contains(friend.position))
+          .firstOrNull;
+      if (at != null &&
+          (oldRoom == null || roomGraph.roomOfVolume[at.id] != oldRoom)) {
+        friend.homeVolume = at.id;
+      }
+      final roomId = friendRoom(friend);
+      if (roomId == null) {
+        friend.homeVolume = null;
+        continue;
+      }
+      final nav = navigationFor(roomId);
+      if (!nav.safe(friend.position) ||
+          !friendSpaceFree(friend.position, friend.id)) {
+        final cell = nav.nearest(
+          friend.position,
+          available: (p) => friendSpaceFree(p, friend.id),
+        );
+        if (cell == null) {
+          friend.homeVolume = null;
+          continue;
+        }
+        friend.position = FriendNavigation.at(cell);
+      }
+      final home = roomGraph.rooms[roomId]!.volumes
+          .where((id) => entities[id]!.object.region.contains(friend.position))
+          .firstOrNull;
+      if (home != null) friend.homeVolume = home;
+    }
+    _discoverFriends();
+  }
 
   /// Maximum ground-plane distance from the reticle to a snapped room center.
   /// The default reaches 0.85 world units, independently of room size.
@@ -678,6 +844,7 @@ class RoomBuilderController extends ChangeNotifier {
         final b = bounds, span = math.max(b.width, b.height) / roomSide;
         level = math.max(level, 1 + ((span - 1 - geometryEpsilon) / 2).ceil());
       },
+      captureVolume: fresh.entity!.item.isRoom ? fresh.entity : null,
       volumesChanged: fresh.entity!.item.isRoom,
       partitionsChanged: fresh.entity!.item == RoomItem.partition,
     );
@@ -814,6 +981,8 @@ class RoomBuilderController extends ChangeNotifier {
       marks.clear();
       stock = Map.of(preset);
       level = 1;
+      friends.clear();
+      _friendNavigation.clear();
     },
     volumesChanged: true,
     partitionsChanged: true,
@@ -828,6 +997,7 @@ class RoomBuilderController extends ChangeNotifier {
     bool volumesChanged = false,
     bool partitionsChanged = false,
     bool geometryChanged = true,
+    RoomEntity? captureVolume,
   }) {
     _undo.add(_worldJson());
     if (_undo.length > 100) _undo.removeAt(0);
@@ -843,6 +1013,9 @@ class RoomBuilderController extends ChangeNotifier {
     }
     if (volumesChanged) _volumeGraph = null;
     if (volumesChanged || partitionsChanged) _roomGraph = null;
+    if (geometryChanged || volumesChanged || partitionsChanged) {
+      _reconcileFriends(capture: captureVolume);
+    }
     notifyListeners();
   }
 
@@ -853,6 +1026,7 @@ class RoomBuilderController extends ChangeNotifier {
     final oldLevel = level;
     _restoreWorld(from.removeLast());
     if (entities.isNotEmpty) level = math.max(level, oldLevel);
+    _reconcileFriends();
     notifyListeners();
   }
 
@@ -862,9 +1036,10 @@ class RoomBuilderController extends ChangeNotifier {
     'stock': stock.map((k, v) => MapEntry(k.name, v)),
     'serial': _serial,
     'level': level,
+    'friends': friends.values.map((f) => f.toJson()).toList(),
   };
   Map<String, dynamic> toJson() => {
-    'version': 2,
+    'version': 3,
     'roomSide': roomSide,
     ..._worldJson(),
     'preset': preset.map((k, v) => MapEntry(k.name, v)),
@@ -895,6 +1070,15 @@ class RoomBuilderController extends ChangeNotifier {
     };
     _serial = j['serial'];
     level = j['level'];
+    friends.clear();
+    for (final raw in (j['friends'] as List? ?? [])) {
+      final f = RoomFriend.fromJson(Map<String, dynamic>.from(raw));
+      if (friends.containsKey(f.id)) {
+        throw const FormatException('Duplicate friend');
+      }
+      friends[f.id] = f;
+    }
+    _friendNavigation.clear();
   }
 
   /// Version 1 used one-unit rooms. Grow the connected footprint and its
@@ -968,8 +1152,11 @@ class RoomBuilderController extends ChangeNotifier {
     _roomCandidates.clear();
   }
 
-  factory RoomBuilderController.fromJson(Map<String, dynamic> j) {
-    if (j['version'] != 1 && j['version'] != 2) {
+  factory RoomBuilderController.fromJson(
+    Map<String, dynamic> j, {
+    bool expandedDemoInventory = false,
+  }) {
+    if (j['version'] != 1 && j['version'] != 2 && j['version'] != 3) {
       throw const FormatException('Unsupported room world');
     }
     final side = j['version'] == 1
@@ -990,7 +1177,7 @@ class RoomBuilderController extends ChangeNotifier {
     for (final item in RoomItem.values) {
       final count = c.entities.values.where((e) => e.item == item).length;
       if (c.preset[item]! < 5 ||
-          c.preset[item]! > 10 ||
+          (!expandedDemoInventory && c.preset[item]! > 10) ||
           c.stock[item]! < 0 ||
           c.stock[item]! + count != c.preset[item]) {
         throw const FormatException('Invalid room inventory');
@@ -1005,6 +1192,14 @@ class RoomBuilderController extends ChangeNotifier {
     (j['drafts'] as Map).forEach(
       (k, v) => c.drafts[k] = PipelineDefinition.fromJson(v),
     );
+    c._discoverFriends();
+    if (j['version'] != 3 && c.volumes.isNotEmpty) {
+      final f = c.friends['friend-1']!;
+      f.collected = true;
+      f.homeVolume = c.volumes.first.id;
+      f.position = c.volumes.first.object.region.bounds.center;
+    }
+    c._reconcileFriends();
     return c;
   }
   String encode() => jsonEncode(toJson());

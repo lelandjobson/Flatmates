@@ -4,6 +4,7 @@ import 'package:vector_math/vector_math_64.dart';
 import '../geometry/geometry.dart';
 import '../geometry/transformable.dart';
 import 'ground_occlusion.dart';
+import 'blob_shadow.dart';
 import 'world_crop_box.dart';
 import 'scene/planar_texture.dart';
 import 'scene/surface_texture.dart';
@@ -57,6 +58,11 @@ class Mesh extends Transformable {
 
   /// Preview geometry can receive lighting without casting into the world.
   bool castsShadow;
+
+  /// Presentation-only white selection glow, independent of material/opacity.
+  double selectionGlow = 0;
+
+  BlobShadow? blobShadow;
 
   /// GPU-only annotation segments: two-index faces, with camera-facing width.
   /// Updating width changes shader state without uploading endpoints again.

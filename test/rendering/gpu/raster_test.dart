@@ -128,6 +128,33 @@ void main() {
         final center = (96 * 192 + 96) * 4;
         expect(opaque[center], greaterThan(opaque[center + 2] + 80));
         final stableUploads = controller.stats.value.geometryUploads;
+        // Selection is material-only, including shadowed and retro variants.
+        for (final shadows in [false, true]) {
+          controller.setShadows(shadows);
+          for (final retro in [false, true]) {
+            controller.updateRetro(
+              retro ? RetroRenderSettings.preset : const RetroRenderSettings(),
+            );
+            front.selectionGlow = 1;
+            source.markMeshesChanged({front});
+            final white = await render('selection-$shadows-$retro');
+            for (var channel = 0; channel < 3; channel++) {
+              expect(white[center + channel], greaterThanOrEqualTo(250));
+            }
+            front.selectionGlow = .5;
+            source.markMeshesChanged({front});
+            final half = await render('selection-half-$shadows-$retro');
+            expect(half[center + 2], lessThan(white[center + 2]));
+            front.selectionGlow = 0;
+            source.markMeshesChanged({front});
+            final restored = await render('selection-restored-$shadows-$retro');
+            expect(restored[center + 2], lessThan(half[center + 2]));
+            expect(controller.stats.value.geometryUploads, stableUploads);
+          }
+        }
+        controller.setShadows(false);
+        controller.updateRetro(const RetroRenderSettings());
+
         front.material = const MaterialModel(
           color: Colors.red,
           opacity: .5,
@@ -456,6 +483,66 @@ void main() {
         await render('retro-guides-removed');
         expect(adapter.guideScene, isNull);
         controller.resetRetro();
+        controller.setShadows(false);
+        source.camera = Camera(
+          name: 'blob',
+          position: Vector3(0, 5, 0),
+          target: Vector3.zero(),
+          up: Vector3(0, 0, -1),
+          projection: ProjectionType.orthographic,
+          orthographicScale: 1.5,
+        );
+        final receiver = crossed('blob-floor', Colors.white, 0)
+          ..rotation.x = -1.5707963267948966;
+        final blob =
+            Mesh(
+                id: '@blob/fixture',
+                name: 'Blob',
+                geometry: receiver.geometry,
+                rotation: receiver.rotation.clone(),
+                position: Vector3(0, .002, 0),
+                gpuUnlit: true,
+                castsShadow: false,
+                material: const MaterialModel(
+                  color: Colors.black,
+                  opacity: .38,
+                  strokeEdges: false,
+                  doubleSided: true,
+                ),
+              )
+              ..blobShadow = const BlobShadow(
+                center: Offset.zero,
+                radius: Size(.65, .65),
+                blur: .8,
+              );
+        source.setMeshes([receiver]);
+        final noBlob = await render('blob-off');
+        source.setMeshes([receiver, blob]);
+        final softBlob = await render('blob-on');
+        expect(softBlob[center], lessThan(noBlob[center] - 20));
+        expect(softBlob[center], greaterThan(100));
+        final rim = (96 * 192 + 131) * 4;
+        expect(softBlob[rim], greaterThan(softBlob[center]));
+        final outside = (96 * 192 + 149) * 4;
+        expect(softBlob[outside], noBlob[outside]);
+        final blobUploads = controller.stats.value.geometryUploads;
+        blob.blobShadow = const BlobShadow(
+          center: Offset(.6, 0),
+          radius: Size(.65, .65),
+          blur: .8,
+        );
+        source.markMeshesChanged({blob});
+        final movedBlob = await render('blob-moved');
+        expect(movedBlob[center], greaterThan(softBlob[center]));
+        expect(controller.stats.value.geometryUploads, blobUploads);
+        // Foreground geometry must occlude the translucent shadow.
+        final occluder = crossed('blob-occluder', Colors.red, 0)
+          ..rotation.x = -1.5707963267948966
+          ..position.y = .1;
+        source.setMeshes([receiver, blob, occluder]);
+        final blockedBlob = await render('blob-occluded');
+        source.setMeshes([receiver, occluder]);
+        expect(await render('blob-occluded-off'), blockedBlob);
         source.clearMeshes();
         await adapter.sync();
         expect(controller.stats.value.nodes, 0);

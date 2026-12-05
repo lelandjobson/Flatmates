@@ -27,7 +27,9 @@ void main() {
         isNull,
       );
       await tester.pumpWidget(
-        MaterialApp(home: RoomBuilderView(controller: world)),
+        MaterialApp(
+          home: RoomBuilderView(controller: world, animateFriends: false),
+        ),
       );
       await tester.pumpAndSettle();
       final view = tester.widget<SceneView>(find.byType(SceneView));
@@ -162,7 +164,7 @@ void main() {
           key: capture,
           child: MaterialApp(
             theme: ThemeData.dark(),
-            home: RoomBuilderView(controller: world),
+            home: RoomBuilderView(controller: world, animateFriends: false),
           ),
         ),
       );
@@ -448,7 +450,7 @@ void main() {
       );
       expect(control.failure, isNull);
       await captureImage('room-partition-gpu');
-      await tester.tap(find.byTooltip('Next controls'));
+      await tester.tap(find.byTooltip('Previous controls'));
       await tester.pumpAndSettle();
       control.resetRetro();
       world.wallFadeDistance.value = 0;

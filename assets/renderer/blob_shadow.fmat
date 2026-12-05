@@ -1,0 +1,21 @@
+material {
+  name: "FlatmatesBlobShadow",
+  shading_model: unlit,
+  blending: alpha,
+  culling: none,
+  parameters: [
+    { type: vec4, name: ellipse, default: [0, 0, 1, 1] },
+    { type: float, name: softness, default: 0.7 },
+    { type: float, name: opacity, default: 0.38 },
+  ],
+}
+fragment {
+  void Surface(inout MaterialInputs material) {
+    vec2 p = GetWorldPosition().xz;
+    float r = length((p - material_params.ellipse.xy) / material_params.ellipse.zw);
+    if (r >= 1.0) discard;
+    float alpha = material_params.opacity * (1.0 - smoothstep(1.0 - max(0.001, material_params.softness), 1.0, r));
+    material.base_color = vec4(vec3(0.0), alpha);
+    PrepareMaterial(material);
+  }
+}

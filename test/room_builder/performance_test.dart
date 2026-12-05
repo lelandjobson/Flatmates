@@ -39,7 +39,9 @@ void main() {
     final world = RoomBuilderController(roomSide: 1);
     addTearDown(world.dispose);
     await tester.pumpWidget(
-      MaterialApp(home: RoomBuilderView(controller: world)),
+      MaterialApp(
+        home: RoomBuilderView(controller: world, animateFriends: false),
+      ),
     );
     await tester.pumpAndSettle();
     final clock = tester.binding.clock;
@@ -106,7 +108,9 @@ void main() {
         if (i >= 5) surfaceSamples.add(watch.elapsedMicroseconds);
       }
       await tester.pumpWidget(
-        MaterialApp(home: RoomBuilderView(controller: world)),
+        MaterialApp(
+          home: RoomBuilderView(controller: world, animateFriends: false),
+        ),
       );
       await tester.pumpAndSettle();
       final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;

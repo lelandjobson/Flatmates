@@ -14,8 +14,8 @@ operation briefly pulses the cursor red instead of showing a bottom alert.
 Edit feedback appears at the attempted action; reduced motion uses a static
 red flash. The embedded blueprint workspace follows the same behavior.
 Drag to pan after placing the first room; pinch or scroll to zoom. Upper corners
-rotate the isometric camera. Arrows beside the bottom menu cycle through Build
-and Edit with directional sliding transitions, preserving each set's selection
+rotate the isometric camera. Arrows beside the bottom menu cycle through Build,
+Edit, and Properties with directional sliding transitions, preserving each set's selection
 and scroll position. The bottom-center icon identifies the active set. The
 `devtools` button below the upper-left rotation control opens World and Inventory
 tabs; Clear World lives there and restores the original inventory preset.
@@ -94,7 +94,7 @@ Rooms stay flat for this iteration. Columns, desks, chairs and beds attach to
 floors; pillows also attach to furniture tops. Doors and windows attach to exterior
 walls on any room. While placing either, walls stay opaque so the support remains
 visible. Otherwise zoom cutaways require an intact wall to obstruct the floor
-point under the reticle or furniture inside the room. Aiming outside an empty
+point under the reticle, furniture, or housed friends inside the room. Aiming outside an empty
 room does not hide walls. Rays through existing openings do not count as
 obstructions, and back walls stay solid. Orthographic visibility uses parallel
 view rays and actual face normals, including diagonal triangle walls. Existing
@@ -192,7 +192,7 @@ Furniture and architecture keep their size and are re-anchored on their resized
 supports; nested supports such as pillows on beds move with their parent.
 Graph IDs, stock, inventory presets, drafts and unlocked levels are preserved.
 The original file is retained as `world.v1.json` before the next atomic save.
-Version 2 reloads and undo/redo never apply the migration again.
+Version 2 and 3 reloads and undo/redo never apply the size migration again.
 
 Unit-coordinate fixtures explicitly use one-unit worlds; room-size tests cover
 the default enlarged footprint, all square/triangle attachment combinations,
@@ -242,3 +242,191 @@ Volume-edge matching, floor membership lookup, object candidates, and partition 
 Devtools → World has independent **Room colors** and **Graph display** switches, both on by default and session-only. Amber links show volume adjacency; coral dashed links mark partition barriers; teal links show nearby objects; faint dotted lines show support relationships. The overlay is diagnostic, visible through geometry, and never intercepts gestures. Devtools distinguishes volume count from logical room count.
 
 A host widget-test debug run with 256 volumes and 512 objects tested 494 proximity candidates instead of 130,816 all-pairs combinations, rebuilding all three graphs in approximately 22.5 ms. This is an edit-time CPU measurement, not a mobile frame-rate claim. See `docs/benchmarks/room-graphs-host.json` for that run.
+
+
+### Collectible friends and Properties
+
+The third control set, **Properties**, hovers the friend or object under the
+center reticle. Hover turns its mesh white immediately, fading back over 200 ms
+on departure; it does not show an outline or object controls. Tapping selects
+that target, restores its material, shows a white projected bounding rectangle,
+and opens its properties in the bottom tool area. Selection stays pinned until
+released or replaced. The camera eases to the selected object's full 3D center;
+moving friends remain centered, including their animated height. Zoom and orbit
+retain tracking. Panning, the close button, or leaving Properties releases it.
+
+Following uses cached bounds and camera/projection updates, retaining scene
+meshes and geometry. Ordinary picking excludes volumes and logical rooms; the
+filter offers All, Friends, and Objects. **Assign** pauses following and targets
+logical rooms while preserving the selected friend. Tapping confirms the room
+under the reticle and moves the friend to its nearest free safe location.
+Cancel preserves its assignment; either completion or cancel resumes following.
+
+The roster includes discovered, collected, and unassigned friends. Tapping a
+roster entry or an offscreen waypoint pans to it without changing camera angle
+or zoom; an unassigned collected friend enters room assignment directly.
+Touch targets are at least 44 logical pixels.
+
+Cubeboy begins inside both possible starting-volume footprints. Committing a
+volume over a wild friend's saved position collects it; previews do not. Each
+new world expansion level reveals one frontier encounter, cycling the existing
+Cubeboy, Frogman, and Conico characters. Encounter IDs are unique per earned
+level and discovery positions persist. These use the existing prefab geometry,
+eye expressions, facing behavior, hop style, and thought system. Small rounded
+white emoji bubbles and edge waypoints expose their current state.
+
+Friends belong to this saved world. Clear resets them to the initial encounter;
+undo/redo restores collection and assignment alongside the world command.
+Partition changes preserve the room containing each friend's actual position.
+An unsafe position is relocated within that room; if no safe position remains,
+the collected friend becomes unassigned and stays available through the roster.
+Several friends can share a room. Version 3 saves include their identities,
+discoveries, positions, and home-volume anchors. Version 1/2 worlds migrate on
+load, receiving a starting occupant and encounters for earned levels. The store
+keeps the pre-migration file as `world.v1.json` or `world.v2.json`. Simulation
+positions save every five seconds while moving and on lifecycle suspension;
+ephemeral facial animation and thoughts are not saved.
+
+`FriendNavigation` builds a cached 0.075-unit grid over the intact floor union
+of each logical room, removing internal volume seams while preserving holes.
+A 0.10-unit body radius uses 0.12-unit clearance from floor boundaries,
+partitions, and furniture. Segment clearance checks prevent diagonal corner
+cutting. Connected components and grid routes are cached; room edits invalidate
+only affected navigation snapshots. Pencil strokes and assignment reuse them.
+This iteration conservatively reserves furniture footprints, including space
+under desks, and keeps agents within their assigned logical room.
+
+`RoomFriendSimulation` runs at 30 fixed steps per second with interpolated
+render poses, bounded catch-up, spatial neighbor buckets, and swept movement
+reservations. Blocked agents wait and choose another route. Destination search examines only
+a local 0.6-unit neighborhood and caps route exploration at 512 visited cells;
+agents already at safe grid points use a constant-time nearest-cell lookup. It pauses while the
+app is inactive and behind the blueprint overlay. Offscreen facial work is
+skipped. Persistent body and eye meshes update through scoped scene
+notifications: the GPU adapter synchronizes changed meshes without revisiting
+static room geometry or dropping shared textures. Camera and structural changes
+still request a full synchronization. Wall-reveal materials follow moving
+occupants at 10 Hz without replacing wall meshes or their geometry. Movement
+does not notify the world
+controller or rebuild its topology, room, or object graphs.
+
+`test/room_builder/friends_test.dart` covers capture/history/migration,
+assignment/splits/no-space recovery, geometry clearance, multi-agent avoidance,
+mobile layouts, moving bounds, waypoints, and lifecycle suspension.
+`integration_test/room_friends_test.dart` verifies native GPU selection,
+assignment, movement, cache reuse, and static-upload stability. Run the profile
+benchmark with `FRIEND_BENCHMARK=true`; optional `FRIEND_SCREENSHOTS` writes a
+native screenshot. Mac measurements for 1, 8, and 32 animated friends in 16
+furnished volumes are recorded in `benchmarks/room-friends-macos.json`.
+These measure Flutter UI/raster CPU and synchronization timing, not GPU execution
+time or phone frame rates. Phone verification was deferred at the user's request.
+
+
+### Recording the native demo
+
+`tool/record_room_friends_demo.py` runs the separately paced
+`integration_test/room_friends_demo_test.dart`, records only its Mac app window,
+and writes a chaptered H.264 MP4 plus the original MOV and chapter timestamps.
+It uses temporary controllers, leaving the player's saved world untouched.
+The demo covers capture, Properties/assignment, furnished-room wandering,
+frontier discovery, and a 32-friend household. Tap halos belong only to the demo
+harness. The demo is skipped unless `DEMO_OUTPUT` is supplied.
+
+Run `python3 tool/record_room_friends_demo.py --output /absolute/output/path
+--flutter /absolute/path/to/flutter`; ffmpeg must be installed or available through
+`imageio-ffmpeg`. `--edit-only` regenerates the reel from an existing capture.
+The editor's app-content crop is configured for this Mac's 2× window capture.
+Recordings are separate from performance runs, because capture adds system load.
+Rebuild the normal `lib/main.dart` entrypoint after running the integration demo.
+
+
+### Loadable demo worlds
+
+**Devtools → World → Load demo** opens First friend, Room assignment, Furnished
+room, Frontier friends, or the 1-, 8-, and 32-friend household fixtures. Preset
+definitions live in `lib/room_builder/demos.dart`; the integration tests and
+recording walkthrough share these builders. Inventory, objects, and initial
+friend positions are deterministic. Each load starts with fresh independent
+state and empty undo history, with a camera and control set suited to the scene.
+
+Demos run on a separate temporary route with no save store. Loading another
+replaces that demo route; **Return to world** restores the original world,
+camera, and history. Demo edits and Clear world affect only the temporary world.
+Crowd presets use expanded inventory through an explicit demo-only importer
+option; ordinary saved worlds retain their inventory validation.
+
+The current reel is saved outside the repository in
+`~/Downloads/Flatmates-friends-demo/flatmates-friends-demo.mp4`; the same folder
+contains `raw.mov`, `chapters.json`, and `poster.jpg`. The paced interactions are
+in `integration_test/room_friends_demo_test.dart`, while
+`tool/record_room_friends_demo.py` handles window capture and video editing.
+
+### Blob shadows
+
+Devtools → Lighting has an independent **Blob shadows** toggle, enabled by
+default. **Blur** controls the soft edge (0–100%), **Direction** is a world-space
+angle, **Offset** is a horizontal distance in units, and **Size** scales the
+object footprint (0.5–3×). Defaults are 70%, 45°, 0.06 u, and 1.3×. These are
+session settings, like the sun controls; they do not change saves or history.
+
+Furniture, columns, and collected friends cast a 38%-opacity black ellipse onto
+their receiving floor. Items on furniture cast onto their support's top surface.
+Volumes, partitions, openings, placement ghosts, and uncollected friends do not
+cast blobs. Floor regions provide exact clipping at room edges and cut holes;
+joined floors receive the same ellipse across their seam.
+
+The unlit alpha material evaluates one radial smoothstep with no texture,
+shadow map, offscreen blur, scene-color read, or depth prepass. It depth-tests
+against opaque objects and never casts sun shadows itself. A spatial bucket
+lookup selects nearby receiving tiles, with receiver geometry cached by surface
+identity. Actor motion updates only ellipse uniforms; receiver membership is
+updated when a blob crosses a tile boundary. Canvas fallback uses a projected
+radial gradient. Sun shadows, selection glow, and retro rendering remain
+independent. The GPU raster fixture checks softness, movement without geometry
+uploads, and foreground occlusion.
+
+### Loading and first-use performance
+
+Room entry now waits for the paper atlas, friend geometry, GPU uploads, and
+pipeline warm-up before enabling controls. A Canvas-rendered rotating Cubeboy
+remains visible during preparation; it does not depend on GPU initialization
+and respects reduced-motion settings. Unsupported GPU devices still reveal the
+Canvas fallback after initialization fails.
+
+Warm-up includes double-sided normal/retro paper materials, directional-shadow
+receivers and casters, blob shadows, guides, and both MSAA and single-sample
+rendering. The warm-up yields between batches with an 8 ms slice budget; an
+individual driver pipeline compilation cannot be interrupted. Friend animation
+pauses until readiness. Actor and camera notifications coalesce into one GPU
+synchronization per microtask, and friend presentation updates are capped near
+60 Hz while simulation time continues to accumulate on faster displays.
+
+`integration_test/room_hitch_test.dart` profiles cold entry, camera navigation,
+following eight friends, first sun-shadow activation, and first retro activation.
+Its second test performs actual taps/drags to build four volumes, place two
+desks, rotate/pan/pinch the camera, enter focus, draw, undo/redo, and clear the
+world. It repeats six times, disposing each world and requesting Dart GC before
+sampling resident memory, Dart heap, and external allocations. Resident memory
+also includes engine/driver caches, so it is not by itself a Dart leak measurement.
+The whole-test frame aggregate includes loading and deliberate GC; the named
+interaction phases are the useful steady-interaction measurements.
+
+Run with `flutter drive --profile --no-dds --driver=test_driver/renderer_benchmark.dart
+--target=integration_test/room_hitch_test.dart -d <device>`. To run only the
+build/edit soak, add `--dart-define=ROOM_HITCH_PHASES=false`; override its length
+with `--dart-define=ROOM_SOAK_CYCLES=6`. Disabling DDS lets the on-device memory
+sampler connect to its own VM service, rather than a desktop loopback port.
+These tests use temporary worlds, never
+the player's saved world. Restore the normal `lib/main.dart` application after
+running a device integration test: the test application exits on completion.
+
+The December 4 iPhone 17 Pro profile is recorded in
+`benchmarks/room-hitches-iphone.json`. First sun-shadow activation's maximum UI
+frame fell from 276.3 to 11.0 ms, and first retro activation from 165.3 to 11.9 ms.
+All five post-loading interaction phases stayed within 16.67 ms in that run.
+Cold preparation took approximately 1.8 seconds behind the loader, including
+three over-budget raster frames. The six-cycle E2E soak passed with 1,112 reported
+frames, six over-budget frames including loading/GC, and maximum UI time 16.95 ms.
+Resident memory ended near its initial 172 MB after peaking at 182 MB; retained
+Dart heap decreased from 44 to 32 MB. This workload showed no accumulating leak,
+without establishing that every possible workload is leak-free.

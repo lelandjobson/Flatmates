@@ -9,6 +9,7 @@ material {
     { type: vec4, name: tint, hint: source_color, default: [1, 1, 1, 1] },
     { type: float, name: coverage, default: 1 },
     { type: float, name: highlighted, default: 0 },
+    { type: float, name: selection_glow, default: 0 },
     { type: float, name: unlit, default: 0 },
     { type: float, name: ambient, default: 0.7 },
     { type: vec4, name: light0, default: [0, 1, 0, 0] },
@@ -29,7 +30,7 @@ fragment {
   }
   highp vec4 Composite(MaterialInputs material, LightingResult result) {
     float visibility = clamp(result.direct_diffuse.r, 0.0, 1.0);
-    return vec4(material.base_color.rgb * mix(0.62, 1.0, visibility), 1.0);
+    return vec4(mix(material.base_color.rgb * mix(0.62, 1.0, visibility), vec3(1.0), material_params.selection_glow), 1.0);
   }
 
   vec3 PaperSRGB(vec3 c) {

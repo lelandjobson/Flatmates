@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import '../../debug/frame_timing_stats.dart';
 import 'retro_settings.dart';
+import '../blob_shadow.dart';
+export '../blob_shadow.dart';
 export 'retro_settings.dart';
 
 enum SceneBackend { canvas, gpu, auto }
@@ -15,6 +17,8 @@ class GpuRenderStats {
     this.nodes = 0,
     this.triangles = 0,
     this.geometryUploads = 0,
+    this.staticGeometryUploads = 0,
+    this.updatedMeshes = 0,
     this.textureUploads = 0,
     this.textures = 0,
     this.syncMs = 0,
@@ -24,6 +28,7 @@ class GpuRenderStats {
     this.guideDraws = 0,
   });
   final int draws, nodes, triangles, geometryUploads, textureUploads, textures;
+  final int staticGeometryUploads, updatedMeshes;
   final double encodeMs, syncMs, renderScale;
   final int renderWidth, renderHeight, guideDraws;
 }
@@ -36,6 +41,14 @@ class SceneRendererController extends ChangeNotifier {
   SceneBackend get requested => _requested;
   SceneBackend active = SceneBackend.canvas;
   String? failure;
+  bool _preparing = true;
+  bool get preparing => _preparing && requested != SceneBackend.canvas;
+  void beginPreparing() {
+    if (_disposed || _preparing) return;
+    _preparing = true;
+    notifyListeners();
+  }
+
   RetroRenderSettings _retro = const RetroRenderSettings();
   RetroRenderSettings get retro => _retro;
   void updateRetro(RetroRenderSettings value) {
@@ -46,6 +59,14 @@ class SceneRendererController extends ChangeNotifier {
 
   void applyRetroPreset() => updateRetro(RetroRenderSettings.preset);
   void resetRetro() => updateRetro(const RetroRenderSettings());
+  BlobShadowSettings _blobShadows = const BlobShadowSettings();
+  BlobShadowSettings get blobShadows => _blobShadows;
+  void updateBlobShadows(BlobShadowSettings value) {
+    if (_disposed || identical(value, _blobShadows)) return;
+    _blobShadows = value;
+    notifyListeners();
+  }
+
   bool _shadows = false;
   bool get shadows => _shadows;
   static const shadowResolutions = [512, 1024, 2048, 4096];
@@ -115,14 +136,18 @@ class SceneRendererController extends ChangeNotifier {
     if (_requested == value) return;
     _requested = value;
     failure = null;
+    _preparing = value != SceneBackend.canvas;
     if (value == SceneBackend.canvas) active = SceneBackend.canvas;
     notifyListeners();
   }
 
   void report(SceneBackend value, {String? reason}) {
-    if (_disposed || (active == value && failure == reason)) return;
+    if (_disposed || (active == value && failure == reason && !_preparing)) {
+      return;
+    }
     active = value;
     failure = reason;
+    _preparing = false;
     notifyListeners();
   }
 

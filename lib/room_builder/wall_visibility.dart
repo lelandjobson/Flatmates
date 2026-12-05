@@ -43,6 +43,17 @@ Map<String, List<Vector3>> wallRevealTargets(
           ),
         );
   }
+  for (final friend in world.friends.values) {
+    if (!friend.collected || friend.homeVolume == null) continue;
+    final volume = world.volumes
+        .where((v) => v.object.region.contains(friend.position))
+        .firstOrNull;
+    if (volume != null) {
+      result
+          .putIfAbsent(volume.id, () => [])
+          .add(Vector3(friend.position.dx, .12, -friend.position.dy));
+    }
+  }
   final targets = result.values.expand((points) => points).toList();
   for (final partition in world.entities.values.where(
     (e) => e.item == RoomItem.partition,

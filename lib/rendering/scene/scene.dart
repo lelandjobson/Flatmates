@@ -12,6 +12,32 @@ class Scene extends ChangeNotifier {
   Scene({double globalIllumination = 0.2})
     : globalIllumination = globalIllumination.clamp(0.0, 1.0);
 
+  /// Non-null only while delivering an explicitly scoped mesh update.
+  Set<Mesh>? meshChanges;
+  void markMeshesChanged(Set<Mesh> meshes) {
+    if (meshes.isEmpty) return;
+    meshChanges = Set.unmodifiable(meshes);
+    try {
+      super.notifyListeners();
+    } finally {
+      meshChanges = null;
+    }
+  }
+
+  @override
+  void notifyListeners() {
+    final scoped = meshChanges;
+    meshChanges = null;
+    try {
+      super.notifyListeners();
+    } finally {
+      meshChanges = scoped;
+    }
+  }
+
+  /// Presentation assets to settle before GPU upload and pipeline warm-up.
+  Future<void>? preparation;
+
   ScenePaintStats? paintStats;
 
   /// CPU time for the construction ink/highlight overlay, outside SceneView.

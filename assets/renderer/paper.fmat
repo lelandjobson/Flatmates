@@ -7,6 +7,7 @@ material {
     { type: vec4, name: tint, hint: source_color, default: [1, 1, 1, 1] },
     { type: float, name: coverage, default: 1 },
     { type: float, name: highlighted, default: 0 },
+    { type: float, name: selection_glow, default: 0 },
     { type: float, name: unlit, default: 0 },
     { type: float, name: ambient, default: 0.7 },
     { type: vec4, name: light0, default: [0, 1, 0, 0] },
@@ -39,6 +40,7 @@ fragment {
     vec3 color = material_params.tint.rgb * mix(GetVertexColor().rgb, vec3(1.0), material_params.highlighted) * texel;
     // Match the app's paper shading rather than changing its color response.
     material.base_color = vec4(SRGBToLinear(PaperSRGB(color) * shade), 1.0);
+    material.base_color.rgb = mix(material.base_color.rgb, vec3(1.0), material_params.selection_glow);
     PrepareMaterial(material);
   }
 }

@@ -14,6 +14,8 @@ void main() {
     world = RoomBuilderController();
     world.place(world.preview(RoomItem.square, Offset.zero));
     room = world.rooms.single;
+    // These fixtures isolate floor/furniture visibility from occupants.
+    world.friends.values.single.homeVolume = null;
     camera = Camera(
       name: 'visibility',
       position: Vector3(.75, 1.5, .75),
@@ -39,6 +41,23 @@ void main() {
     expect(opacity(2), 1);
     expect(opacity(3), 1);
     expect(opacity(0, preserve: true), 1);
+  });
+
+  test('a housed friend reveals a wall with the floor reticle outside', () {
+    world.friends.values.single.homeVolume = room.id;
+    camera.setTarget(Vector3(.75, 0, .6));
+    camera.setPosition(Vector3(.75, 1.5, 2.1));
+    expect(wallRevealTargets(world, camera)[room.id], hasLength(1));
+    expect(
+      wallObstruction(
+        wall(0),
+        camera,
+        wallRevealTargets(world, camera)[room.id]!,
+      ),
+      1,
+    );
+    expect(opacity(0), lessThan(1));
+    expect(opacity(2), 1);
   });
 
   test('aiming outside an empty room leaves every wall opaque', () {

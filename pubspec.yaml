@@ -26,6 +26,7 @@ dependencies:
 dev_dependencies:
   integration_test:
     sdk: flutter
+  vm_service: ^15.2.0
   hooks: ^2.2.0
   flutter_test:
     sdk: flutter
