@@ -1,4 +1,9 @@
 import 'dart:ui' as ui;
+import 'dart:math' as math;
+import 'package:vector_math/vector_math.dart' as vm;
+import 'package:flatmates/rendering/gpu/camera_adapter.dart';
+import 'package:flatmates/rendering/scene/map_look_camera_controller.dart';
+import 'package:flatmates/screens/room_builder_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math_64.dart' hide Colors;
@@ -21,45 +26,132 @@ import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
 void main() {
   setUpAll(loadScreenshotFonts);
   testWidgets(
-    'ordered sets wrap and slide in the requested direction, including queued taps',
+    'toolsets slide in icon order and rapid taps settle on the latest choice',
     (tester) async {
-      final changes = <int>[];
+      int? selected = 0;
+      var reduced = false;
+      late StateSetter update;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return MediaQuery(
+                data: MediaQueryData(disableAnimations: reduced),
+                child: Scaffold(
+                  body: ControlSetSwitcher(
+                    selectedIndex: selected,
+                    sets: [
+                      for (var i = 0; i < 3; i++)
+                        ControlSet(
+                          label: 'Panel $i',
+                          icon: Icons.layers,
+                          child: Text('Panel $i'),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() => selected = value),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      Offset slide(int i) => tester
+          .widget<FractionalTranslation>(
+            find.byKey(ValueKey('control-set-slide-$i')),
+          )
+          .translation;
+      final icon = find.byKey(const ValueKey('control-set-toggle-2'));
+      final iconPosition = tester.getCenter(icon);
+      await tester.tap(icon);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(slide(0).dx, lessThan(0));
+      expect(slide(2).dx, greaterThan(0));
+      expect(tester.getCenter(icon), iconPosition);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('control-set-toggle-0')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(slide(2).dx, greaterThan(0));
+      expect(slide(0).dx, lessThan(0));
+      await tester.tap(find.byKey(const ValueKey('control-set-toggle-1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('control-set-slide-1')), findsOneWidget);
+      expect(slide(1), Offset.zero);
+      expect(find.byKey(const ValueKey('control-set-slide-0')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('control-set-toggle-1')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(slide(1).dy, greaterThan(0));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 3; i++) {
+        expect(find.byKey(ValueKey('control-set-slide-$i')), findsNothing);
+      }
+      update(() {
+        reduced = true;
+        selected = 2;
+      });
+      await tester.pump();
+      expect(slide(2), Offset.zero);
+      update(() => selected = 0);
+      await tester.pump();
+      expect(slide(0), Offset.zero);
+      expect(find.byKey(const ValueKey('control-set-slide-2')), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'persistent icons switch directly, toggle closed, and preserve panel state',
+    (tester) async {
+      final changes = <int?>[];
+      int? selected = 0;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: ControlSetSwitcher(
-              sets: [
-                for (var i = 0; i < 3; i++)
-                  ControlSet(
-                    label: 'Set $i',
-                    icon: Icons.layers,
-                    child: Center(child: Text('$i')),
-                  ),
-              ],
-              onChanged: changes.add,
+            body: StatefulBuilder(
+              builder: (context, setState) => ControlSetSwitcher(
+                selectedIndex: selected,
+                sets: [
+                  for (var i = 0; i < 3; i++)
+                    ControlSet(
+                      label: 'Set $i',
+                      icon: Icons.layers,
+                      child: TextField(key: ValueKey('field-$i')),
+                    ),
+                ],
+                onChanged: (index) {
+                  changes.add(index);
+                  setState(() => selected = index);
+                },
+              ),
             ),
           ),
         ),
       );
-      FractionalTranslation panel(int i) =>
-          tester.widget(find.byKey(ValueKey('control-set-$i')));
-      await tester.tap(find.byKey(const Key('next-controls')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 80));
-      expect(panel(0).translation.dx, lessThan(0));
-      expect(panel(1).translation.dx, greaterThan(0));
+      final first = find.byKey(const ValueKey('control-set-toggle-0'));
+      final last = find.byKey(const ValueKey('control-set-toggle-2'));
+      final firstPosition = tester.getCenter(first);
+      final lastPosition = tester.getCenter(last);
+      expect((firstPosition.dx + lastPosition.dx) / 2, 400);
+      await tester.enterText(find.byKey(const ValueKey('field-0')), 'kept');
+      await tester.tap(last);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('previous-controls')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 80));
-      expect(panel(1).translation.dx, greaterThan(0));
-      expect(panel(0).translation.dx, lessThan(0));
+      expect(find.byKey(const ValueKey('field-0')), findsNothing);
+      expect(find.byKey(const ValueKey('field-2')), findsOneWidget);
+      await tester.tap(last);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('previous-controls')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('previous-controls')));
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(IconButton), findsNWidgets(3));
+      await tester.tap(first);
       await tester.pumpAndSettle();
-      expect(changes, [1, 0, 2, 1]);
+      expect(find.text('kept'), findsOneWidget);
+      expect(changes, [2, null, 0]);
+      expect(tester.getCenter(first), firstPosition);
+      expect(tester.getCenter(last), lastPosition);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -77,22 +169,30 @@ void main() {
       final selected = tester.getCenter(
         find.byKey(const ValueKey('catalog-triangle')),
       );
-      await tester.tap(find.byKey(const Key('next-controls')));
+      await tester.tap(find.byTooltip('Edit controls'));
       await tester.pumpAndSettle();
       expect(
-        tester.widget<Icon>(find.byKey(const Key('active-control-set'))).icon,
-        Icons.tune,
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('control-set-toggle-1')),
+            )
+            .isSelected,
+        isTrue,
       );
       expect(tester.getRect(find.byKey(const Key('room-world'))), viewport);
-      await tester.tap(find.byKey(const Key('previous-controls')));
+      await tester.tap(find.byTooltip('Build controls'));
       await tester.pumpAndSettle();
       expect(
         tester.getCenter(find.byKey(const ValueKey('catalog-triangle'))),
         selected,
       );
       expect(
-        tester.widget<Icon>(find.byKey(const Key('active-control-set'))).icon,
-        Icons.add_box_outlined,
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('control-set-toggle-0')),
+            )
+            .isSelected,
+        isTrue,
       );
       await tester.pumpWidget(const SizedBox());
     },
@@ -238,6 +338,62 @@ void main() {
     });
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets(
+    'closest room zoom keeps walls and furniture inside both camera clipping ranges',
+    (tester) async {
+      final world = RoomBuilderController();
+      addTearDown(world.dispose);
+      world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
+      world.place(
+        world.preview(
+          RoomItem.bed,
+          const Offset(.75, .75),
+          support: world.surface(world.volumes.single.id, 'floor'),
+        ),
+      );
+      await tester.pumpWidget(app(world));
+      await tester.pumpAndSettle();
+      final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
+      final navigation = state.navigation as MapLookCameraController;
+      final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
+      final camera = scene.camera!;
+      final before = world.encode();
+      for (final zoom in [.6, 1.0, 4.8, 30.0]) {
+        for (final yaw in [0.0, math.pi / 2, math.pi, -math.pi / 2]) {
+          navigation.restorePose(
+            lookAt: Vector3(.75, 0, -.75),
+            distance: zoom,
+            yaw: yaw,
+          );
+          await tester.pump();
+          final gpuView = gpuCamera(camera).getViewMatrix();
+          final meshes = scene.meshes.where(
+            (m) => world.entities.containsKey(m.id.split('/').first),
+          );
+          expect(meshes, isNotEmpty);
+          for (final mesh in meshes) {
+            expect(mesh.visible, true);
+            for (final point in mesh.geometry.vertices) {
+              final cpu = Vector4(point.x, point.y, point.z, 1);
+              camera.viewMatrix.transform(cpu);
+              final gpu = vm.Vector3(point.x, point.y, point.z);
+              gpuView.transform3(gpu);
+              expect(
+                -cpu.z,
+                inExclusiveRange(camera.near, camera.far),
+                reason: '${mesh.id}, zoom $zoom, yaw $yaw',
+              );
+              expect(gpu.z, inExclusiveRange(camera.near, camera.far));
+            }
+          }
+        }
+      }
+      expect(world.encode(), before);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('near-clipped orthographic walls retain their atlas material', (
     tester,
   ) async {

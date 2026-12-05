@@ -74,7 +74,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('catalog-door')));
+    await tester.drag(
+      find.byKey(const Key('catalog-rows')),
+      const Offset(0, -64),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('catalog-window')));
     await tester.pumpAndSettle();
     final before = world.encode();
     Color color() =>

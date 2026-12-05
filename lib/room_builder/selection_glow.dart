@@ -2,38 +2,30 @@ import '../rendering/mesh.dart';
 import 'controller.dart';
 import 'selection.dart';
 
-/// Instant white on entry; each departed target independently fades for 200 ms.
+/// A selection pulse reaches white at 100 ms and restores the material at 200 ms.
 class RoomSelectionGlow {
-  static const fadeSeconds = .2;
-  RoomTarget? _target;
-  final _levels = <RoomTarget, double>{};
-  bool get fading => _levels.keys.any((target) => target != _target);
-  void hover(RoomTarget? target) {
-    _target = target;
-    if (target != null) _levels[target] = 1;
-  }
+  static const flashSeconds = .2;
+  final _elapsed = <RoomTarget, double>{};
+  bool get fading => _elapsed.isNotEmpty;
 
-  void remove(RoomTarget target) {
-    _levels.remove(target);
-    if (_target == target) _target = null;
-  }
+  void flash(RoomTarget target) => _elapsed[target] = 0;
 
   void advance(double seconds) {
-    for (final target in _levels.keys.toList()) {
-      if (target == _target) continue;
-      final value = _levels[target]! - seconds / fadeSeconds;
-      if (value <= 1e-9) {
-        _levels.remove(target);
+    for (final target in _elapsed.keys.toList()) {
+      final elapsed = _elapsed[target]! + seconds;
+      if (elapsed >= flashSeconds - 1e-9) {
+        _elapsed.remove(target);
       } else {
-        _levels[target] = value;
+        _elapsed[target] = elapsed;
       }
     }
   }
 
   Set<Mesh> apply(RoomBuilderController world, Iterable<Mesh> meshes) {
     final owners = <String, double>{};
-    for (final entry in _levels.entries) {
+    for (final entry in _elapsed.entries) {
       final target = entry.key;
+      final level = 1 - (2 * entry.value / flashSeconds - 1).abs();
       final ids = switch (target.kind) {
         SelectionKind.friend => ['@friend/${target.id}'],
         SelectionKind.room =>
@@ -41,7 +33,7 @@ class RoomSelectionGlow {
         _ => [target.id],
       };
       for (final id in ids) {
-        if (entry.value > (owners[id] ?? 0)) owners[id] = entry.value;
+        if (level > (owners[id] ?? 0)) owners[id] = level;
       }
     }
     final changed = <Mesh>{};

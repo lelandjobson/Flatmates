@@ -11,7 +11,14 @@ import 'model.dart';
 import 'graphs.dart';
 import 'friends.dart';
 import 'friend_navigation.dart';
+import 'doorways.dart';
+import 'wall_visibility.dart' show PanShakeDetector;
+export 'doorways.dart';
+import 'activities.dart';
 export 'graphs.dart';
+export 'activities.dart';
+
+part 'activities_controller.dart';
 
 class RoomBuilderController extends ChangeNotifier {
   RoomBuilderController({math.Random? random, this.roomSide = defaultRoomSide})
@@ -35,7 +42,8 @@ class RoomBuilderController extends ChangeNotifier {
   void dispose() {
     _operationEvents.close();
     roomSnapTolerance.dispose();
-    wallFadeDistance.dispose();
+    shakeTravelFraction.dispose();
+    shakeDurationMs.dispose();
     showRoomColors.dispose();
     showGraph.dispose();
     super.dispose();
@@ -49,6 +57,16 @@ class RoomBuilderController extends ChangeNotifier {
   final List<Map<String, dynamic>> _undo = [], _redo = [];
   int level = 1, _serial = 0;
   final Map<String, RoomFriend> friends = {};
+  int day = 1;
+  DayPhase phase = DayPhase.morning;
+  String? encouragedNode;
+  int get phaseNumber => (day - 1) * DayPhase.values.length + phase.index;
+
+  void advancePhase() {
+    _advanceActivities();
+    notifyListeners();
+  }
+
   final _friendNavigation = <String, (List<Object>, FriendNavigation)>{};
   int navigationBuilds = 0;
   String? friendRoom(RoomFriend friend) =>
@@ -57,39 +75,73 @@ class RoomBuilderController extends ChangeNotifier {
   FriendNavigation navigationFor(String roomId) {
     final room = roomGraph.rooms[roomId];
     if (room == null) return FriendNavigation([], []);
+    final connected = doorwayGraph.connectedRooms(roomId);
+    final volumes = {
+      for (final id in connected) ...roomGraph.rooms[id]!.volumes,
+    };
     final items = objectGraph.nodes.values
         .where(
           (n) =>
-              n.rooms.contains(roomId) &&
+              n.rooms.any(connected.contains) &&
               !n.entity.item.isOpening &&
               n.bottom < .25,
         )
         .toList();
     final signature = <Object>[
-      for (final id in room.volumes) entities[id]!,
+      for (final id in volumes) entities[id]!,
       for (final item in items) item.entity,
+      for (final entity in entities.values)
+        if (entity.item.isOpening &&
+            items.any((n) => n.entity.id == entity.support))
+          entity,
       for (final mark in marks)
-        if (mark.cut && room.volumes.contains(mark.room)) mark,
+        if (mark.cut &&
+            (volumes.contains(mark.room) ||
+                items.any((n) => n.entity.id == mark.room)))
+          mark,
     ];
     final old = _friendNavigation[roomId];
     if (old != null && listEquals(old.$1, signature)) return old.$2;
     final floors = [
-      for (final id in room.volumes) ...?surface(id, 'floor')?.regions,
+      for (final id in volumes) ...?surface(id, 'floor')?.regions,
     ];
     final obstacles = <Region>[];
     for (final node in items) {
       if (node.entity.item == RoomItem.partition) {
         final e = node.entity;
-        final a3 = e.frame.point(Offset.zero),
-            b3 = e.frame.point(Offset(e.object.region.bounds.width, 0));
-        final a = Offset(a3.x, -a3.z), b = Offset(b3.x, -b3.z), v = b - a;
-        final n = Offset(-v.dy, v.dx) / v.distance * .005;
-        obstacles.add(Region([a + n, b + n, b - n, a - n]));
+        final bounds = e.object.region.bounds;
+        final holes = [
+          for (final (start, end) in doorwayGraph.spansFor(e.id))
+            rectangle(end - start, 1, origin: Offset(start, 0)),
+        ];
+        for (final (start, end) in clearWallSpans(
+          bounds.left,
+          bounds.right,
+          holes,
+        )) {
+          final a3 = e.frame.point(Offset(start, 0)),
+              b3 = e.frame.point(Offset(end, 0));
+          final a = Offset(a3.x, -a3.z), b = Offset(b3.x, -b3.z), v = b - a;
+          final n = Offset(-v.dy, v.dx) / v.distance * .005;
+          obstacles.add(Region([a + n, b + n, b - n, a - n]));
+        }
       } else {
         obstacles.add(node.footprint);
       }
     }
-    final nav = FriendNavigation(floors, obstacles);
+    final passages = <(Offset, Offset)>[];
+    for (final opening in doorwayGraph.openings) {
+      if (entities[opening.wall.owner]!.item != RoomItem.partition ||
+          !opening.rooms.any(connected.contains)) {
+        continue;
+      }
+      final frame = opening.wall.frame;
+      final center = frame.point(Offset((opening.start + opening.end) / 2, 0));
+      final approach = frame.normal * (friendClearance + friendNavStep);
+      final a = center + approach, b = center - approach;
+      passages.add((Offset(a.x, -a.z), Offset(b.x, -b.z)));
+    }
+    final nav = FriendNavigation(floors, obstacles, passages: passages);
     _friendNavigation[roomId] = (signature, nav);
     navigationBuilds++;
     return nav;
@@ -111,9 +163,12 @@ class RoomBuilderController extends ChangeNotifier {
         'Choose a collected friend and room',
       );
     }
-    final cell = navigationFor(
-      roomId,
-    ).nearest(friend.position, available: (p) => friendSpaceFree(p, id));
+    final cell = navigationFor(roomId).nearest(
+      friend.position,
+      available: (p) =>
+          room.volumes.any((v) => entities[v]!.object.region.contains(p)) &&
+          friendSpaceFree(p, id),
+    );
     if (cell == null) {
       return _reject(OperationOpcode.assignmentRejected, 'No free floor space');
     }
@@ -123,6 +178,9 @@ class RoomBuilderController extends ChangeNotifier {
         (v) => entities[v]!.object.region.contains(friend.position),
         orElse: () => room.volumes.first,
       );
+      // Housing remains separate from choosing an activity.
+      friend.activity = null;
+      _reconcileActivities();
     }, geometryChanged: false);
     return null;
   }
@@ -210,6 +268,7 @@ class RoomBuilderController extends ChangeNotifier {
       if (home != null) friend.homeVolume = home;
     }
     _discoverFriends();
+    _reconcileActivities();
   }
 
   /// Maximum ground-plane distance from the reticle to a snapped room center.
@@ -218,12 +277,20 @@ class RoomBuilderController extends ChangeNotifier {
 
   /// Session-only tuning; changing this does not create history or save writes.
   final roomSnapTolerance = ValueNotifier<double>(roomSnapDistance);
-  final wallFadeDistance = ValueNotifier<double>(5);
+  final shakeTravelFraction = ValueNotifier<double>(
+    PanShakeDetector.defaultTravelFraction,
+  );
+  final shakeDurationMs = ValueNotifier<int>(
+    PanShakeDetector.defaultDuration.inMilliseconds,
+  );
   final showRoomColors = ValueNotifier<bool>(true);
   final showGraph = ValueNotifier<bool>(true);
   VolumeGraph? _volumeGraph;
   RoomGraph? _roomGraph;
   ObjectGraph? _objectGraph;
+  DoorwayGraph? _doorwayGraph;
+  DoorwayGraph get doorwayGraph =>
+      _doorwayGraph ??= DoorwayGraph(surfaces, roomGraph, entities);
   VolumeGraph get volumeGraph =>
       _volumeGraph ??= VolumeGraph.build(volumes, side: roomSide);
   RoomGraph get roomGraph => _roomGraph ??= RoomGraph.build(
@@ -241,6 +308,7 @@ class RoomBuilderController extends ChangeNotifier {
   );
 
   void _invalidateGraphs() {
+    _doorwayGraph = null;
     _volumeGraph = null;
     _roomGraph = null;
     _objectGraph = null;
@@ -982,6 +1050,9 @@ class RoomBuilderController extends ChangeNotifier {
       stock = Map.of(preset);
       level = 1;
       friends.clear();
+      day = 1;
+      phase = DayPhase.morning;
+      encouragedNode = null;
       _friendNavigation.clear();
     },
     volumesChanged: true,
@@ -1010,6 +1081,7 @@ class RoomBuilderController extends ChangeNotifier {
       _surfaces = null;
       _partitionEdges = null;
       _objectGraph = null;
+      _doorwayGraph = null;
     }
     if (volumesChanged) _volumeGraph = null;
     if (volumesChanged || partitionsChanged) _roomGraph = null;
@@ -1037,9 +1109,12 @@ class RoomBuilderController extends ChangeNotifier {
     'serial': _serial,
     'level': level,
     'friends': friends.values.map((f) => f.toJson()).toList(),
+    'day': day,
+    'phase': phase.name,
+    'encouragedNode': encouragedNode,
   };
   Map<String, dynamic> toJson() => {
-    'version': 3,
+    'version': 4,
     'roomSide': roomSide,
     ..._worldJson(),
     'preset': preset.map((k, v) => MapEntry(k.name, v)),
@@ -1070,6 +1145,13 @@ class RoomBuilderController extends ChangeNotifier {
     };
     _serial = j['serial'];
     level = j['level'];
+    day = (j['day'] ?? 1) as int;
+    final savedPhase = j['phase'] ?? 'morning';
+    if (day < 1 || !DayPhase.values.any((p) => p.name == savedPhase)) {
+      throw const FormatException('Invalid day phase');
+    }
+    phase = DayPhase.values.byName(savedPhase);
+    encouragedNode = j['encouragedNode'] as String?;
     friends.clear();
     for (final raw in (j['friends'] as List? ?? [])) {
       final f = RoomFriend.fromJson(Map<String, dynamic>.from(raw));
@@ -1156,7 +1238,7 @@ class RoomBuilderController extends ChangeNotifier {
     Map<String, dynamic> j, {
     bool expandedDemoInventory = false,
   }) {
-    if (j['version'] != 1 && j['version'] != 2 && j['version'] != 3) {
+    if (![1, 2, 3, 4].contains(j['version'])) {
       throw const FormatException('Unsupported room world');
     }
     final side = j['version'] == 1
@@ -1189,11 +1271,33 @@ class RoomBuilderController extends ChangeNotifier {
         )) {
       throw const FormatException('Invalid room graph');
     }
+    for (final door
+        in c.entities.values.where((e) => e.item == RoomItem.door).toList()) {
+      final wall = c.baseSurface(door.support!, door.face!);
+      if (wall == null) throw const FormatException('Missing door support');
+      final cut = mapRegion(
+        door.object.region,
+        (p) => wall.frame.local(door.frame.point(p)),
+      );
+      c.marks.add(
+        FaceMark(
+          'mark-${c._serial++}',
+          wall.owner,
+          wall.key,
+          cut.outer,
+          cut: true,
+        ),
+      );
+      c.entities.remove(door.id);
+      c.stock[RoomItem.door] = c.stock[RoomItem.door]! + 1;
+    }
+    c._surfaces = null;
+    c._invalidateGraphs();
     (j['drafts'] as Map).forEach(
       (k, v) => c.drafts[k] = PipelineDefinition.fromJson(v),
     );
     c._discoverFriends();
-    if (j['version'] != 3 && c.volumes.isNotEmpty) {
+    if ((j['version'] as int) < 3 && c.volumes.isNotEmpty) {
       final f = c.friends['friend-1']!;
       f.collected = true;
       f.homeVolume = c.volumes.first.id;

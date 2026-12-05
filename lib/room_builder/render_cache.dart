@@ -21,7 +21,7 @@ class RoomRenderCache {
             '${surface.owner}/${surface.key}/$index',
             surface.frame,
             region,
-            .01,
+            presentation.roomSurfaceDepth,
           ),
       ]);
 

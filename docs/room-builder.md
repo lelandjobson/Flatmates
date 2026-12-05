@@ -14,27 +14,31 @@ operation briefly pulses the cursor red instead of showing a bottom alert.
 Edit feedback appears at the attempted action; reduced motion uses a static
 red flash. The embedded blueprint workspace follows the same behavior.
 Drag to pan after placing the first room; pinch or scroll to zoom. Upper corners
-rotate the isometric camera. Arrows beside the bottom menu cycle through Build,
-Edit, and Properties with directional sliding transitions, preserving each set's selection
-and scroll position. The bottom-center icon identifies the active set. The
+rotate the isometric camera. Orthographic zoom changes magnification while the
+physical eye stays at least eight units from its target, outside the one-unit
+walls. The zoom range remains 0.6–30; panning uses the projection scale rather
+than physical eye distance, so close zoom does not clip through walls or jump
+when panning. CPU rendering, GPU rendering and picking share that camera pose. A persistent centered row of bottom icons switches
+between Build, Edit, and Properties, preserving each set's selection and scroll
+position. Panels slide horizontally in icon order over 240 ms: later icons enter
+from the right and earlier icons from the left. Opening and closing slide vertically;
+reduced motion switches immediately. Rapid taps settle on the latest choice. Tapping the active icon closes its panel. With no toolset open, the
+world supports panning, zooming, and rotation without placement or editing. The
 `devtools` button below the upper-left rotation control opens World and Inventory
 tabs; Clear World lives there and restores the original inventory preset.
 The World tab also has a Volume snap distance slider (0.25–3 units, default 0.85),
 which updates previews live. This dev setting lasts for the current session
 and does not create undo entries or save writes.
 
-Build shows two full rows of the catalog, with a partial third row as a
-scrolling hint. Up to seven columns fit across; smaller screens show fewer
-columns to preserve touch targets of at least 44 pixels. Scroll vertically between
-categories and horizontally between items; tap an item to center/select it.
-With more than two categories, vertical scrolling wraps in both directions.
-The selected row snaps to the top, and its centered item becomes active as it
-crosses that slot during scrolling. Each category independently remembers its
-horizontal position: scrolling or tapping an item in one row leaves the other
-rows in place. Vertical scrolling selects the incoming row's centered item,
-including when cycling back around to that category. Tapping a lower row brings it
-to the top. Short rows have blank space and finite horizontal ends. Rows of
-seven or more items wrap horizontally. Long press an item to open its interactive blueprint, with a growth pulse,
+Build shows one full-width category row, with a small centered uppercase category
+title above it. After a gap, the selected item name sits just above its icon. The visible column count is the largest odd number that fits at least
+44 pixels per item, capped at seven. Scroll vertically between categories and
+horizontally between items; tap an item to center/select it. Vertical scrolling
+wraps when there is more than one category, updating the title and selecting the
+incoming row's centered item. Each category remembers its own selected item.
+Short rows have blank space and finite horizontal ends. With `n` visible columns,
+horizontal wrapping starts only at `n + 1` items and updates on viewport resize.
+Long press an item to open its interactive blueprint, with a growth pulse,
 haptic feedback, fade, and world blur. X, Back, or Escape closes the overlay.
 Blueprint edits are saved separately and never spend or produce world inventory.
 
@@ -47,7 +51,11 @@ Reduced motion switches immediately.
 
 While globally focused, the tool reticle follows touch, drag or mouse hover.
 Pencil and scissors drags pick a room face at the start of each stroke and snap
-to its contextual grid, vertices and boundaries. A later stroke can use another
+to its contextual grid, vertices and boundaries. Dots, ink, stroke and cut previews
+sit just outside the camera-facing side of the rendered wall slab. Drawing picks
+that visible surface and snaps on the same plane as the dots, so both sides are
+editable without the wall covering its own guides. Marks use the same canonical
+wall coordinates from either side. A later stroke can use another
 face without leaving focus. Closed scissors outlines make holes; outlines
 ending on the outer boundary remove the smaller enclosed region, previewed in
 orange. Trash taps or drags highlight objects; tapping a highlighted object
@@ -80,29 +88,40 @@ placements do not invalidate a preview.
 
 The room graph distinguishes shared-face adjacency from surface support.
 Deletion may remove a room only if the remaining rooms stay connected; supported
-architecture and furniture are removed with their support and refunded. Doors
-and windows cut exterior walls. Removing them restores their own
-opening without erasing independently drawn cuts. Full shared edges have no wall
+architecture and furniture are removed with their support and refunded. Window
+pieces cut exterior walls. Removing a window restores its own opening without
+erasing independently drawn cuts. Doorways are floor-level wall cuts. Full shared edges have no wall
 on either room: joined volumes form one open interior. These openings are derived
 from adjacency for rendering, picking and tool/attachment validation, including
 existing saves. Deleting a neighbor restores the exposed wall and its saved cuts
-and drawings. Door/window frames on a shared edge are hidden while the wall is
+and drawings. Window frames on a shared edge are hidden while the wall is
 absent and reappear when it becomes exterior again. Cuts cannot remove an entire face or undermine
 an existing attachment. Drawings clip to intact material after a cut.
 
 Rooms stay flat for this iteration. Columns, desks, chairs and beds attach to
-floors; pillows also attach to furniture tops. Doors and windows attach to exterior
-walls on any room. While placing either, walls stay opaque so the support remains
-visible. Otherwise zoom cutaways require an intact wall to obstruct the floor
-point under the reticle, furniture, or housed friends inside the room. Aiming outside an empty
-room does not hide walls. Rays through existing openings do not count as
-obstructions, and back walls stay solid. Orthographic visibility uses parallel
-view rays and actual face normals, including diagonal triangle walls. Existing
-zoom/proximity easing remains, with an eased threshold at wall edges. These are
-presentation changes; shared-edge walls remain absent regardless of the camera.
-Each item begins with a saved random quantity from 5 through 10. Placement spends
-one; deletion refunds it. The smallest odd square enclosing room bounds, measured in 1.5-unit tiles, sets
-the level (1×1, 3×3, 5×5…), with the highest unlocked level retained until clear.
+floors; pillows also attach to furniture tops. Windows attach to exterior walls
+or partitions. Walls remain opaque at every zoom until deliberately hidden.
+A back-and-forth pan hides the wall or furniture under the center reticle at the
+start of that gesture. The default requires at least 500 ms of continuous motion,
+total travel of 20% of viewport width, and two prominent reversals (three legs).
+Travel is measured along the oscillation axis, so vertical and diagonal shakes
+work too. A reversal must cover 10% of the total travel threshold; tiny jitter
+cannot accumulate toward a shake. Net displacement must be at most half the
+travel. A 200 ms pause, a turn around a corner, or exceeding the detection window
+(the larger of one second or twice the minimum duration) resets detection.
+Devtools → World exposes **Shake travel** (5–50% width; lower is more sensitive)
+and **Shake duration** (250–1500 ms). Changes apply to the next gesture and remain
+session-only, outside saves and undo history. One
+gesture hides one target, fading it out over 200 ms. Ordinary pans, pinches,
+rotation and focused drawing/cutting never trigger a shake. Hidden walls also
+hide their window frames; hidden furniture hides its supported items and shadows.
+Zooming out 15% from the closest distance reached since hiding restores the
+objects over 200 ms. An outward zoom at the maximum zoom distance also restores
+them. Reduced motion switches visibility immediately. This state is local to the
+view: it never deletes geometry, changes navigation, spends inventory or enters
+save/history. Hidden geometry is excluded from picking and editing until restored.
+Shared-edge walls remain absent because of structure geometry, independently of
+this presentation state.
 
 ## Implementation
 
@@ -110,7 +129,7 @@ the level (1×1, 3×3, 5×5…), with the highest unlocked level retained until 
 inventory, blueprint drafts and atomic history commands. Shared-face adjacency
 is derived from room footprints. Stable source marks and architectural entities
 produce both sides of openings through the existing protoplane room-panel model.
-The canonical geometry remains intact when zoom cutaways hide rendered faces.
+The canonical geometry remains intact when camera shakes hide rendered faces.
 Roofs are omitted from both previews and placed rooms, keeping interiors
 visible. Floors use a slightly darker paper shade than walls, making the
 interior easier to distinguish through openings.
@@ -207,7 +226,7 @@ room devtools can switch back to Canvas for comparison.
 
 ### Partition walls
 
-Architecture includes a partition wall that snaps to the nearest shared room edge within the volume snap tolerance. It fills the whole edge at the room's height, including diagonal triangle edges. Existing exterior walls cannot be doubled. Partitions use the wall paper atlas and support door/window openings and face drawing/cutting. Their support edge, inventory, dependent attachments, and edits participate in saves, deletion, and undo/redo. Removing the neighboring room retains the partition without rendering a duplicate exterior wall. Older saves receive eight partitions without changing other stock. Long press opens a simple rectangular partition blueprint.
+Architecture includes a partition wall that snaps to the nearest shared room edge within the volume snap tolerance. It fills the whole edge at the room's height, including diagonal triangle edges. Existing exterior walls cannot be doubled. Partitions use the wall paper atlas and support windows and face drawing/cutting, including floor-level doorway cuts. Their support edge, inventory, dependent attachments, and edits participate in saves, deletion, and undo/redo. Removing the neighboring room retains the partition without rendering a duplicate exterior wall. Older saves receive eight partitions without changing other stock. Long press opens a simple rectangular partition blueprint.
 
 The room camera near plane is 0.0001 world units, reducing close-camera wall clipping.
 
@@ -215,7 +234,7 @@ The room camera near plane is 0.0001 world units, reducing close-camera wall cli
 
 Non-volume previews retain a footprint when placement fails: a pale green outline marks valid support and a red outline marks invalid support or overlap. The guide follows the supporting plane across holes and just beyond an edge; unsupported furniture falls back to the ground plane. Valid items keep their hologram. Room volumes retain their X-only rejection behavior. The footprint is a single green/red line on the support plane, depth-tested underneath the hologram with either renderer. The action buttons stay at display resolution.
 
-`RoomItem.placementActions` declares the available commands. Desks, chairs, beds, and pillows currently offer a 90-degree rotation button beside the footprint, with a 48-pixel touch target and viewport clamping. Doors, windows, columns, and partitions have no rotation command. The selected orientation is remembered per item during the session; placed entities save `quarterTurns`, defaulting to zero in older saves. The same rotation drives support containment, collision, rendered furniture details, preview caching, and history. Tapping an action does not place an item.
+`RoomItem.placementActions` declares the available commands. Desks, chairs, beds, and pillows currently offer a 90-degree rotation button beside the footprint, with a 48-pixel touch target and viewport clamping. Windows, columns, and partitions have no rotation command. The selected orientation is remembered per item during the session; placed entities save `quarterTurns`, defaulting to zero in older saves. The same rotation drives support containment, collision, rendered furniture details, preview caching, and history. Tapping an action does not place an item.
 
 ### Furniture across joined rooms
 
@@ -229,13 +248,13 @@ Aiming a floor item at a visible wall drops its preview to the wall base, aligns
 
 Nearby parallel furniture/wall edges attract within 0.065 units, subject to the full support and overlap checks. Boundary contact is allowed; actual positive-area overlap remains invalid.
 
-Devtools → World → Wall fade distance controls the camera-distance threshold in world units (default 5, range 0–12; zero disables fading). Fading transitions between half the selected distance and the selected distance. This is session-only tuning. Partitions reveal obstructed content from either camera side using the same threshold.
+The old Wall fade distance setting has been removed. Camera shakes control temporary visibility for both exterior walls and partitions; zoom alone never hides them.
 
 ### Volume, room, and object graphs
 
-`VolumeGraph` stores volume nodes, full shared-face links, adjacency sets, and a spatial index. `RoomGraph` computes connected components after removing partition-blocked links. A door or cut in a partition does not merge the logical rooms; the partition still describes their boundary. Alternate open paths can keep volumes in the same room. Room IDs use the oldest surviving volume in each component; adjacent rooms receive slightly different, deterministic floor tints. `world.volumes` is the tile collection; the legacy `world.rooms` getter still means volume entities for compatibility, while `world.roomGraph.rooms` contains the derived logical rooms.
+`VolumeGraph` stores volume nodes, full shared-face links, adjacency sets, and a spatial index. `RoomGraph` computes connected components after removing partition-blocked links. A doorway cut in a partition does not merge the logical rooms; the partition still describes their boundary. Alternate open paths can keep volumes in the same room. Room IDs use the oldest surviving volume in each component; adjacent rooms receive slightly different, deterministic floor tints. `world.volumes` is the tile collection; the legacy `world.rooms` getter still means volume entities for compatibility, while `world.roomGraph.rooms` contains the derived logical rooms.
 
-`ObjectGraph` has directed child-to-support edges (including every supporting floor of a spanning item), room memberships, and undirected proximity edges. Proximity uses exact planar footprint distance up to 0.35 units, a vertical gap limit of 0.35 units, shared room membership, and partition obstruction checks. A doorway can connect to nearby objects on either side of its own partition; unrelated furniture cannot gain a proximity link through that partition. Relationships describe proximity, not semantic furniture compatibility or pathfinding.
+`ObjectGraph` has directed child-to-support edges (including every supporting floor of a spanning item), room memberships, and undirected proximity edges. Proximity uses exact planar footprint distance up to 0.35 units, a vertical gap limit of 0.35 units, shared room membership, and partition obstruction checks. Windows can connect to nearby objects on either side of their supporting partition; unrelated furniture cannot gain a proximity link through that partition. Doorway traversal is represented separately by `DoorwayGraph`. Relationships describe proximity, not semantic furniture compatibility or pathfinding.
 
 Volume-edge matching, floor membership lookup, object candidates, and partition obstruction candidates use spatial buckets with exact geometric checks afterward. Volume topology only rebuilds on volume changes; room components only rebuild on volume/partition changes. Object relationships rebuild lazily after world edits. Undo, load, and clear invalidate the appropriate snapshots. Camera movement, zoom, drawing the graph, and display switches reuse these snapshots. The graph overlay projects all endpoints with one camera matrix per frame and culls offscreen strokes.
 
@@ -244,13 +263,47 @@ Devtools → World has independent **Room colors** and **Graph display** switche
 A host widget-test debug run with 256 volumes and 512 objects tested 494 proximity candidates instead of 130,816 all-pairs combinations, rebuilding all three graphs in approximately 22.5 ms. This is an edit-time CPU measurement, not a mobile frame-rate claim. See `docs/benchmarks/room-graphs-host.json` for that run.
 
 
+### Doorways cut into walls
+
+The Door architecture piece is absent from Build and Inventory. Use the existing
+scissors tool to cut a contour down to the wall's bottom edge. A passage needs an
+uninterrupted upright opening at least **0.3 units wide × 0.7 units high**. The
+wall and floor share the renderer's 0.002-unit lift; detection uses that actual
+floor threshold. Windows, low gaps, narrow slots and thin necks do not qualify.
+Overlapping cuts can combine into one opening. Irregular outlines are checked
+against the remaining solid wall over the entire clearance height, rather than
+using a cut's bounding box. Disconnected gaps do not add their widths together.
+
+`DoorwayGraph` derives passages from the rendered wall regions after all cuts.
+An internal passage also needs uninterrupted floor across its threshold and
+approach strips on both sides. Doorways connect logical rooms without merging
+room IDs or floor colors. The graph overlay shows these volume connections in
+teal. Exterior openings never create walkable ground outside the house.
+
+Navigation combines the connected rooms' floors, leaves obstacles on the solid
+parts of partitions, and keeps existing body/furniture clearance checks. Furniture
+can block a doorway even while the opening exists. Clearance-tested links across
+the threshold keep minimum-width openings walkable between navigation grid lines
+without increasing grid density everywhere. Floor cuts, construction,
+undo/redo and loading invalidate the relevant navigation snapshot; camera motion
+and pencil strokes reuse it. Activities can choose nodes across these connections,
+but destination points must still belong to their intended room or furniture.
+
+Version 4 saves replace old placed Door entities with equivalent wall-cut marks,
+preserving their holes without a frame. Retired door stock is refunded internally;
+its enum/save key remains only for compatibility and legacy fixtures. Versions
+1–3 are backed up as `world.v1.json`, `world.v2.json`, or `world.v3.json` before the
+upgraded world is saved. Repeated loading does not duplicate the converted cuts.
+
 ### Collectible friends and Properties
 
 The third control set, **Properties**, hovers the friend or object under the
-center reticle. Hover turns its mesh white immediately, fading back over 200 ms
-on departure; it does not show an outline or object controls. Tapping selects
-that target, restores its material, shows a white projected bounding rectangle,
-and opens its properties in the bottom tool area. Selection stays pinned until
+center reticle. Hover and selection show a white projected bounding rectangle
+with the entity name in uppercase inside its top-left corner. Boxes reserve
+space for the name above the entity; thought bubbles sit above or beside the box. Hover leaves the
+material unchanged. Tapping selects the target and flashes its mesh to white and
+back over 200 ms (100 ms in, 100 ms out), then retains its original material.
+Reduced motion skips the flash. Selecting opens its properties in the bottom tool area. Selection stays pinned until
 released or replaced. The camera eases to the selected object's full 3D center;
 moving friends remain centered, including their animated height. Zoom and orbit
 retain tracking. Panning, the close button, or leaving Properties releases it.
@@ -288,13 +341,15 @@ positions save every five seconds while moving and on lifecycle suspension;
 ephemeral facial animation and thoughts are not saved.
 
 `FriendNavigation` builds a cached 0.075-unit grid over the intact floor union
-of each logical room, removing internal volume seams while preserving holes.
+of each set of rooms connected by doorways, removing internal volume seams while
+preserving floor holes.
 A 0.10-unit body radius uses 0.12-unit clearance from floor boundaries,
 partitions, and furniture. Segment clearance checks prevent diagonal corner
 cutting. Connected components and grid routes are cached; room edits invalidate
 only affected navigation snapshots. Pencil strokes and assignment reuse them.
 This iteration conservatively reserves furniture footprints, including space
-under desks, and keeps agents within their assigned logical room.
+under desks. Friends can choose and reach activities in connected rooms; explicit
+room assignment still places the friend inside the requested room.
 
 `RoomFriendSimulation` runs at 30 fixed steps per second with interpolated
 render poses, bounded catch-up, spatial neighbor buckets, and swept movement
@@ -305,8 +360,8 @@ app is inactive and behind the blueprint overlay. Offscreen facial work is
 skipped. Persistent body and eye meshes update through scoped scene
 notifications: the GPU adapter synchronizes changed meshes without revisiting
 static room geometry or dropping shared textures. Camera and structural changes
-still request a full synchronization. Wall-reveal materials follow moving
-occupants at 10 Hz without replacing wall meshes or their geometry. Movement
+still request a full synchronization. Occupants no longer change wall opacity.
+Shake fades reuse cached geometry. Movement
 does not notify the world
 controller or rebuild its topology, room, or object graphs.
 
@@ -430,3 +485,55 @@ frames, six over-budget frames including loading/GC, and maximum UI time 16.95 m
 Resident memory ended near its initial 172 MB after peaking at 182 MB; retained
 Dart heap decreased from 44 to 32 MB. This workload showed no accumulating leak,
 without establishing that every possible workload is leak-free.
+
+### Day phases and activity nodes
+
+The calendar starts at Day 1, Morning and advances only with the next-phase
+button beside devtools: Morning → Afternoon → Evening → the next Morning.
+This follows the earlier protoplane housing clock (`1baf50b`, later revised in
+`5d7e595`) and its history boundary. Advancing completes the current phase,
+applies its effects once, chooses the next phase's activities, saves, and clears
+construction undo/redo. Waiting, animation, backgrounding, and reopening the
+view never advance gameplay or award effects.
+
+An **activity node** is a logical room or an interactable placed object. Rooms,
+desks, chairs, beds, and pillows currently offer enjoying the room, studying,
+relaxing, or resting. Each collected, housed friend chooses a reachable node or
+**Doing nothing**. Weights combine phase suitability, a stable individual
+preference, visit history, repetition, and happiness. Furniture admits one friend
+per phase; rooms admit multiple friends with distinct safe destinations. First
+choice rotates between friends each phase. The existing navigation graph limits
+choices to the friend's walkable component across rooms connected by qualifying
+partition doorways. Furniture destinations are safe floor
+positions beside the object, not seated or lying poses.
+
+Properties offers **Encourage** on a room/volume or furniture node. One household
+invitation can be active at a time: it triples that node's weight for the next
+phase, then expires. It neither changes a current commitment nor guarantees a
+choice. Housing assignment remains a separate existing control; there is no
+manual activity assignment. Friend properties and the roster show the current
+activity, growth level, and happiness.
+
+Balance is provisional and centralized in `ActivityProfile`: rooms give 1 XP and
+1 happiness; desks 3 XP; chairs 1 XP and 2 happiness; beds 1 XP and 3 happiness;
+pillows 1 XP and 2 happiness. Doing nothing gives neither. Happiness starts at
+50 and caps at 100; every 10 XP increases growth level. Encounter `level` still
+identifies the world-expansion unlock and is independent of growth. These values
+are scaffolding for future economies, with no rent, currency, or needs decay.
+
+Choices and approach destinations are saved, including an explicit idle choice.
+Animation only presents travel to that destination. At the phase boundary the
+completed stay is resolved independent of travel duration, so fast advancement
+and slow advancement have identical outcomes. New furniture does not reroll an
+existing choice; deleting a node, obstructing its destination, or disconnecting
+its route cancels the activity and its reward. New arrivals choose immediately.
+Undo restores activities with their world snapshot. Clear World resets the
+calendar and growth along with the world; undoing Clear restores them together.
+The new fields are optional in version 3 saves; older worlds default to Day 1,
+Morning, zero XP and 50 happiness, and get initial choices without rewards.
+
+`activities_test.dart` covers phase settlement, rollover, persistence, legacy
+loading, encouragement, contention, unreachable nodes, idle choices, animation
+independence, canceled activities and history. `activities_view_test.dart`
+covers the calendar controls, encouragement, live friend status, and compact
+portrait/landscape layouts.

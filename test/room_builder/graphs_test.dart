@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/room_builder/controller.dart';
+import 'package:flatmates/room_builder/dev_tools.dart';
 import 'package:flatmates/room_builder/graph_display.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/presentation.dart';
@@ -124,7 +125,6 @@ void main() {
       final cached = w.objectGraph;
       w.showGraph.value = false;
       w.showRoomColors.value = false;
-      w.wallFadeDistance.value = 8;
       expect(w.objectGraph, same(cached));
       final barrier = partition(w, const Offset(1.5, .75));
       expect(
@@ -339,7 +339,17 @@ void main() {
       await tester.tap(find.text('devtools'));
       await tester.pumpAndSettle();
       final colors = find.byKey(const Key('room-colors'));
-      await tester.ensureVisible(colors);
+      final worldList = find
+          .descendant(
+            of: find.byType(RoomBuilderDevTools),
+            matching: find.byType(ListView),
+          )
+          .first;
+      final scrollable = find.descendant(
+        of: worldList,
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(colors, 100, scrollable: scrollable);
       await tester.pumpAndSettle();
       expect(tester.widget<SwitchListTile>(colors).value, true);
       await tester.tap(colors);
@@ -355,7 +365,7 @@ void main() {
         true,
       );
       final display = find.byKey(const Key('room-graph-display'));
-      await tester.ensureVisible(display);
+      await tester.scrollUntilVisible(display, 80, scrollable: scrollable);
       await tester.pumpAndSettle();
       await tester.tap(display);
       await tester.pumpAndSettle();

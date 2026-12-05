@@ -20,8 +20,9 @@ class RoomCatalog extends StatefulWidget {
 }
 
 class _RoomCatalogState extends State<RoomCatalog> {
-  static const rowHeight = 64.0, visibleRows = 2.4;
-  final categories = (RoomItem.values.map((i) => i.category).toSet().toList()
+  static const rowHeight = 64.0, titleHeight = 24.0;
+  static const labelGap = 8.0, itemLabelHeight = 20.0;
+  final categories = (RoomItem.buildable.map((i) => i.category).toSet().toList()
     ..sort());
   late final PageController vertical;
   late int rowPage;
@@ -29,8 +30,8 @@ class _RoomCatalogState extends State<RoomCatalog> {
   int columnAt(int row) =>
       columnsByCategory[categories[row % categories.length]] ?? 0;
   RoomItem? emitted;
-  bool get wraps => categories.length > 2;
-  List<RoomItem> itemsAt(int row) => RoomItem.values
+  bool get wraps => categories.length > 1;
+  List<RoomItem> itemsAt(int row) => RoomItem.buildable
       .where((i) => i.category == categories[row % categories.length])
       .toList();
 
@@ -42,11 +43,7 @@ class _RoomCatalogState extends State<RoomCatalog> {
     columnsByCategory[widget.selected.category] = itemsAt(
       category,
     ).indexOf(widget.selected);
-    vertical = PageController(
-      initialPage: rowPage,
-      keepPage: false,
-      viewportFraction: 1 / visibleRows,
-    );
+    vertical = PageController(initialPage: rowPage, keepPage: false);
   }
 
   void emit(RoomItem item) {
@@ -55,7 +52,7 @@ class _RoomCatalogState extends State<RoomCatalog> {
   }
 
   void chooseRow(int page) {
-    // PageView's leading edge is the selection slot (padEnds: false).
+    // Each vertical page contains exactly one category row.
     final actual = wraps ? page : page.clamp(0, categories.length - 1);
     setState(() => rowPage = actual);
     final items = itemsAt(actual);
@@ -121,39 +118,62 @@ class _RoomCatalogState extends State<RoomCatalog> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final fit = (constraints.maxWidth / 44).floor().clamp(3, 7);
+      final fit = (constraints.maxWidth / 44).floor().clamp(1, 7);
       final columns = fit.isEven ? fit - 1 : fit;
       return SizedBox(
         key: const Key('room-catalog'),
-        height: rowHeight * visibleRows,
-        child: PageView.builder(
-          key: const Key('catalog-rows'),
-          controller: vertical,
-          scrollDirection: Axis.vertical,
-          padEnds: false,
-          // A short list has trailing space so its last row can reach the top.
-          itemCount: wraps ? null : categories.length + 2,
-          onPageChanged: (page) {
-            if (!wraps && page >= categories.length) {
-              alignRow(categories.length - 1);
-              return;
-            }
-            chooseRow(page);
-          },
-          itemBuilder: (context, page) {
-            if (!wraps && page >= categories.length) return const SizedBox();
-            final items = itemsAt(page);
-            return _CatalogRow(
-              key: ValueKey('category-page-$page'),
-              items: items,
-              selected: items[columnAt(page).clamp(0, items.length - 1)],
-              active: page == rowPage,
-              columns: columns,
-              stock: widget.stock,
-              onSelected: (item) => chooseItem(page, item),
-              onBlueprint: widget.onBlueprint,
-            );
-          },
+        height: rowHeight + titleHeight + labelGap + itemLabelHeight,
+        child: Column(
+          children: [
+            SizedBox(
+              height: titleHeight,
+              child: Center(
+                child: Text(
+                  itemsAt(rowPage).first.categoryLabel.toUpperCase(),
+                  key: const Key('catalog-category-title'),
+                  style: const TextStyle(fontSize: 12, color: Colors.white70),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            const SizedBox(height: labelGap),
+            SizedBox(
+              height: itemLabelHeight,
+              child: Center(
+                child: Text(
+                  widget.selected.label,
+                  key: const Key('catalog-selected-item-title'),
+                  style: const TextStyle(fontSize: 12, color: Colors.white),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            SizedBox(
+              height: rowHeight,
+              child: PageView.builder(
+                key: const Key('catalog-rows'),
+                controller: vertical,
+                scrollDirection: Axis.vertical,
+                itemCount: wraps ? null : categories.length,
+                onPageChanged: chooseRow,
+                itemBuilder: (context, page) {
+                  final items = itemsAt(page);
+                  return _CatalogRow(
+                    key: ValueKey('category-page-$page'),
+                    items: items,
+                    selected: items[columnAt(page).clamp(0, items.length - 1)],
+                    active: page == rowPage,
+                    columns: columns,
+                    stock: widget.stock,
+                    onSelected: (item) => chooseItem(page, item),
+                    onBlueprint: widget.onBlueprint,
+                  );
+                },
+              ),
+            ),
+          ],
         ),
       );
     },
@@ -216,7 +236,7 @@ class _CatalogRowState extends State<_CatalogRow> {
     localSelection = null;
   }
 
-  bool get wraps => widget.items.length >= 7;
+  bool get wraps => widget.items.length > widget.columns;
   @override
   void dispose() {
     pages.dispose();

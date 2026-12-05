@@ -1,14 +1,23 @@
 import 'dart:math' as math;
-import 'package:vector_math/vector_math_64.dart' show Vector3;
-import 'wall_visibility.dart';
 import 'package:flutter/material.dart';
 import '../geometry/geometry.dart' show MaterialModel;
 import '../protoplane/meshes.dart';
-import '../protoplane/wall_reveal.dart';
 import '../rendering/mesh.dart';
 import '../rendering/scene/camera.dart';
 import 'model.dart';
 import 'controller.dart';
+
+const roomSurfaceDepth = .01;
+
+/// The render slab extends from zero to roomSurfaceDepth along the normal.
+/// Put ink outside whichever side faces the eye, never inside/behind the slab.
+double faceSurfaceOffset(Camera camera, CraftPlane frame) =>
+    (camera.position - frame.origin).dot(frame.normal) >= 0
+    ? roomSurfaceDepth
+    : 0;
+
+double faceInkOffset(Camera camera, CraftPlane frame) =>
+    faceSurfaceOffset(camera, frame) == 0 ? -.004 : roomSurfaceDepth + .004;
 
 const roomBackground = Color(0xff202323);
 const roomAccent = Color(0xffe9b975);
@@ -108,50 +117,6 @@ List<Mesh> itemMeshes(RoomEntity e, {double opacity = 1, Color? tint}) {
   return result;
 }
 
-double surfaceOpacity(
-  RoomSurface s,
-  RoomEntity e,
-  Camera camera,
-  double distance, {
-  bool focused = false,
-  bool preserveWalls = false,
-  double fadeDistance = 5,
-  Iterable<Vector3> revealTargets = const [],
-}) {
-  if (focused) return 1;
-  if (s.key == 'roof') return 0;
-  if (!s.wall || preserveWalls || fadeDistance <= 0) return 1;
-  final obstruction = wallObstruction(
-    s,
-    camera,
-    revealTargets,
-    twoSided: e.item == RoomItem.partition,
-  );
-  if (obstruction == 0) return 1;
-  final center = e.frame.point(e.object.region.bounds.center);
-  final faded = wallRevealOpacity(
-    // Use the face normal and view direction, not a radial approximation
-    // from the footprint bounding-box center (incorrect for sloped walls).
-    camera: camera.position,
-    target: camera.target,
-    roomCenter: center,
-    wallCenter: s.frame.point(s.frame.region.bounds.center),
-    wallNormal:
-        e.item == RoomItem.partition && s.frame.normal.dot(-camera.forward) < 0
-        ? -s.frame.normal
-        : s.frame.normal,
-    viewForward: camera.forward,
-    settings: WallRevealSettings(
-      closeDistance: fadeDistance / 2,
-      farDistance: fadeDistance,
-      innerRadius: 1,
-      outerRadius: 3,
-      minimumOpacity: .03,
-    ),
-  );
-  return 1 - (1 - faded) * obstruction;
-}
-
 class FaceInkPainter extends CustomPainter {
   FaceInkPainter(
     this.world,
@@ -178,7 +143,12 @@ class FaceInkPainter extends CustomPainter {
       double width,
     ) {
       final projected = points
-          .map((p) => camera.projectToScreen(frame.point(p, .014), size))
+          .map(
+            (p) => camera.projectToScreen(
+              frame.point(p, faceInkOffset(camera, frame)),
+              size,
+            ),
+          )
           .toList();
       if (projected.any((p) => p == null) || projected.length < 2) return;
       final p = Path()..moveTo(projected.first!.dx, projected.first!.dy);
@@ -225,21 +195,32 @@ class FaceInkPainter extends CustomPainter {
       ) {
         final p = Offset(x, y);
         if (!s.regions.any((r) => r.contains(p))) continue;
-        final at = camera.projectToScreen(s.frame.point(p, .015), size);
+        final at = camera.projectToScreen(
+          s.frame.point(p, faceInkOffset(camera, s.frame)),
+          size,
+        );
         if (at != null) {
           canvas.drawCircle(at, 1.7, Paint()..color = const Color(0x99726e65));
         }
       }
     }
     for (final vertex in s.frame.region.outer) {
-      final at = camera.projectToScreen(s.frame.point(vertex, .015), size);
+      final at = camera.projectToScreen(
+        s.frame.point(vertex, faceInkOffset(camera, s.frame)),
+        size,
+      );
       if (at != null) canvas.drawCircle(at, 2.5, Paint()..color = roomAccent);
     }
     if (cutting) {
       final region = contourCut(stroke, s.frame.region, spacing);
       if (region != null) {
         final projected = region.outer
-            .map((p) => camera.projectToScreen(s.frame.point(p, .014), size))
+            .map(
+              (p) => camera.projectToScreen(
+                s.frame.point(p, faceInkOffset(camera, s.frame)),
+                size,
+              ),
+            )
             .toList();
         if (projected.every((p) => p != null)) {
           final outline = Path()..addPolygon(projected.cast<Offset>(), true);

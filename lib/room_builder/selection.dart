@@ -97,10 +97,14 @@ class RoomSelection extends ChangeNotifier {
   }
 
   RoomTarget? selected, hovered;
+
+  /// Explicit selections, including reselecting a pinned target.
+  int selectionRevision = 0;
   SelectionKind? filter;
   String? assigning;
   void select(RoomTarget? target) {
     selected = target;
+    if (target != null) selectionRevision++;
     assigning = null;
     notifyListeners();
   }
@@ -118,7 +122,10 @@ class RoomSelection extends ChangeNotifier {
   }
 
   void assign([RoomTarget? friend]) {
-    if (friend != null) selected = friend;
+    if (friend != null) {
+      selected = friend;
+      selectionRevision++;
+    }
     if (selected?.kind != SelectionKind.friend) return;
     assigning = selected!.id;
     hovered = null;

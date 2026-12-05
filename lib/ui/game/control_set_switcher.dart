@@ -1,4 +1,3 @@
-import 'dart:collection';
 import 'package:flutter/material.dart';
 
 class ControlSet {
@@ -12,72 +11,67 @@ class ControlSet {
   final Widget child;
 }
 
-/// Arrow navigation through an ordered, wrapping list. Each panel stays mounted
-/// so paging between toolsets preserves its scroll positions and selection.
+/// Persistent toolset icons. Selecting the open set closes it; hidden panels
+/// stay mounted to preserve their scroll positions and selection.
 class ControlSetSwitcher extends StatefulWidget {
   const ControlSetSwitcher({
     super.key,
     required this.sets,
     required this.onChanged,
-    this.initialIndex = 0,
+    required this.selectedIndex,
     this.height = 153.6,
-  }) : assert(sets.length > 0);
+  }) : assert(sets.length > 0),
+       assert(
+         selectedIndex == null ||
+             (selectedIndex >= 0 && selectedIndex < sets.length),
+       );
+
   final List<ControlSet> sets;
-  final ValueChanged<int> onChanged;
-  final int initialIndex;
+  final ValueChanged<int?> onChanged;
+  final int? selectedIndex;
   final double height;
+
   @override
   State<ControlSetSwitcher> createState() => _ControlSetSwitcherState();
 }
 
 class _ControlSetSwitcherState extends State<ControlSetSwitcher>
     with SingleTickerProviderStateMixin {
-  late int index = widget.initialIndex;
+  late int? current = widget.selectedIndex;
   int? previous;
   int direction = 1;
-  final pending = Queue<int>();
+  bool opening = false;
   late final AnimationController animation =
       AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 240),
         value: 1,
       )..addStatusListener((status) {
-        if (status == AnimationStatus.completed) {
-          setState(() => previous = null);
-          if (pending.isNotEmpty) advance(pending.removeFirst());
-        }
+        if (status != AnimationStatus.completed) return;
+        setState(() => previous = null);
+        // Coalesce rapid taps to the latest requested panel after this slide.
+        transition();
       });
-  void advance(int step) {
-    if (widget.sets.length < 2) return;
-    if (animation.isAnimating) {
-      pending.add(step);
-      return;
-    }
+
+  void transition() {
+    if (animation.isAnimating || current == widget.selectedIndex) return;
     final reduced = MediaQuery.disableAnimationsOf(context);
     setState(() {
-      previous = reduced ? null : index;
-      direction = step;
-      index = (index + step) % widget.sets.length;
+      final next = widget.selectedIndex;
+      previous = reduced ? null : current;
+      opening = current == null;
+      if (current != null && next != null) {
+        direction = next > current! ? 1 : -1;
+      }
+      current = next;
     });
-    widget.onChanged(index);
     if (!reduced) animation.forward(from: 0);
   }
 
   @override
   void didUpdateWidget(ControlSetSwitcher oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.initialIndex != oldWidget.initialIndex &&
-        widget.initialIndex != index) {
-      pending.clear();
-      previous = index;
-      final target = widget.initialIndex;
-      direction =
-          (target - index + widget.sets.length) % widget.sets.length == 1
-          ? 1
-          : -1;
-      index = target;
-      animation.forward(from: 0);
-    }
+    transition();
   }
 
   @override
@@ -90,90 +84,82 @@ class _ControlSetSwitcherState extends State<ControlSetSwitcher>
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
-      SizedBox(
-        height: widget.height,
-        child: Row(
-          children: [
-            SizedBox(
-              width: 48,
-              child: IconButton(
-                key: const Key('previous-controls'),
-                tooltip: 'Previous controls',
-                onPressed: widget.sets.length > 1 ? () => advance(-1) : null,
-                icon: const Icon(Icons.chevron_left),
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              ),
-            ),
-            Expanded(
-              child: ClipRect(
-                child: AnimatedBuilder(
-                  animation: animation,
-                  builder: (context, _) {
-                    final progress = Curves.easeInOutCubic.transform(
-                      animation.value,
-                    );
-                    return Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        for (var i = 0; i < widget.sets.length; i++)
-                          Offstage(
-                            offstage: i != index && i != previous,
-                            child: TickerMode(
-                              enabled: i == index || i == previous,
-                              child: IgnorePointer(
-                                ignoring: i != index || animation.isAnimating,
-                                child: ExcludeSemantics(
-                                  excluding:
-                                      i != index || animation.isAnimating,
-                                  child: FractionalTranslation(
-                                    key: ValueKey('control-set-$i'),
-                                    translation: Offset(
-                                      i == index
-                                          ? direction * (1 - progress)
-                                          : -direction * progress,
-                                      0,
-                                    ),
-                                    child: widget.sets[i].child,
-                                  ),
+      Offstage(
+        offstage: current == null && previous == null,
+        child: SizedBox(
+          height: widget.height,
+          child: ClipRect(
+            child: AnimatedBuilder(
+              animation: animation,
+              builder: (context, _) {
+                final progress = Curves.easeInOutCubic.transform(
+                  animation.value,
+                );
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    for (var i = 0; i < widget.sets.length; i++)
+                      Offstage(
+                        key: ValueKey('control-set-$i'),
+                        offstage: i != current && i != previous,
+                        child: TickerMode(
+                          enabled: i == current || i == previous,
+                          child: IgnorePointer(
+                            ignoring:
+                                animation.isAnimating ||
+                                i != widget.selectedIndex,
+                            child: ExcludeSemantics(
+                              excluding:
+                                  animation.isAnimating ||
+                                  i != widget.selectedIndex,
+                              child: FractionalTranslation(
+                                key: ValueKey('control-set-slide-$i'),
+                                translation: i == current
+                                    ? (opening
+                                          ? Offset(0, 1 - progress)
+                                          : Offset(
+                                              direction * (1 - progress),
+                                              0,
+                                            ))
+                                    : (current == null
+                                          ? Offset(0, progress)
+                                          : Offset(-direction * progress, 0)),
+                                child: Align(
+                                  alignment: Alignment.bottomCenter,
+                                  child: widget.sets[i].child,
                                 ),
                               ),
                             ),
                           ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ),
-            SizedBox(
-              width: 48,
-              child: IconButton(
-                key: const Key('next-controls'),
-                tooltip: 'Next controls',
-                onPressed: widget.sets.length > 1 ? () => advance(1) : null,
-                icon: const Icon(Icons.chevron_right),
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              ),
-            ),
-          ],
-        ),
-      ),
-      SizedBox(
-        height: 40,
-        child: Center(
-          child: Tooltip(
-            message: widget.sets[index].label,
-            child: Semantics(
-              label: widget.sets[index].label,
-              child: Icon(
-                widget.sets[index].icon,
-                key: const Key('active-control-set'),
-                size: 24,
-                color: const Color(0xffe9b975),
-              ),
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
           ),
         ),
+      ),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          for (var i = 0; i < widget.sets.length; i++)
+            Semantics(
+              selected: i == widget.selectedIndex,
+              child: IconButton(
+                key: ValueKey('control-set-toggle-$i'),
+                tooltip: widget.sets[i].label,
+                isSelected: i == widget.selectedIndex,
+                color: i == widget.selectedIndex
+                    ? const Color(0xffe9b975)
+                    : Colors.white54,
+                onPressed: () =>
+                    widget.onChanged(i == widget.selectedIndex ? null : i),
+                icon: Icon(widget.sets[i].icon),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              ),
+            ),
+        ],
       ),
     ],
   );

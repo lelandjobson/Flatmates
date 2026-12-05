@@ -75,11 +75,16 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   final blobShadows = RoomBlobShadows();
   late final Ticker friendTicker;
   Duration? _friendTime;
-  double _saveClock = 0, _hoverClock = 0, _revealClock = 0;
-  final _friendWalls = <(RoomSurface, RoomEntity, Mesh)>[];
+  double _saveClock = 0, _hoverClock = 0;
+  final visibility = RoomVisibility();
+  final panShake = PanShakeDetector();
+  SceneHideTarget? _shakeTarget;
+  late final Ticker visibilityTicker;
+  Duration? _visibilityTime;
   final selectionGlow = RoomSelectionGlow();
   late final Ticker glowTicker;
   Duration? _glowTime;
+  int _selectionRevision = 0;
   bool _syncingSelection = false, _followingCamera = false;
   RoomTarget? _trackedTarget;
 
@@ -122,12 +127,14 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       }
     }
     _syncTracking();
-    selectionGlow.hover(
-      mode == _Mode.properties && selection.hovered != selection.selected
-          ? selection.hovered
-          : null,
-    );
-    if (selection.selected case final target?) selectionGlow.remove(target);
+    if (_selectionRevision != selection.selectionRevision) {
+      _selectionRevision = selection.selectionRevision;
+      if (mode == _Mode.properties &&
+          !MediaQuery.disableAnimationsOf(context) &&
+          selection.selected != null) {
+        selectionGlow.flash(selection.selected!);
+      }
+    }
     scene.markMeshesChanged(selectionGlow.apply(world, scene.meshes));
     if (selectionGlow.fading && !glowTicker.isActive) {
       _glowTime = null;
@@ -167,11 +174,6 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       },
     );
     _followSelected();
-    _revealClock += dt;
-    if (_revealClock >= .1) {
-      _revealClock = 0;
-      changed.addAll(_updateFriendWalls());
-    }
     final shadows = blobShadows.updateFriends(
       world,
       friendSimulation,
@@ -179,10 +181,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     );
     changed.addAll(shadows.changed);
     if (shadows.topology) {
-      scene.setMeshes([
+      final meshes = [
         ...scene.meshes.where((m) => m.blobShadow == null),
         ...blobShadows.meshes,
-      ]);
+      ];
+      _applyVisibility(meshes);
+      scene.setMeshes(meshes);
     } else {
       scene.markMeshesChanged(changed);
     }
@@ -198,42 +202,93 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     }
   }
 
-  // Update only wall materials as occupants wander; retain geometry and meshes.
-  Set<Mesh> _updateFriendWalls() {
-    if (_friendWalls.isEmpty ||
-        !world.friends.values.any((f) => f.collected && f.homeVolume != null)) {
-      return {};
+  void _animateVisibility() {
+    if (visibility.animating && !visibilityTicker.isActive) {
+      _visibilityTime = null;
+      visibilityTicker.start();
     }
-    final preserve = mode == _Mode.build && selected.isOpening;
-    final targets = preserve
-        ? <String, List<Vector3>>{}
-        : wallRevealTargets(world, camera);
-    final opacities = <String, double>{};
-    final changed = <Mesh>{};
-    for (final (surface, entity, mesh) in _friendWalls) {
-      final key = '${surface.owner}/${surface.key}';
-      final opacity = opacities.putIfAbsent(key, () {
-        final value = surfaceOpacity(
-          surface,
-          entity,
-          camera,
-          navigation.distance,
-          preserveWalls: preserve,
-          fadeDistance: world.wallFadeDistance.value,
-          revealTargets: targets[entity.id] ?? const [],
+  }
+
+  void _visibilityTick(Duration elapsed) {
+    final previous = _visibilityTime ?? Duration.zero;
+    _visibilityTime = elapsed;
+    visibility.advance((elapsed - previous).inMicroseconds / 1000000);
+    _refresh();
+    setState(() {});
+    if (!visibility.animating) {
+      visibilityTicker.stop();
+      _visibilityTime = null;
+    }
+  }
+
+  SceneHideTarget? _shakeHit() {
+    final hit =
+        SceneHitTester(scene: scene, camera: camera, viewportSize: viewport)
+            .hitTestAll(
+              viewport.center(Offset.zero),
+              includeMesh: (mesh) =>
+                  mesh.visible &&
+                  mesh.material.opacity >= .4 &&
+                  world.entities.containsKey(mesh.id.split('/').first),
+            )
+            .firstOrNull;
+    if (hit == null) return null;
+    final parts = hit.meshId.split('/');
+    final entity = world.entities[parts.first]!;
+    if (entity.item.isWallStructure) {
+      if (parts.length < 2 || !parts[1].startsWith('wall-')) return null;
+      return (owner: entity.id, face: parts[1]);
+    }
+    return (owner: entity.id, face: null);
+  }
+
+  void _hideShakeTarget() {
+    final target = _shakeTarget;
+    if (target == null) return;
+    visibility.hide(
+      target,
+      navigation.distance,
+      reducedMotion: MediaQuery.disableAnimationsOf(context),
+    );
+    _animateVisibility();
+    _refresh();
+    setState(() {});
+  }
+
+  void _restoreAtZoomLimit() {
+    if (navigation.distance < navigation.maxDistance - .001) return;
+    visibility.zoom(
+      navigation.distance,
+      forceRestore: true,
+      reducedMotion: MediaQuery.disableAnimationsOf(context),
+    );
+    _animateVisibility();
+    _refresh();
+    setState(() {});
+  }
+
+  void _applyVisibility(Iterable<Mesh> meshes) {
+    for (final mesh in meshes) {
+      final parts = mesh.id.split('/');
+      final blob = parts.first == '@blob';
+      final entity =
+          world.entities[blob && parts.length > 1 ? parts[1] : parts.first];
+      if (entity == null) continue;
+      var opacity = visibility.entityOpacity(entity, world.entities);
+      if (entity.item.isWallStructure && !blob && parts.length > 1) {
+        opacity = math.min(
+          opacity,
+          visibility.opacity((owner: entity.id, face: parts[1])),
         );
-        if (value > .4) {
-          visible.add(key);
-        } else {
-          visible.remove(key);
-        }
-        return (value < .04 ? 0 : value) *
-            volumeCreationOpacity(
-              creationAnimations[surface.owner]?.value ?? 1,
-            );
-      });
+        opacity *= volumeCreationOpacity(
+          creationAnimations[entity.id]?.value ?? 1,
+        );
+      }
+      if (blob) opacity *= .38;
       final material = mesh.material;
-      if ((material.opacity - opacity).abs() < .001) continue;
+      mesh.visible = opacity > .001;
+      mesh.castsShadow = !blob && opacity > .001;
+      if ((material.opacity - opacity).abs() < .0001) continue;
       mesh.material = MaterialModel(
         color: material.color,
         opacity: opacity,
@@ -244,9 +299,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         perFaceColors: material.perFaceColors,
         exactPerFaceColors: material.exactPerFaceColors,
       );
-      changed.add(mesh);
     }
-    return changed;
   }
 
   void _saveFriendPositions() {
@@ -315,10 +368,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                       ? 'Undiscovered'
                       : world.friendRoom(f) == null
                       ? 'Unassigned'
-                      : selection.title(world, (
-                          kind: SelectionKind.room,
-                          id: world.friendRoom(f)!,
-                        )),
+                      : '${world.activityLabel(f)}\nLevel ${f.growthLevel} · ${f.happiness} happiness',
                 ),
                 onTap: () => Navigator.pop(context, f),
               ),
@@ -346,7 +396,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   String? loadError, selectedObject;
   RoomItem selected = RoomItem.square;
   final placementTurns = <RoomItem, int>{};
-  _Mode mode = _Mode.build;
+  _Mode? mode = _Mode.build;
   _Tool tool = _Tool.pencil;
   RoomSurface? focus;
   bool globalFocus = false, exitedFocusGesture = false;
@@ -367,6 +417,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     WidgetsBinding.instance.addObserver(this);
     friendTicker = createTicker(_friendTick);
     glowTicker = createTicker(_glowTick);
+    visibilityTicker = createTicker(_visibilityTick);
     renderer.addListener(_rendererChanged);
     renderer.startFrameTimings();
     world =
@@ -392,6 +443,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       camera: camera,
       vsync: this,
       orthographic: true,
+      // Zoom the projection, keeping the eye above the one-unit walls even
+      // at the closest magnification. Reducing near cannot fix an eye inside
+      // the room: geometry behind that eye would still be clipped.
+      orthographicEyeDistance: 8,
       ladderZoom: false,
       minDistance: .6,
       maxDistance: 30,
@@ -433,7 +488,6 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       }
       world.addListener(_worldChanged);
       world.roomSnapTolerance.addListener(_previewSettingsChanged);
-      world.wallFadeDistance.addListener(_previewSettingsChanged);
       world.showGraph.addListener(_previewSettingsChanged);
       world.showRoomColors.addListener(_previewSettingsChanged);
       operationSubscription = world.operationEvents.listen(_operationEvent);
@@ -475,6 +529,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     _saveFriendPositions();
     friendTicker.dispose();
     glowTicker.dispose();
+    visibilityTicker.dispose();
     selection.removeListener(_selectionChanged);
     friendSimulation.dispose();
     selection.dispose();
@@ -489,7 +544,6 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     creationAnimations.clear();
     previewFade.dispose();
     world.roomSnapTolerance.removeListener(_previewSettingsChanged);
-    world.wallFadeDistance.removeListener(_previewSettingsChanged);
     world.showGraph.removeListener(_previewSettingsChanged);
     world.showRoomColors.removeListener(_previewSettingsChanged);
     world.removeListener(_worldChanged);
@@ -562,6 +616,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _cameraChanged() {
     if (mounted && !globalFocus && !overlay) {
+      visibility.zoom(
+        navigation.distance,
+        reducedMotion: MediaQuery.disableAnimationsOf(context),
+      );
+      _animateVisibility();
       if (_followingCamera) {
         // Camera-only follow: retain meshes/geometry; refresh projection uniforms.
         scene.notifyListeners();
@@ -573,30 +632,30 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     }
   }
 
-  Vector3? _onPlane(Offset at, CraftPlane frame) {
+  Vector3? _onPlane(Offset at, CraftPlane frame, {double normalOffset = 0}) {
     final ray = camera.unprojectRay(at, viewport);
     return ray == null
         ? null
         : Camera.intersectPlane(
             ray: ray,
-            point: frame.origin,
+            point: frame.origin + frame.normal * normalOffset,
             normal: frame.normal,
           );
   }
 
-  ({RoomSurface surface, Offset point})? _surfaceHit(
-    Offset at, {
-    bool includeCutawayWalls = false,
-  }) {
+  ({RoomSurface surface, Offset point})? _surfaceHit(Offset at) {
     final hits = <({RoomSurface surface, Offset point, double distance})>[];
     for (final s in world.surfaces) {
-      // Cutaways are presentation only. Architecture can still attach to a
-      // faded exterior wall; normal interior/focus picking skips those walls.
-      if (!visible.contains('${s.owner}/${s.key}') &&
-          !(includeCutawayWalls && s.wall)) {
+      if (!visible.contains('${s.owner}/${s.key}')) {
         continue;
       }
-      final p = _onPlane(at, s.frame);
+      final p = _onPlane(
+        at,
+        s.frame,
+        normalOffset: world.entities[s.owner]!.item.isWallStructure
+            ? faceSurfaceOffset(camera, s.frame)
+            : 0,
+      );
       if (p == null) continue;
       final local = s.frame.local(p);
       if (!s.regions.any((r) => r.contains(local))) continue;
@@ -612,7 +671,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   ({RoomSurface surface, Offset point})? _placementHit(Offset at) {
-    final direct = _surfaceHit(at, includeCutawayWalls: selected.isOpening);
+    final direct = _surfaceHit(at);
     var result = direct;
     var distance = direct == null
         ? double.infinity
@@ -624,7 +683,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           ? surface.wall
           : surface.key == 'floor' ||
                 (selected == RoomItem.pillow && surface.key == 'top');
-      if (!compatible || surface.regions.isEmpty) continue;
+      if (!compatible ||
+          surface.regions.isEmpty ||
+          !visible.contains('${surface.owner}/${surface.key}')) {
+        continue;
+      }
       final p = _onPlane(at, surface.frame);
       if (p == null) continue;
       final local = surface.frame.local(p);
@@ -662,37 +725,19 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       applyPose: false,
     );
     visible.clear();
-    _friendWalls.clear();
     final meshes = <Mesh>[];
-    final preserveWalls = mode == _Mode.build && selected.isOpening;
-    final revealTargets = preserveWalls
-        ? <String, List<Vector3>>{}
-        : wallRevealTargets(world, camera);
+    visibility.retainOwners(world.entities.keys.toSet());
     for (final s in world.surfaces) {
       if (s.key == 'roof') continue;
       final e = world.entities[s.owner]!;
       if (!e.item.isWallStructure) {
-        visible.add('${s.owner}/${s.key}');
+        if (visibility.surfaceOpacity(s, world.entities) > .4) {
+          visible.add('${s.owner}/${s.key}');
+        }
         continue;
       }
-      final opacity = surfaceOpacity(
-        s,
-        e,
-        camera,
-        navigation.distance,
-        preserveWalls: preserveWalls,
-        fadeDistance: world.wallFadeDistance.value,
-        revealTargets: revealTargets[e.id] ?? const [],
-      );
+      final opacity = visibility.surfaceOpacity(s, world.entities);
       if (opacity > .4) visible.add('${s.owner}/${s.key}');
-      // Retain panels that moving occupants may reveal or restore later.
-      if (opacity < .04 &&
-          renderer.active != SceneBackend.gpu &&
-          !world.friends.values.any(
-            (f) => f.collected && f.homeVolume != null,
-          )) {
-        continue;
-      }
       for (final (index, geometry) in renderCache.surfaceGeometry(s).indexed) {
         final mesh = Mesh(
           id: '${s.owner}/${s.key}/$index',
@@ -720,7 +765,6 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           ),
         );
         meshes.add(mesh);
-        if (s.wall) _friendWalls.add((s, e, mesh));
       }
     }
     for (final e in world.visibleItems) {
@@ -806,6 +850,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     blobShadows.rebuild(world, friendSimulation, renderer.blobShadows);
     meshes.addAll(blobShadows.meshes);
     selectionGlow.apply(world, meshes);
+    _applyVisibility(meshes);
     scene.setMeshes(meshes);
     _hoverSelection();
     _syncTracking();
@@ -820,7 +865,6 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _modeForDemo() {
     mode = _Mode.properties;
-    world.wallFadeDistance.value = 12;
     if (widget.demo!.friends != null) world.showGraph.value = false;
     if (widget.demo == RoomDemo.assignment ||
         widget.demo == RoomDemo.wandering) {
@@ -903,7 +947,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     setState(() {});
   }
 
-  void _setMode(_Mode next) {
+  void _setMode(_Mode? next) {
     if (next == mode) return;
     if (next != _Mode.edit && globalFocus) _leaveFocus();
     selection.select(null);
@@ -1020,7 +1064,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   Offset? _snap(Offset at) {
     final s = focus;
     if (s == null) return null;
-    final p = _onPlane(at, s.frame);
+    final p = _onPlane(
+      at,
+      s.frame,
+      normalOffset: faceInkOffset(camera, s.frame),
+    );
     if (p == null) return null;
     final local = s.frame.local(p),
         spacing = faceSpacing(camera, viewport, s.frame);
@@ -1044,6 +1092,13 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _start(ScaleStartDetails d) {
     lastScale = 1;
+    panShake.reset(
+      time: d.sourceTimeStamp,
+      viewportWidth: viewport.width,
+      travelFraction: world.shakeTravelFraction.value,
+      minimumDuration: Duration(milliseconds: world.shakeDurationMs.value),
+    );
+    _shakeTarget = !globalFocus && d.pointerCount == 1 ? _shakeHit() : null;
     exitedFocusGesture = false;
     multitouch = d.pointerCount > 1;
     if (!globalFocus) navigation.beginZoom();
@@ -1069,6 +1124,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   void _update(ScaleUpdateDetails d) {
     if (exitedFocusGesture) return;
     if (d.pointerCount > 1) {
+      panShake.reset();
+      _shakeTarget = null;
       multitouch = true;
       stroke.clear();
       if (globalFocus) {
@@ -1079,6 +1136,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           return;
         }
       } else {
+        if (d.scale < lastScale) _restoreAtZoomLimit();
         navigation.zoomByScale(d.scale / lastScale);
       }
     } else if (!multitouch) {
@@ -1095,11 +1153,14 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         }
         setState(() {});
         if (renderer.active == SceneBackend.gpu) _refresh();
-      } else if (world.rooms.isNotEmpty) {
+      } else if (mode == null || world.rooms.isNotEmpty) {
         if (d.focalPointDelta != Offset.zero &&
             selection.assigning == null &&
             selection.selected != null) {
           selection.select(null);
+        }
+        if (d.sourceTimeStamp case final time?) {
+          if (panShake.add(d.focalPointDelta, time)) _hideShakeTarget();
         }
         navigation.pan(d.focalPointDelta);
       }
@@ -1108,6 +1169,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _end(ScaleEndDetails d) {
+    panShake.reset();
+    _shakeTarget = null;
     if (!globalFocus && !exitedFocusGesture) navigation.endZoom();
     if (globalFocus && focus != null && stroke.length > 1 && !multitouch) {
       final s = focus!;
@@ -1128,6 +1191,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     if (globalFocus) {
       if (e.scrollDelta.dy > 0) _leaveFocus();
     } else {
+      if (e.scrollDelta.dy > 0) _restoreAtZoomLimit();
       navigation.zoomByScroll(e.scrollDelta.dy);
     }
   }
@@ -1283,14 +1347,25 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                         ),
                       ],
                     ),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: DevToolsButton(
-                        key: devToolsButtonKey,
-                        minimumSize: const Size(80, 48),
-                        active: devToolsEntry != null,
-                        onPressed: _toggleDevTools,
-                      ),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      children: [
+                        DevToolsButton(
+                          key: devToolsButtonKey,
+                          minimumSize: const Size(80, 48),
+                          active: devToolsEntry != null,
+                          onPressed: _toggleDevTools,
+                        ),
+                        RoomDayControls(
+                          world: world,
+                          onAdvance: () {
+                            stroke.clear();
+                            world.advancePhase();
+                          },
+                        ),
+                      ],
                     ),
                     if (saveFailed)
                       Row(
@@ -1435,6 +1510,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                           volumes: world.volumeGraph,
                                           rooms: world.roomGraph,
                                           objects: world.objectGraph,
+                                          doorways: world.doorwayGraph,
                                           camera: camera,
                                         ),
                                       ),
@@ -1457,14 +1533,15 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                     onFriend: _visitFriend,
                                     onRoster: _friendRoster,
                                   ),
-                                  RoomFocusReticle(
-                                    events: world.operationEvents,
-                                    focused: globalFocus,
-                                    selectable:
-                                        mode != _Mode.build ||
-                                        (preview?.valid ?? false),
-                                    pointer: globalFocus ? operationAt : null,
-                                  ),
+                                  if (mode != null)
+                                    RoomFocusReticle(
+                                      events: world.operationEvents,
+                                      focused: globalFocus,
+                                      selectable:
+                                          mode != _Mode.build ||
+                                          (preview?.valid ?? false),
+                                      pointer: globalFocus ? operationAt : null,
+                                    ),
                                   if (gridSurface != null)
                                     Positioned(
                                       left: 12,
@@ -1483,8 +1560,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                       ),
                     ),
                     ControlSetSwitcher(
-                      initialIndex: mode.index,
-                      onChanged: (index) => _setMode(_Mode.values[index]),
+                      selectedIndex: mode?.index,
+                      onChanged: (index) =>
+                          _setMode(index == null ? null : _Mode.values[index]),
                       sets: [
                         for (final controlMode in _Mode.values)
                           ControlSet(

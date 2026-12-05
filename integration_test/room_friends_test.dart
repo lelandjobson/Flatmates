@@ -19,7 +19,6 @@ void main() {
     'native friend selection, assignment, motion and scoped GPU updates',
     (tester) async {
       final w = RoomDemo.assignment.createWorld();
-      w.wallFadeDistance.value = 12;
       final capture = GlobalKey();
       Widget app(bool animate) => RepaintBoundary(
         key: capture,
@@ -46,7 +45,7 @@ void main() {
       }
       expect(renderer.failure, isNull);
       expect(renderer.active, SceneBackend.gpu);
-      await tester.tap(find.byTooltip('Previous controls'));
+      await tester.tap(find.byTooltip('Properties'));
       await tester.pumpAndSettle();
       final overlay = tester.widget<RoomFriendOverlay>(
         find.byType(RoomFriendOverlay),

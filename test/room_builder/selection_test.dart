@@ -8,8 +8,11 @@ import 'package:flatmates/room_builder/selection.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/rendering/scene/map_look_camera_controller.dart';
 import 'package:flatmates/screens/room_builder_view.dart';
+import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import 'view_test.dart' show screenshot;
 
 void main() {
+  setUpAll(loadScreenshotFonts);
   test('hover does not select or replace a pinned selection', () {
     final selection = RoomSelection();
     addTearDown(selection.dispose);
@@ -46,12 +49,15 @@ void main() {
         for (final p in [const Offset(.75, .75), const Offset(2.25, .75)]) {
           expect(world.place(world.preview(RoomItem.square, p)), isNull);
         }
-        Widget app(bool animate) => MaterialApp(
-          home: RoomBuilderView(controller: world, animateFriends: animate),
+        Widget app(bool animate) => RepaintBoundary(
+          key: const Key('capture'),
+          child: MaterialApp(
+            home: RoomBuilderView(controller: world, animateFriends: animate),
+          ),
         );
         await tester.pumpWidget(app(false));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Previous controls'));
+        await tester.tap(find.byTooltip('Properties'));
         await tester.pumpAndSettle();
         final overlay = tester.widget<RoomFriendOverlay>(
           find.byType(RoomFriendOverlay),
@@ -69,8 +75,21 @@ void main() {
         await tester.pumpAndSettle();
         expect(overlay.selection.hovered, friend);
         expect(overlay.selection.selected, isNull);
-        expect(body.selectionGlow, 1);
+        expect(body.selectionGlow, 0);
         expect(find.byKey(const Key('selection-outline')), findsNothing);
+        final hoverBox = find.byKey(const Key('hover-outline'));
+        final hoverName = find.byKey(const Key('hover-outline-name'));
+        expect(hoverBox, findsOneWidget);
+        expect(
+          tester.widget<Text>(hoverName).data,
+          overlay.selection.title(world, friend).toUpperCase(),
+        );
+        final boxRect = tester.getRect(hoverBox);
+        final nameRect = tester.getRect(hoverName);
+        expect(nameRect.left, closeTo(boxRect.left + 6, .01));
+        expect(nameRect.top, closeTo(boxRect.top + 6, .01));
+        expect(nameRect.right, lessThanOrEqualTo(boxRect.right));
+        await screenshot(tester, 'hover-label-${size.width.toInt()}');
         expect(find.byKey(const Key('assign-friend')), findsNothing);
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         await mouse.addPointer(location: const Offset(20, 140));
@@ -80,6 +99,35 @@ void main() {
         await mouse.removePointer();
         final worldView = find.byKey(const Key('room-world'));
         await tester.tapAt(tester.getCenter(worldView));
+        final material = body.material;
+        expect(body.selectionGlow, 0);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(body.selectionGlow, closeTo(1, .01));
+        expect(find.byKey(const Key('selection-outline')), findsOneWidget);
+        expect(find.byKey(const Key('hover-outline')), findsNothing);
+        expect(
+          tester
+              .widget<Text>(find.byKey(const Key('selection-outline-name')))
+              .data,
+          overlay.selection.title(world, friend).toUpperCase(),
+        );
+        // Unrelated selection notifications must not restart the pulse.
+        overlay.selection.reconcile(world);
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(body.selectionGlow, closeTo(.5, .01));
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(body.selectionGlow, 0);
+        expect(body.material, same(material));
+        await tester.pumpAndSettle();
+        await screenshot(tester, 'selection-label-${size.width.toInt()}');
+        // Explicitly selecting the same entity produces a fresh flash.
+        await tester.tapAt(tester.getCenter(worldView));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(body.selectionGlow, closeTo(1, .01));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(body.selectionGlow, 0);
         await tester.pumpAndSettle();
         expect(overlay.selection.selected, friend);
         expect(body.selectionGlow, 0);

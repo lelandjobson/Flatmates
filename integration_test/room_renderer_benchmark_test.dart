@@ -182,7 +182,7 @@ void main() {
         expect(renderer.failure, isNull);
         expect(renderer.active, mode);
         if (guides != editing) {
-          await tester.tap(find.byTooltip('Next controls'));
+          await tester.tap(find.byTooltip('Edit controls'));
           await tester.pumpAndSettle();
           editing = guides;
           if (guides) {

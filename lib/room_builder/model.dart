@@ -22,6 +22,7 @@ enum PlacementAction {
 enum RoomItem {
   square('Square room', Icons.crop_square, 0, 'room-square'),
   triangle('Triangular room', Icons.change_history, 0, 'room-triangle'),
+  // Retained for decoding legacy saves; new doorways are wall cuts.
   door('Door', Icons.door_front_door, 1, 'door'),
   window('Window', Icons.window, 1, 'windows'),
   column('Column', Icons.account_balance, 1, 'column'),
@@ -32,9 +33,19 @@ enum RoomItem {
   pillow('Pillow', Icons.rectangle_outlined, 2, 'pillow');
 
   const RoomItem(this.label, this.icon, this.category, this.blueprint);
+  static final buildable = List<RoomItem>.unmodifiable(
+    values.where((item) => item != door),
+  );
+
   final String label, blueprint;
   final IconData icon;
   final int category;
+  String get categoryLabel => switch (category) {
+    0 => 'Volumes',
+    1 => 'Architecture',
+    2 => 'Furniture',
+    _ => throw StateError('Unknown catalog category: $category'),
+  };
   bool get isRoom => category == 0;
   bool get isWallStructure => isRoom || this == partition;
   bool get isOpening => this == door || this == window;

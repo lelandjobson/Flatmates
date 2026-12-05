@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3, Vector4;
 import '../rendering/scene/camera.dart';
 import 'graphs.dart';
+import 'doorways.dart';
 import 'model.dart';
 import 'presentation.dart' show roomFloorColor;
 
@@ -33,11 +34,13 @@ class RoomGraphPainter extends CustomPainter {
     required this.rooms,
     required this.objects,
     required this.camera,
+    this.doorways,
   });
   final VolumeGraph volumes;
   final RoomGraph rooms;
   final ObjectGraph objects;
   final Camera camera;
+  final DoorwayGraph? doorways;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -103,11 +106,16 @@ class RoomGraphPainter extends CustomPainter {
     }
     for (final edge in volumes.links) {
       final blocked = rooms.blockedVolumeEdges.contains(edge.key);
+      final doorway = doorways?.volumeConnections.contains(edge.key) ?? false;
       line(
         edge.a,
         edge.b,
-        blocked ? const Color(0x99df987e) : const Color(0x99e9b975),
-        dashed: blocked,
+        doorway
+            ? const Color(0xff87c9c2)
+            : blocked
+            ? const Color(0x99df987e)
+            : const Color(0x99e9b975),
+        dashed: blocked && !doorway,
       );
     }
     for (final (a, b) in objects.proximity) {

@@ -79,7 +79,7 @@ void main() {
         1,
         reason: 'A pinch must not place a volume',
       );
-      await tester.tap(find.byTooltip('Next controls'));
+      await tester.tap(find.byTooltip('Edit controls'));
       await tester.pumpAndSettle();
       final inkUploads = control.stats.value.geometryUploads;
       final surfaces = world.surfaces;
@@ -385,7 +385,7 @@ void main() {
       // Native desktop test windows may lose OS focus while synthetic gestures
       // continue. Resume the renderer explicitly for this presentation check.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.tap(find.byTooltip('Next controls'));
+      await tester.tap(find.byTooltip('Edit controls'));
       await tester.pumpAndSettle();
       final at = tester.getCenter(find.byKey(const Key('room-world')));
       await tester.tapAt(at);
@@ -450,10 +450,9 @@ void main() {
       );
       expect(control.failure, isNull);
       await captureImage('room-partition-gpu');
-      await tester.tap(find.byTooltip('Previous controls'));
+      await tester.tap(find.byTooltip('Build controls'));
       await tester.pumpAndSettle();
       control.resetRetro();
-      world.wallFadeDistance.value = 0;
       scene.camera!.setUp(Vector3(0, 1, 0));
       scene.camera!.setPosition(Vector3(.75, 1.5, 2));
       scene.camera!.setTarget(Vector3(.75, .5, 0));
@@ -481,21 +480,7 @@ void main() {
       await captureImage('wall-snap-footprint-gpu');
       await tester.tap(find.text('devtools'));
       await tester.pumpAndSettle();
-      final fadeSlider = find.byKey(const Key('wall-fade-distance'));
-      await tester.ensureVisible(fadeSlider);
-      await tester.pumpAndSettle();
-      tester.widget<Slider>(fadeSlider).onChanged!(8);
-      await tester.pumpAndSettle();
-      expect(world.wallFadeDistance.value, 8);
-      expect(
-        scene.meshes
-            .where((m) => m.id.startsWith('${world.rooms.first.id}/wall-0-0/'))
-            .first
-            .material
-            .opacity,
-        lessThan(.4),
-      );
-      await captureImage('wall-fade-devtools-gpu');
+      expect(find.byKey(const Key('wall-fade-distance')), findsNothing);
       final graphToggle = find.byKey(const Key('room-graph-display'));
       await tester.ensureVisible(graphToggle);
       await tester.pumpAndSettle();

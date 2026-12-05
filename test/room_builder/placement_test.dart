@@ -165,7 +165,7 @@ void main() {
           1,
         );
         await screenshot(tester, 'invalid-placement-${size.width.toInt()}');
-        select(RoomItem.door);
+        select(RoomItem.window);
         await tester.pumpAndSettle();
         expect(rotate, findsNothing);
         expect(footprint(), hasLength(1));

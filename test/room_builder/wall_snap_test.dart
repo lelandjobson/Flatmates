@@ -5,10 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
-import 'package:flatmates/room_builder/presentation.dart';
-import 'package:flatmates/room_builder/wall_visibility.dart';
+import 'package:flatmates/room_builder/presentation.dart' show itemMeshes;
 import 'package:flatmates/room_builder/dev_tools.dart';
-import 'package:flatmates/rendering/scene/camera.dart';
 
 void main() {
   late RoomBuilderController world;
@@ -174,59 +172,21 @@ void main() {
     },
   );
 
-  test(
-    'fade distance works on either side of an internal wall and can be disabled',
-    () {
-      world.place(world.preview(RoomItem.square, const Offset(2.25, .75)));
-      world.place(world.preview(RoomItem.partition, const Offset(1.5, .75)));
-      final partition = world.entities.values.last;
-      final wall = world.surface(partition.id, 'wall-0')!;
-      for (final sign in [-1.0, 1.0]) {
-        final camera = Camera(
-          name: 'partition',
-          position: Vector3(1.5 + sign * 1.5, 1, -.75),
-          target: Vector3(1.5 - sign * .5, 0, -.75),
-          projection: ProjectionType.orthographic,
-        );
-        final targets = wallRevealTargets(world, camera)[partition.id]!;
-        double opacity(double threshold) => surfaceOpacity(
-          wall,
-          partition,
-          camera,
-          2,
-          revealTargets: targets,
-          fadeDistance: threshold,
-        );
-        expect(opacity(0), 1);
-        expect(opacity(1), 1);
-        expect(opacity(8), lessThan(.4));
-      }
-    },
-  );
-
-  testWidgets(
-    'devtools fade control updates session settings without world history',
-    (tester) async {
-      final before = world.encode();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: RoomBuilderDevTools(
-              world: world,
-              onClose: () {},
-              onClear: () {},
-            ),
+  testWidgets('devtools no longer offers automatic wall fading', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RoomBuilderDevTools(
+            world: world,
+            onClose: () {},
+            onClear: () {},
           ),
         ),
-      );
-      final slider = find.byKey(const Key('wall-fade-distance'));
-      await tester.ensureVisible(slider);
-      await tester.pumpAndSettle();
-      tester.widget<Slider>(slider).onChanged!(8);
-      await tester.pump();
-      expect(world.wallFadeDistance.value, 8);
-      expect(world.encode(), before);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+      ),
+    );
+    expect(find.byKey(const Key('wall-fade-distance')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

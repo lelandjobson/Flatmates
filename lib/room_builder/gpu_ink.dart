@@ -33,7 +33,9 @@ class RoomGpuInk {
     }) {
       if (polygons.isEmpty) return;
       used.add(id);
+      final lift = faceInkOffset(camera, frame);
       final key = (
+        lift,
         frame.id,
         frame.origin.x,
         frame.origin.y,
@@ -51,7 +53,7 @@ class RoomGpuInk {
       final vertices = <Vector3>[], faces = <List<int>>[];
       for (final polygon in polygons) {
         final offset = vertices.length;
-        vertices.addAll(polygon.map((p) => frame.point(p, .014)));
+        vertices.addAll(polygon.map((p) => frame.point(p, lift)));
         faces.add(List.generate(polygon.length, (i) => offset + i));
       }
       final mesh = Mesh(

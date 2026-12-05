@@ -117,9 +117,8 @@ void main() {
         w.place(w.preview(RoomItem.partition, const Offset(1.5, .75))),
         isNull,
       );
-      w.wallFadeDistance.value = 12;
       await hold(1);
-      await tap(tester.getCenter(find.byTooltip('Previous controls')));
+      await tap(tester.getCenter(find.byTooltip('Properties')));
       await hold(1);
       var overlay = tester.widget<RoomFriendOverlay>(
         find.byType(RoomFriendOverlay),
@@ -194,7 +193,6 @@ void main() {
       chapter('A growing household', '32 friends / 16 furnished volumes');
       final crowd = RoomDemo.household32.createWorld();
       crowd.showGraph.value = false;
-      crowd.wallFadeDistance.value = 12;
       await tester.pumpWidget(app(crowd));
       await hold(1);
       final view = tester.widget<SceneView>(find.byType(SceneView));
@@ -203,7 +201,7 @@ void main() {
       camera.setTarget(Vector3(3, 0, -3));
       camera.setPosition(Vector3(7, 7, 1));
       view.scene.notifyListeners();
-      await tap(tester.getCenter(find.byTooltip('Previous controls')));
+      await tap(tester.getCenter(find.byTooltip('Properties')));
       await hold(10);
       final end = clock.elapsedMilliseconds / 1000;
       await tester.runAsync(() async {

@@ -15,7 +15,7 @@ class RoomBuilderStore {
     if (!await file.exists()) return RoomBuilderController();
     final json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
     final world = RoomBuilderController.fromJson(json);
-    if (json['version'] == 1 || json['version'] == 2) {
+    if ([1, 2, 3].contains(json['version'])) {
       // Keep the original world before the next atomic upgraded save.
       final backup = File('${directory.path}/world.v${json['version']}.json');
       if (!await backup.exists()) await file.copy(backup.path);

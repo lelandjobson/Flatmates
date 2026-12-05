@@ -147,7 +147,10 @@ void main() {
       final world = RoomBuilderController.fromJson(legacy);
       addTearDown(world.dispose);
       expect(world.adjacency, old.adjacency);
-      expect(world.stock, old.stock);
+      expect(world.stock, {
+        ...old.stock,
+        RoomItem.door: old.stock[RoomItem.door]! + 1,
+      });
       expect(world.level, old.level);
       for (final room in world.rooms) {
         expect(
@@ -156,7 +159,7 @@ void main() {
         );
         expect(room.object.depth, 1);
       }
-      for (final original in [bed, pillow, door]) {
+      for (final original in [bed, pillow]) {
         final moved = world.entities[original.id]!;
         expect(
           moved.object.region.bounds.width,
@@ -183,12 +186,16 @@ void main() {
       expect(area(first, 'wall-0-1'), 0);
       expect(area(second, 'wall-0-0'), closeTo(area(first, 'wall-0-1'), 1e-8));
       expect(area(first, 'wall-0-3'), closeTo(1.5 - .04 * 1.5, 1e-8));
-      expect(world.marks.last.points.first.dx, closeTo(.15, 1e-8));
+      expect(
+        world.marks.where((m) => !m.cut).last.points.first.dx,
+        closeTo(.15, 1e-8),
+      );
       final saved = world.encode();
       final reloaded = RoomBuilderController.fromJson(jsonDecode(saved));
       addTearDown(reloaded.dispose);
       expect(reloaded.encode(), saved); // No second resize on reload.
-      expect(world.delete(door.id), isNull);
+      expect(world.entities.containsKey(door.id), false);
+      expect(world.delete(pillow.id), isNull);
       world.history(false);
       expect(world.encode(), saved);
     },

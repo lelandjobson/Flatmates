@@ -190,6 +190,8 @@ void main() {
         w.assignFriend('friend-2', w.roomGraph.roomOfVolume[home]!),
         isNull,
       );
+      // Building can cancel a destination. A new phase chooses a fresh stay.
+      w.advancePhase();
       final sim = RoomFriendSimulation();
       addTearDown(sim.dispose);
       sim.sync(w);
@@ -229,7 +231,7 @@ void main() {
     expect(restored.stock, w.stock);
     expect(restored.friends.length, 2);
     expect(restored.friends['friend-1']!.collected, true);
-    expect(restored.toJson()['version'], 3);
+    expect(restored.toJson()['version'], 4);
   });
   test('collected friends remain assignable when there is no free floor', () {
     final w = RoomBuilderController(roomSide: .2);
@@ -292,11 +294,10 @@ void main() {
   );
 
   testWidgets(
-    'moving occupants refresh wall materials without replacing meshes',
+    'moving occupants leave walls opaque and preserve meshes',
     (tester) async {
       final w = world();
       place(w, const Offset(.75, .75));
-      w.wallFadeDistance.value = 12;
       await tester.pumpWidget(
         MaterialApp(home: RoomBuilderView(controller: w)),
       );
@@ -319,7 +320,7 @@ void main() {
         (m) => m.id.startsWith('object-0/wall-0-0/'),
       );
       final geometry = wall.geometry, graph = w.objectGraph;
-      expect(wall.material.opacity, lessThan(.5));
+      expect(wall.material.opacity, 1);
       friend.position = const Offset(.75, 1.2);
       sim.sync(w);
       for (var i = 0; i < 4; i++) {
@@ -374,7 +375,7 @@ void main() {
       place(w, const Offset(1.5, .75), RoomItem.partition);
       await tester.pumpWidget(app(w));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Previous controls'));
+      await tester.tap(find.byTooltip('Properties'));
       await tester.pumpAndSettle();
       final panel = tester.widget<RoomProperties>(find.byType(RoomProperties));
       tester

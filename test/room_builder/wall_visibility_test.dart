@@ -1,172 +1,291 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vector_math/vector_math_64.dart';
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
-import 'package:flatmates/room_builder/presentation.dart';
+import 'package:flatmates/room_builder/dev_tools.dart';
 import 'package:flatmates/room_builder/wall_visibility.dart';
-import 'package:flatmates/rendering/scene/camera.dart';
+import 'package:flatmates/screens/room_builder_view.dart';
+import 'package:flatmates/rendering/scene_view.dart';
+import 'package:flatmates/rendering/scene/map_look_camera_controller.dart';
+import 'view_test.dart' show app, screenshot;
+import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+
+Future<void> shakeCamera(WidgetTester tester) async {
+  final view = find.byKey(const Key('room-world'));
+  final gesture = await tester.startGesture(tester.getCenter(view));
+  var ms = 0;
+  final width = tester.getSize(view).width;
+  for (final fraction in [.025, -.05, .05, -.05, .05, -.05]) {
+    final dx = fraction * width;
+    ms += 100;
+    await gesture.moveBy(Offset(dx, 0), timeStamp: Duration(milliseconds: ms));
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  await gesture.up();
+}
 
 void main() {
-  late RoomBuilderController world;
-  late RoomEntity room;
-  late Camera camera;
-  setUp(() {
-    world = RoomBuilderController();
-    world.place(world.preview(RoomItem.square, Offset.zero));
-    room = world.rooms.single;
-    // These fixtures isolate floor/furniture visibility from occupants.
-    world.friends.values.single.homeVolume = null;
-    camera = Camera(
-      name: 'visibility',
-      position: Vector3(.75, 1.5, .75),
-      target: Vector3(.75, 0, -.75),
-      projection: ProjectionType.orthographic,
-    );
-  });
-  tearDown(() => world.dispose());
-  RoomSurface wall(int side) => world.surface(room.id, 'wall-0-$side')!;
-  double opacity(int side, {bool preserve = false}) => surfaceOpacity(
-    wall(side),
-    room,
-    camera,
-    camera.position.distanceTo(camera.target),
-    revealTargets: wallRevealTargets(world, camera)[room.id] ?? [],
-    preserveWalls: preserve,
+  setUpAll(loadScreenshotFonts);
+  test(
+    'shake needs sustained, prominent oscillation and viewport-relative travel',
+    () {
+      final shake = PanShakeDetector();
+      bool feed(
+        List<Offset> deltas, {
+        int stepMs = 100,
+        double width = 800,
+        double fraction = .2,
+        int duration = 500,
+      }) {
+        shake.reset(
+          time: Duration.zero,
+          viewportWidth: width,
+          travelFraction: fraction,
+          minimumDuration: Duration(milliseconds: duration),
+        );
+        var fired = false;
+        for (var i = 0; i < deltas.length; i++) {
+          fired |= shake.add(
+            deltas[i],
+            Duration(milliseconds: stepMs * (i + 1)),
+          );
+        }
+        return fired;
+      }
+
+      final oscillation = [
+        for (final dx in [20.0, -40.0, 40.0, -40.0, 40.0]) Offset(dx, 0),
+      ];
+      expect(feed(oscillation), true); // 180 px in 500 ms; threshold is 160 px.
+      expect(
+        shake.add(const Offset(-40, 0), const Duration(milliseconds: 600)),
+        false,
+      );
+      expect(
+        feed(oscillation, stepMs: 50),
+        false,
+      ); // Too short, even with enough travel.
+      expect(feed(oscillation, width: 1600), false);
+      expect(feed(oscillation, fraction: .3), false);
+      expect(feed(oscillation, duration: 750), false);
+      expect(feed(oscillation, stepMs: 250), false); // Pauses break continuity.
+      expect(feed(List.filled(8, const Offset(40, 0))), false);
+      expect(
+        feed([
+          for (var i = 0; i < 100; i++) Offset(i.isEven ? 2 : -2, 0),
+        ], stepMs: 10),
+        false,
+      );
+      expect(
+        feed([
+          for (var i = 0; i < 8; i++)
+            i < 4 ? const Offset(40, 0) : const Offset(0, 40),
+        ]),
+        false,
+      );
+      expect(feed([for (final d in oscillation) Offset(d.dx, d.dx)]), true);
+      expect(feed([for (final d in oscillation) Offset(0, d.dx)]), true);
+      expect(
+        feed([for (final d in oscillation) d * (390 / 800)], width: 390),
+        true,
+      );
+    },
   );
 
-  test('only a wall obstructing the interior floor target fades', () {
-    expect(wallRevealTargets(world, camera)[room.id], hasLength(1));
-    expect(opacity(0), lessThan(.1));
-    expect(opacity(1), 1);
-    expect(opacity(2), 1);
-    expect(opacity(3), 1);
-    expect(opacity(0, preserve: true), 1);
-  });
-
-  test('a housed friend reveals a wall with the floor reticle outside', () {
-    world.friends.values.single.homeVolume = room.id;
-    camera.setTarget(Vector3(.75, 0, .6));
-    camera.setPosition(Vector3(.75, 1.5, 2.1));
-    expect(wallRevealTargets(world, camera)[room.id], hasLength(1));
-    expect(
-      wallObstruction(
-        wall(0),
-        camera,
-        wallRevealTargets(world, camera)[room.id]!,
-      ),
-      1,
-    );
-    expect(opacity(0), lessThan(1));
-    expect(opacity(2), 1);
-  });
-
-  test('aiming outside an empty room leaves every wall opaque', () {
-    camera.setTarget(Vector3(.75, 0, .6));
-    camera.setPosition(Vector3(.75, 1.5, 2.1));
-    expect(wallRevealTargets(world, camera), isEmpty);
-    for (var i = 0; i < 4; i++) {
-      expect(opacity(i), 1);
-    }
-  });
-
-  test(
-    'occluded furniture is revealed even with the floor reticle outside',
-    () {
-      world.place(
-        world.preview(
-          RoomItem.bed,
-          const Offset(.75, .75),
-          support: world.surface(room.id, 'floor'),
+  testWidgets(
+    'Devtools tunes shake travel and duration without changing world history',
+    (tester) async {
+      final world = RoomBuilderController();
+      addTearDown(world.dispose);
+      final before = world.encode();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RoomBuilderDevTools(
+              world: world,
+              onClose: () {},
+              onClear: () {},
+            ),
+          ),
         ),
       );
-      camera.setTarget(Vector3(.75, 0, .1));
-      camera.setPosition(Vector3(.75, 1.5, 1.6));
-      expect(wallRevealTargets(world, camera)[room.id], hasLength(1));
-      expect(opacity(0), lessThan(.1));
-      expect(opacity(2), 1);
+      expect(find.text('20% width'), findsOneWidget);
+      expect(find.text('500 ms'), findsOneWidget);
+      tester.widget<Slider>(find.byKey(const Key('shake-travel'))).onChanged!(
+        .1,
+      );
+      tester.widget<Slider>(find.byKey(const Key('shake-duration'))).onChanged!(
+        750,
+      );
+      await tester.pump();
+      expect(find.text('10% width'), findsOneWidget);
+      expect(find.text('750 ms'), findsOneWidget);
+      expect(world.shakeTravelFraction.value, .1);
+      expect(world.shakeDurationMs.value, 750);
+      expect(world.encode(), before);
+      expect(world.canUndo, false);
+      await tester.pumpWidget(const SizedBox());
     },
   );
-
-  test('holes in the floor do not count as interior content', () {
-    expect(
-      world.draw(room.id, 'floor', [
-        const Offset(.5, .5),
-        const Offset(1, .5),
-        const Offset(1, 1),
-        const Offset(.5, 1),
-        const Offset(.5, .5),
-      ], cut: true),
-      isNull,
-    );
-    expect(wallRevealTargets(world, camera), isEmpty);
-    expect(opacity(0), 1);
-    world.history(false);
-    expect(opacity(0), lessThan(.1));
-  });
-
-  test('rays through an existing opening do not hide the remaining wall', () {
-    final target = wallRevealTargets(world, camera)[room.id]!.single;
-    final original = wall(0);
-    expect(wallObstruction(original, camera, [target]), 1);
-    final hit = Camera.intersectPlane(
-      ray: CameraRay(origin: target, direction: -camera.forward),
-      point: original.frame.origin,
-      normal: original.frame.normal,
-    )!;
-    final local = original.frame.local(hit);
-    expect(
-      world.draw(room.id, original.key, [
-        local + const Offset(-.15, -.15),
-        local + const Offset(.15, -.15),
-        local + const Offset(.15, .15),
-        local + const Offset(-.15, .15),
-        local + const Offset(-.15, -.15),
-      ], cut: true),
-      isNull,
-    );
-    expect(wallObstruction(wall(0), camera, [target]), 0);
-    expect(opacity(0), 1);
-  });
-
-  test('orthographic panning cannot turn a back wall into a cutaway', () {
-    final targets = wallRevealTargets(world, camera)[room.id]!;
-    camera.setPosition(camera.position + Vector3(3, 0, 0));
-    camera.setTarget(camera.target + Vector3(3, 0, 0));
-    expect(wallObstruction(wall(0), camera, targets), 1);
-    expect(wallObstruction(wall(2), camera, targets), 0);
-    expect(wallObstruction(wall(1), camera, targets), 0);
-  });
 
   test(
-    'content in front of the wall or behind the camera is not an obstruction',
+    'hidden objects fade and restore after a modest zoom out, not a pan',
     () {
-      expect(wallObstruction(wall(0), camera, [Vector3(.75, .2, .3)]), 0);
-      camera.setPosition(Vector3(.75, .5, -.25));
-      camera.setTarget(Vector3(.75, 0, -.75));
-      expect(wallObstruction(wall(0), camera, [Vector3(.75, 0, -.75)]), 0);
+      final v = RoomVisibility();
+      const wall = (owner: 'room', face: 'wall-0-0');
+      const desk = (owner: 'desk', face: null);
+      v.hide(wall, 4);
+      expect(v.opacity(wall), 1);
+      v.advance(.1);
+      expect(v.opacity(wall), closeTo(.5, 1e-8));
+      v.advance(.1);
+      expect(v.opacity(wall), 0);
+      v.zoom(4);
+      expect(v.animating, false);
+      v.zoom(2); // A later zoom-in updates the restoration reference.
+      v.hide(desk, 2, reducedMotion: true);
+      v.zoom(2.2);
+      expect(v.opacity(wall), 0);
+      expect(v.opacity(desk), 0);
+      v.zoom(2.31);
+      expect(v.animating, true);
+      v.advance(.2);
+      expect(v.hasHidden, false);
+      expect(v.opacity(wall), 1);
+      expect(v.opacity(desk), 1);
+      v.hide(wall, 30, reducedMotion: true);
+      v.zoom(30, reducedMotion: true, forceRestore: true);
+      expect(v.hasHidden, false);
     },
   );
 
-  for (final projection in ProjectionType.values) {
-    test('triangle face normals and occlusion work in ${projection.name}', () {
-      world.clear();
-      world.place(world.preview(RoomItem.triangle, Offset.zero));
-      room = world.rooms.single;
-      final points = room.object.region.outer;
-      final center = points.reduce((a, b) => a + b) / points.length.toDouble();
-      final target = world.surface(room.id, 'floor')!.frame.point(center);
-      camera.projection = projection;
-      for (var side = 0; side < 3; side++) {
-        final face = wall(side);
-        camera.setTarget(target);
-        camera.setPosition(
-          target + face.frame.normal * 1.2 + Vector3(0, 1.2, 0),
-        );
-        expect(opacity(side), lessThan(.1));
-        for (var other = 0; other < 3; other++) {
-          if (other != side) expect(opacity(other), 1);
+  for (final furniture in [false, true]) {
+    testWidgets(
+      'shake hides ${furniture ? 'furniture and shadows' : 'one wall'} until zoom out',
+      (tester) async {
+        final world = RoomBuilderController();
+        addTearDown(world.dispose);
+        world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
+        final room = world.volumes.single;
+        if (furniture) {
+          expect(
+            world.place(
+              world.preview(
+                RoomItem.bed,
+                const Offset(.75, .75),
+                support: world.surface(room.id, 'floor'),
+              ),
+            ),
+            isNull,
+          );
         }
-      }
-    });
+        await tester.pumpWidget(app(world));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Build controls'));
+        await tester.pumpAndSettle();
+        final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
+        final navigation = state.navigation as MapLookCameraController;
+        final visibility = state.visibility as RoomVisibility;
+        final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
+        final wall = world.surface(room.id, 'wall-0-0')!;
+        final entity = furniture ? world.entities.values.last : room;
+        navigation.animateLookAt(
+          furniture
+              ? entity.frame.point(entity.object.region.bounds.center, .15)
+              : wall.frame.point(const Offset(.75, .5)),
+          preserveHeight: true,
+        );
+        await tester.pumpAndSettle();
+        final before = world.encode();
+        final prefix = furniture ? '${entity.id}/' : '${room.id}/${wall.key}/';
+        final original = scene.meshes.firstWhere(
+          (m) => m.id.startsWith(prefix),
+        );
+        final geometry = original.geometry;
+        // Zooming in does not hide anything.
+        navigation.animateDistance(navigation.distance * .8);
+        await tester.pumpAndSettle();
+        expect(
+          scene.meshes.firstWhere((m) => m.id == original.id).material.opacity,
+          1,
+        );
+        await shakeCamera(tester);
+        await tester.pumpAndSettle();
+        expect(visibility.hasHidden, true);
+        final hidden = scene.meshes.firstWhere((m) => m.id == original.id);
+        expect(hidden.material.opacity, 0);
+        expect(hidden.visible, false);
+        expect(hidden.geometry, same(geometry));
+        if (furniture) {
+          expect(
+            scene.meshes
+                .where((m) => m.id.startsWith('@blob/${entity.id}/'))
+                .every((m) => !m.visible),
+            true,
+          );
+        } else {
+          expect(
+            scene.meshes
+                .where(
+                  (m) =>
+                      m.id.startsWith('${room.id}/wall-') &&
+                      !m.id.startsWith(prefix),
+                )
+                .every((m) => m.material.opacity == 1),
+            true,
+          );
+        }
+        expect(world.encode(), before);
+        await screenshot(tester, furniture ? 'shake-furniture' : 'shake-wall');
+        final zoom = await tester.createGesture(
+          kind: PointerDeviceKind.trackpad,
+        );
+        final at = tester.getCenter(find.byKey(const Key('room-world')));
+        await zoom.panZoomStart(at);
+        await zoom.panZoomUpdate(at, scale: .8);
+        await zoom.panZoomEnd();
+        await tester.pumpAndSettle();
+        expect(visibility.hasHidden, false);
+        expect(
+          scene.meshes.firstWhere((m) => m.id == original.id).material.opacity,
+          1,
+        );
+        expect(
+          scene.meshes.firstWhere((m) => m.id == original.id).visible,
+          true,
+        );
+        expect(world.encode(), before);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
   }
+
+  testWidgets('ordinary pan and focused drawing do not hide walls', (
+    tester,
+  ) async {
+    final world = RoomBuilderController();
+    addTearDown(world.dispose);
+    world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
+    await tester.pumpWidget(app(world));
+    await tester.pumpAndSettle();
+    final visibility =
+        (tester.state(find.byType(RoomBuilderView)) as dynamic).visibility
+            as RoomVisibility;
+    final view = find.byKey(const Key('room-world'));
+    await tester.drag(view, const Offset(80, 0));
+    await tester.pumpAndSettle();
+    expect(visibility.hasHidden, false);
+    await tester.tap(find.byTooltip('Edit controls'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(tester.getCenter(view));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(tester.getCenter(view));
+    await tester.pumpAndSettle();
+    await shakeCamera(tester);
+    await tester.pumpAndSettle();
+    expect(visibility.hasHidden, false);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

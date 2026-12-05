@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:vector_math/vector_math_64.dart' show Vector3;
+import 'package:flatmates/room_builder/presentation.dart' show faceInkOffset;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/gameplay/operation_event.dart';
@@ -81,7 +83,7 @@ void main() {
       world.place(world.preview(RoomItem.square, const Offset(1.5, .5)));
       await tester.pumpWidget(app(world));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Next controls'));
+      await tester.tap(find.byTooltip('Edit controls'));
       await tester.pumpAndSettle();
       final view = find.byKey(const Key('room-world'));
       final origin = tester.getTopLeft(view), size = tester.getSize(view);
@@ -141,6 +143,74 @@ void main() {
     },
   );
 
+  testWidgets('pencil and scissors work on either side of the same wall', (
+    tester,
+  ) async {
+    final world = RoomBuilderController();
+    addTearDown(world.dispose);
+    world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
+    await tester.pumpWidget(app(world));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Edit controls'));
+    await tester.pumpAndSettle();
+    final view = find.byKey(const Key('room-world'));
+    final camera = tester
+        .widget<SceneView>(find.byType(SceneView))
+        .scene
+        .camera!;
+    final wall = world.surface(world.rooms.single.id, 'wall-0-0')!;
+    final center = wall.frame.point(const Offset(.75, .5));
+    Offset at(Offset p) =>
+        tester.getTopLeft(view) +
+        camera.projectToScreen(
+          wall.frame.point(p, faceInkOffset(camera, wall.frame)),
+          tester.getSize(view),
+        )!;
+    var count = 0;
+    for (final side in [1.0, -1.0]) {
+      camera.setPosition(center + wall.frame.normal * .6 * side);
+      camera.setTarget(center);
+      camera.setUp(Vector3(0, 1, 0));
+      camera.orthographicScale = .75;
+      if (count == 0) {
+        await tester.tapAt(at(const Offset(.75, .5)));
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tapAt(at(const Offset(.75, .5)));
+        await tester.pumpAndSettle();
+      }
+      final gesture = await tester.startGesture(at(const Offset(.25, .5)));
+      await gesture.moveTo(at(const Offset(1, .5)));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(world.marks, hasLength(++count));
+      expect(world.marks.last.face, wall.key);
+      expect(world.marks.last.points.first, const Offset(.25, .5));
+      expect(world.marks.last.points.last, const Offset(1, .5));
+    }
+    await tester.tap(find.byTooltip('scissors'));
+    await tester.pumpAndSettle();
+    final points = [
+      const Offset(.25, .5),
+      const Offset(.25, .75),
+      const Offset(.75, .75),
+      const Offset(.75, 0),
+      const Offset(.25, 0),
+      const Offset(.25, .5),
+    ];
+    final cut = await tester.startGesture(at(points.first));
+    for (final p in points.skip(1)) {
+      await cut.moveTo(at(p));
+      await tester.pump(const Duration(milliseconds: 40));
+    }
+    await cut.up();
+    await tester.pumpAndSettle();
+    expect(world.marks.last.cut, true);
+    expect(world.doorwayGraph.openings, hasLength(1));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final size in [const Size(390, 844), const Size(844, 390)]) {
     testWidgets(
       'global focus locks the whole view and pinch exits without a camera jump at $size',
@@ -155,7 +225,7 @@ void main() {
         world.place(world.preview(RoomItem.square, const Offset(1.5, .5)));
         await tester.pumpWidget(app(world));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Next controls'));
+        await tester.tap(find.byTooltip('Edit controls'));
         await tester.pumpAndSettle();
         expect(painter(tester).progress, 0);
         final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;

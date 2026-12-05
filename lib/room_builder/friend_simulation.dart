@@ -61,6 +61,7 @@ class RoomFriendActor {
   double feelingCountdown = 5;
   FriendExpressionPose? lastPose;
   Offset previous, next;
+  Offset? activityTarget;
   List<WalkCell> path = [];
   FriendNavigation? nav;
   String? room;
@@ -125,17 +126,19 @@ class RoomFriendSimulation extends ChangeNotifier {
       );
       final room = world.friendRoom(f);
       final nav = room == null ? null : world.navigationFor(room);
-      if (a.nav != nav ||
+      if (a.activityTarget != f.activity?.target ||
+          a.nav != nav ||
           a.room != room ||
           (a.next - f.position).distance > 1e-6) {
         a.path.clear();
         a.previous = a.next = f.position;
-        a.pause = 1;
+        a.pause = 0;
       }
       if (a.room == null && room != null) {
         a.thought.setFeeling(kFeelingsById['love']);
         a.thought.showFeelingNow();
       }
+      a.activityTarget = f.activity?.target;
       a.room = room;
       a.nav = nav;
       a.body.visible = a.eyes.visible = !f.collected || f.homeVolume != null;
@@ -189,26 +192,13 @@ class RoomFriendSimulation extends ChangeNotifier {
           available: (p) => nav.clearSegment(a.next, p),
         );
         if (start == null) continue;
-        // Wander locally; work stays bounded as the joined room grows.
-        final candidates = <WalkCell>[];
-        final reach = (.6 / friendNavStep).ceil();
-        for (var x = start.$1 - reach; x <= start.$1 + reach; x++) {
-          for (var y = start.$2 - reach; y <= start.$2 + reach; y++) {
-            final c = (x, y);
-            if (c != start &&
-                nav.component[c] == nav.component[start] &&
-                (FriendNavigation.at(c) - a.next).distanceSquared <= .36) {
-              candidates.add(c);
-            }
-          }
+        final destination = a.activityTarget;
+        if (destination == null || (a.next - destination).distance < 1e-6) {
+          a.pause = 1;
+          continue;
         }
-        if (candidates.isNotEmpty) {
-          a.path = nav.route(
-            start,
-            candidates[_rng.nextInt(candidates.length)],
-            maxVisited: 512,
-          );
-        }
+        final end = nav.nearest(destination);
+        if (end != null) a.path = nav.route(start, end);
         a.pause = 1 + _rng.nextDouble() * 2;
       }
       if (a.path.isEmpty) continue;

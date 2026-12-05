@@ -411,20 +411,34 @@ class RoomBuilderDevTools extends StatelessWidget {
                               ),
                             ),
                             ValueListenableBuilder<double>(
-                              valueListenable: world.wallFadeDistance,
+                              valueListenable: world.shakeTravelFraction,
                               builder: (context, value, _) => _slider(
-                                'Wall fade distance',
-                                value == 0
-                                    ? 'Off'
-                                    : '${value.toStringAsFixed(2)} u',
+                                'Shake travel',
+                                '${(value * 100).round()}% width',
                                 Slider(
-                                  key: const Key('wall-fade-distance'),
+                                  key: const Key('shake-travel'),
                                   value: value,
-                                  min: 0,
-                                  max: 12,
-                                  divisions: 48,
+                                  min: .05,
+                                  max: .5,
+                                  divisions: 45,
                                   onChanged: (v) =>
-                                      world.wallFadeDistance.value = v,
+                                      world.shakeTravelFraction.value = v,
+                                ),
+                              ),
+                            ),
+                            ValueListenableBuilder<int>(
+                              valueListenable: world.shakeDurationMs,
+                              builder: (context, value, _) => _slider(
+                                'Shake duration',
+                                '$value ms',
+                                Slider(
+                                  key: const Key('shake-duration'),
+                                  value: value.toDouble(),
+                                  min: 250,
+                                  max: 1500,
+                                  divisions: 25,
+                                  onChanged: (v) =>
+                                      world.shakeDurationMs.value = v.round(),
                                 ),
                               ),
                             ),
@@ -603,7 +617,7 @@ class RoomBuilderDevTools extends StatelessWidget {
                             ]),
                           ],
                           _list([
-                            for (final item in RoomItem.values)
+                            for (final item in RoomItem.buildable)
                               ListTile(
                                 dense: true,
                                 leading: Icon(item.icon, size: 20),

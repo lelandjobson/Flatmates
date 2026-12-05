@@ -31,9 +31,12 @@ double segmentDistance(Offset a, Offset b, Offset c, Offset d) {
 
 /// Immutable clearance grid. Polygon work happens on edits, never animation.
 class FriendNavigation {
-  FriendNavigation(List<Region> floors, List<Region> obstacles)
-    : _floors = floors,
-      _obstacles = obstacles {
+  FriendNavigation(
+    List<Region> floors,
+    List<Region> obstacles, {
+    Iterable<(Offset, Offset)> passages = const [],
+  }) : _floors = floors,
+       _obstacles = obstacles {
     if (floors.isEmpty) return;
     for (var i = 0; i < floors.length; i++) {
       _floorIndex.insert("$i", floors[i].bounds);
@@ -87,6 +90,38 @@ class FriendNavigation {
           neighbors[key]!.add(next);
           neighbors[next]!.add(key);
         }
+      }
+    }
+    // A narrow doorway can sit between lattice rows. Join nearby safe cells
+    // across its threshold using the same full-segment clearance test as every
+    // other edge, without increasing grid density for the entire household.
+    for (final (entry, exit) in passages) {
+      List<WalkCell> nearby(Offset p) {
+        final x = (p.dx / friendNavStep).round();
+        final y = (p.dy / friendNavStep).round();
+        return [
+          for (var dx = -1; dx <= 1; dx++)
+            for (var dy = -1; dy <= 1; dy++)
+              if (neighbors.containsKey((x + dx, y + dy))) (x + dx, y + dy),
+        ];
+      }
+
+      final candidates =
+          [
+            for (final a in nearby(entry))
+              for (final b in nearby(exit)) (a, b),
+          ]..sort(
+            (a, b) => (at(a.$1) - at(a.$2)).distanceSquared.compareTo(
+              (at(b.$1) - at(b.$2)).distanceSquared,
+            ),
+          );
+      for (final (a, b) in candidates) {
+        if (a == b || !clearSegment(at(a), at(b))) continue;
+        if (!neighbors[a]!.contains(b)) {
+          neighbors[a]!.add(b);
+          neighbors[b]!.add(a);
+        }
+        break;
       }
     }
     for (final key in neighbors.keys) {

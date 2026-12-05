@@ -144,7 +144,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(
         tester.getSize(find.byKey(const Key('room-catalog'))).height,
-        closeTo(153.6, .01),
+        closeTo(116, .01),
       );
       final item = find.byKey(const ValueKey('catalog-square'));
       expect(tester.getSize(item).width, greaterThanOrEqualTo(44));
@@ -153,7 +153,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(world.rooms.length, 1);
       await screenshot(tester, 'world-${size.width.toInt()}');
-      await tester.tap(find.byTooltip('Next controls'));
+      await tester.tap(find.byTooltip('Edit controls'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await screenshot(tester, 'edit-${size.width.toInt()}');
@@ -244,6 +244,55 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+  testWidgets('closed toolsets allow camera navigation without world edits', (
+    tester,
+  ) async {
+    final world = RoomBuilderController(roomSide: 1);
+    addTearDown(world.dispose);
+    await tester.pumpWidget(app(world));
+    await tester.pumpAndSettle();
+    final view = find.byKey(const Key('room-world'));
+    final camera = tester
+        .widget<SceneView>(find.byType(SceneView))
+        .scene
+        .camera!;
+    final openHeight = tester.getSize(view).height;
+    final iconPosition = tester.getCenter(find.byTooltip('Build controls'));
+    final before = world.encode();
+    await tester.tap(find.byTooltip('Build controls'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RoomCatalog), findsNothing);
+    expect(find.byType(RoomFocusReticle), findsNothing);
+    expect(tester.getSize(view).height, greaterThan(openHeight));
+    expect(tester.getCenter(find.byTooltip('Build controls')), iconPosition);
+    await tester.tap(view);
+    await tester.pumpAndSettle();
+    final target = camera.target.clone();
+    await tester.drag(view, const Offset(60, 0));
+    await tester.pumpAndSettle();
+    expect((camera.target - target).length, greaterThan(.01));
+    final position = camera.position.clone();
+    await tester.tap(find.byTooltip('Rotate right'));
+    await tester.pumpAndSettle();
+    expect((camera.position - position).length, greaterThan(.01));
+    final scale = camera.orthographicScale;
+    final zoom = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+    final at = tester.getCenter(view);
+    await zoom.panZoomStart(at);
+    await zoom.panZoomUpdate(at, scale: 1.5);
+    await zoom.panZoomEnd();
+    await tester.pumpAndSettle();
+    expect(camera.orthographicScale, lessThan(scale));
+    expect(world.encode(), before);
+    await screenshot(tester, 'toolsets-closed');
+    await tester.tap(find.byTooltip('Build controls'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RoomCatalog), findsOneWidget);
+    expect(tester.getSize(view).height, openHeight);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('camera stays still before first room; pan unlocks afterwards', (
     tester,
   ) async {
@@ -276,7 +325,7 @@ void main() {
       world.place(world.preview(RoomItem.square, const Offset(.5, .5)));
       await tester.pumpWidget(app(world));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Next controls'));
+      await tester.tap(find.byTooltip('Edit controls'));
       await tester.pumpAndSettle();
       final view = find.byKey(const Key('room-world'));
       final camera = tester
@@ -308,9 +357,7 @@ void main() {
       expect(camera.target, target);
       expect(camera.orthographicScale, scale);
       await screenshot(tester, 'global-focus');
-      await tester.tapAt(tester.getCenter(view));
-      await tester.pump(const Duration(milliseconds: 60));
-      await tester.tapAt(tester.getCenter(view));
+      await tester.tap(find.byTooltip('Edit controls'));
       await tester.pumpAndSettle();
       expect(
         tester
@@ -331,7 +378,7 @@ void main() {
       world.place(world.preview(RoomItem.square, const Offset(.5, .5)));
       await tester.pumpWidget(app(world));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Next controls'));
+      await tester.tap(find.byTooltip('Edit controls'));
       await tester.pumpAndSettle();
       final view = find.byKey(const Key('room-world'));
       final camera = tester
@@ -446,7 +493,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.fling(
         find.byKey(const Key('room-catalog')),
-        const Offset(0, -90),
+        const Offset(0, 64),
         600,
       );
       await tester.pumpAndSettle();
@@ -535,7 +582,7 @@ void main() {
     expect(world.encode(), before);
     await tester.pumpWidget(const SizedBox());
   });
-  for (final item in [RoomItem.door, RoomItem.window]) {
+  for (final item in [RoomItem.window]) {
     testWidgets(
       '${item.name} keeps its supporting exterior wall visible on an older room',
       (tester) async {
@@ -560,13 +607,17 @@ void main() {
         await zoom.panZoomEnd();
         await tester.pumpAndSettle();
         final wall = world.surface(first.id, 'wall-0-3')!;
-        final distance = (camera.position - camera.target).length;
         // Aim the centered reticle at an exterior wall; retain the actual zoom.
         final target = wall.frame.point(const Offset(.5, .4));
-        final eye = target - camera.forward * distance;
+        final eye =
+            target - camera.forward * (camera.position - camera.target).length;
         camera.setPosition(eye);
         camera.setTarget(target);
-        expect(surfaceOpacity(wall, first, camera, distance), 1);
+        await tester.drag(
+          find.byKey(const Key('catalog-rows')),
+          const Offset(0, -64),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(ValueKey('catalog-${item.name}')));
         await tester.pumpAndSettle();
         expect(

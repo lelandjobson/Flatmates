@@ -22,6 +22,7 @@ class MapLookCameraController extends ChangeNotifier {
     int zoomStepCount = 3,
     this.ladderZoom = true,
     this.orthographic = false,
+    this.orthographicEyeDistance = 0,
     this.strictZoomBounds = false,
     double pitch = defaultPitch,
     this.minPitch = defaultMinPitch,
@@ -110,6 +111,10 @@ class MapLookCameraController extends ChangeNotifier {
   final bool ladderZoom;
   double restPitch;
   bool orthographic;
+
+  /// Keep the eye outside close-up geometry while orthographic zoom changes
+  /// only magnification. Zero preserves the traditional orbit distance.
+  final double orthographicEyeDistance;
 
   void configureView({
     required bool orthographic,
@@ -309,7 +314,9 @@ class MapLookCameraController extends ChangeNotifier {
     // A room/focus transition may have moved the visible camera since the
     // last map gesture. Pan from that pose without reapplying an older zoom.
     _lookAt.setFrom(camera.target);
-    _distance = (camera.position - camera.target).length;
+    _distance = camera.projection == ProjectionType.orthographic
+        ? camera.orthographicScale / math.tan(camera.fovDegrees * math.pi / 360)
+        : (camera.position - camera.target).length;
     _targetDistance = _distance;
     final before = _lookAt.clone();
     final forward = camera.forward;
@@ -630,9 +637,12 @@ class MapLookCameraController extends ChangeNotifier {
   }
 
   void _applyPose({bool notify = true}) {
-    final h = _distance * math.cos(pitch);
+    final eyeDistance = orthographic
+        ? math.max(_distance, orthographicEyeDistance)
+        : _distance;
+    final h = eyeDistance * math.cos(pitch);
     final x = _lookAt.x - h * math.cos(yaw);
-    final y = _lookAt.y + _distance * math.sin(pitch);
+    final y = _lookAt.y + eyeDistance * math.sin(pitch);
     final z = _lookAt.z - h * math.sin(yaw);
     camera.setPosition(Vector3(x, y, z));
     camera.setTarget(_lookAt);

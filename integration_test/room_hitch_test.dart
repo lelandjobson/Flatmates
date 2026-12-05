@@ -224,7 +224,7 @@ void main() {
         await action('furniture', () async {
           await tester.fling(
             find.byKey(const Key('room-catalog')),
-            const Offset(0, -90),
+            const Offset(0, 64),
             600,
           );
           await tester.pumpAndSettle();
@@ -277,7 +277,7 @@ void main() {
           );
           navigation.animateLookAt(Vector3(.45, 0, -.35));
           await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('Next controls'));
+          await tester.tap(find.byTooltip('Edit controls'));
           await tester.pumpAndSettle();
           final center = tester.getCenter(viewport);
           await tester.tapAt(center);

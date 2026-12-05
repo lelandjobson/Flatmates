@@ -145,7 +145,7 @@ class DetectedRoom {
 }
 
 /// Logical room boundaries are partitions, including partitions with doors.
-/// Openings can later describe portals without merging the room identities.
+/// DoorwayGraph connects their floor-level openings without merging identities.
 class RoomGraph {
   RoomGraph._(
     this.rooms,
