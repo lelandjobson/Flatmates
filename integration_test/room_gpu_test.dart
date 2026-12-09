@@ -398,6 +398,24 @@ void main() {
         isTrue,
       );
       expect(scene.gpuOverlays.any((m) => m.gpuGuide), isTrue);
+      final focusedSurface =
+          (tester.state(find.byType(RoomBuilderView)) as dynamic).focus
+              as RoomSurface;
+      expect(scene.meshes.where((m) => m.visible), isNotEmpty);
+      expect(
+        scene.meshes
+            .where((m) => m.visible)
+            .every(
+              (m) => m.id.startsWith(
+                '${focusedSurface.owner}/${focusedSurface.key}/',
+              ),
+            ),
+        true,
+      );
+      expect(
+        scene.meshes.where((m) => !m.visible).every((m) => !m.castsShadow),
+        true,
+      );
       // First guide use loads native materials asynchronously; settling Flutter
       // animation frames alone does not wait for those resource futures.
       for (
@@ -498,7 +516,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         scene.meshes
-            .where((m) => m.id.contains('/floor/'))
+            .where((m) => m.blobShadow == null && m.id.contains('/floor/'))
             .map((m) => m.material.color)
             .toSet()
             .length,
@@ -508,7 +526,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         scene.meshes
-            .where((m) => m.id.contains('/floor/'))
+            .where((m) => m.blobShadow == null && m.id.contains('/floor/'))
             .map((m) => m.material.color)
             .toSet()
             .length,

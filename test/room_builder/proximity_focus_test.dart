@@ -48,6 +48,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Edit controls'));
         await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('trash'));
+        await tester.pumpAndSettle();
         final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
         final navigation = state.navigation as MapLookCameraController;
         navigation.configureView(orthographic: true, pitch: math.pi / 2);
@@ -92,6 +94,8 @@ void main() {
         }
         await tester.tap(find.byTooltip('Edit controls'));
         await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('trash'));
+        await tester.pumpAndSettle();
         expect(
           scene.meshes
               .firstWhere((m) => m.id == originalMeshes.first.id)
@@ -132,7 +136,7 @@ void main() {
                 .firstWhere((m) => m.id == originalMeshes.first.id)
                 .material
                 .opacity,
-            closeTo(fadedOpacity, 1e-9),
+            1,
           );
         }
         expect(world.fadeNearbyObjects.value, true);
@@ -257,6 +261,8 @@ void main() {
       expect(selection.hovered?.id, bed.id);
       await tester.tap(find.byTooltip('Edit controls'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('trash'));
+      await tester.pumpAndSettle();
       final view = find.byKey(const Key('room-world'));
       final at = tester.getCenter(view);
       await tester.tapAt(at);
@@ -294,6 +300,8 @@ void main() {
       await tester.pumpWidget(app(world));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Edit controls'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('trash'));
       await tester.pumpAndSettle();
       final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
       final navigation = state.navigation as MapLookCameraController;

@@ -184,6 +184,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Edit controls'));
         await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('trash'));
+        await tester.pumpAndSettle();
         final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
         final navigation = state.navigation as MapLookCameraController;
         final visibility = state.visibility as RoomVisibility;
@@ -262,7 +264,7 @@ void main() {
     );
   }
 
-  testWidgets('Build fades walls with zoom while only Edit accepts shakes', (
+  testWidgets('Build fades walls with zoom while Trash accepts edit shakes', (
     tester,
   ) async {
     final world = RoomBuilderController();
@@ -296,6 +298,8 @@ void main() {
       expect(hidden.hasHidden, false);
     }
     await tester.tap(find.byTooltip('Edit controls'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('trash'));
     nav.animateLookAt(center, preserveHeight: true);
     await tester.pumpAndSettle();
     await shakeCamera(tester);

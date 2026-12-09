@@ -42,9 +42,19 @@ Long press an item to open its interactive blueprint, with a growth pulse,
 haptic feedback, fade, and world blur. X, Back, or Escape closes the overlay.
 Blueprint edits are saved separately and never spend or produce world inventory.
 
-In Edit mode, double tap anywhere in the world to enter **global focus**.
-The object under the centered reticle becomes the key object, with persistent
-dots and 100% opacity. The camera initially locks at its current pose.
+In Edit mode, double tap in the world to enter **global focus**. Pencil and
+scissors target architecture: walls, partitions, and floors, rather than furniture.
+Before focus, grid dots preview the architecture under mouse hover at any zoom;
+on touch they preview the centered reticle. Entering focus pins that previewed
+surface with persistent dots and 100% opacity. Without an architectural target,
+these tools do not enter focus. The camera initially locks at its current pose.
+
+Pencil/scissors focus isolates that exact surface, including all of its remaining
+fragments. Other walls, floors, furniture, friends, shadows, and graph/friend
+overlays are hidden; ink, dots, and cut feedback for the key surface remain.
+Hidden meshes retain their renderer resources, so entering/leaving focus does
+not rebuild their geometry. Friend animation pauses while isolated. Exiting
+restores the scene. Select another surface after leaving this isolated focus.
 A centered square reticle expands into a glowing viewport border using
 `easeInOutCubic` over 300 ms, with its stroke increasing from 2 to 6 pixels.
 Leaving focus collapses the border back to the centered reticle over 150 ms.
@@ -61,11 +71,11 @@ The dot targets and camera pose stay fixed for the duration of a stroke. Dots, i
 sit just outside the camera-facing side of the rendered wall slab. Drawing picks
 that visible surface and snaps on the same plane as the dots, so both sides are
 editable without the wall covering its own guides. Marks use the same canonical
-wall coordinates from either side. Tapping another opaque object makes it the
-key. Double-tapping a faded object selects it despite click-through and pans
+wall coordinates from either side. In the other focus-capable Edit tool (Trash),
+double-tapping a faded object selects it despite click-through and pans
 the camera to its center without changing zoom or rotation; the previous key
 returns to its distance-mapped opacity. Furniture keys show dots on the picked
-mesh face; pencil/scissors edits remain available on room surfaces. Closed scissors outlines make holes; outlines
+mesh face; pencil/scissors edits remain available on architectural surfaces. Closed scissors outlines make holes; outlines
 ending on the outer boundary remove the smaller enclosed region, previewed in
 orange. Trash taps or drags highlight objects; tapping a highlighted object
 removes it. Undo/redo covers world changes within the session.
@@ -116,12 +126,15 @@ widths, measured from the virtual zoom eye to the nearest object surface. This
 keeps fading tied to zoom even though the physical orthographic eye stays back.
 Floors remain solid placement surfaces. Faded objects pass ordinary placement,
 selection and trash clicks through; Properties and Move keep furniture opaque
-and pickable at every zoom level. Focused double-taps can select faded objects. The key
+and pickable at every zoom level. Pencil and scissors bypass proximity and
+manual hiding for all objects outside their isolated focus, independently of
+this toggle; switching tools restores the other tool's visibility policy.
+Trash focus double-taps can select faded objects. The key
 face (or whole furniture object) stays opaque. Attached objects inherit their
 support's fade. This setting is session-only and does not change saves/history.
 Disabling it restores proximity-faded objects; shake-hidden objects keep their
 independent visibility state.
-In Edit mode only, a back-and-forth pan hides the wall or furniture under the center reticle at the
+In Edit's Trash tool, a back-and-forth pan hides the wall or furniture under the center reticle at the
 start of that gesture. The default requires at least 500 ms of continuous motion,
 total travel of 20% of viewport width, and two prominent reversals (three legs).
 Travel is measured along the oscillation axis, so vertical and diagonal shakes
@@ -133,7 +146,7 @@ Devtools → World exposes **Shake travel** (5–50% width; lower is more sensit
 and **Shake duration** (250–1500 ms). Changes apply to the next gesture and remain
 session-only, outside saves and undo history. One
 gesture hides one target, fading it out over 200 ms. Ordinary pans, pinches,
-rotation and focused drawing/cutting never trigger a shake. Hidden walls also
+rotation, Pencil, Scissors, and focused editing never trigger a shake. Hidden walls also
 hide their window frames; hidden furniture hides its supported items and shadows.
 Zooming out 15% from the closest distance reached since hiding restores the
 objects over 200 ms. An outward zoom at the maximum zoom distance also restores

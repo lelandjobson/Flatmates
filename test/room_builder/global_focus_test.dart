@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/gestures.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'package:flatmates/room_builder/presentation.dart' show faceInkOffset;
 import 'package:flutter/material.dart';
@@ -75,7 +76,7 @@ void main() {
   );
 
   testWidgets(
-    'one global focus edits different rooms and supports trash selection',
+    'isolated focus edits successive rooms and supports trash selection',
     (tester) async {
       final world = RoomBuilderController(roomSide: 1);
       addTearDown(world.dispose);
@@ -89,11 +90,6 @@ void main() {
       final origin = tester.getTopLeft(view), size = tester.getSize(view);
       final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
       final camera = scene.camera!;
-      final entry = origin + const Offset(20, 20);
-      await tester.tapAt(entry);
-      await tester.pump(const Duration(milliseconds: 60));
-      await tester.tapAt(entry);
-      await tester.pumpAndSettle();
       final eye = camera.position.clone(), target = camera.target.clone();
       final walls = [
         for (final room in world.rooms)
@@ -106,15 +102,27 @@ void main() {
       ];
       Offset at(RoomSurface s, Offset point) =>
           origin + camera.projectToScreen(s.frame.point(point), size)!;
-      for (final wall in walls) {
-        await tester.tapAt(at(wall, const Offset(.5, .5)));
-        await tester.pump(const Duration(milliseconds: 350));
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: at(walls.first, const Offset(.5, .5)));
+      Future<void> doubleTap(Offset p) async {
+        await tester.tapAt(p);
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tapAt(p);
         await tester.pumpAndSettle();
+      }
+
+      for (final wall in walls) {
+        await pointer.moveTo(
+          at(wall, const Offset(.5, .5)) + const Offset(1, 0),
+        );
+        await tester.pumpAndSettle();
+        await doubleTap(at(wall, const Offset(.5, .5)));
         final g = await tester.startGesture(at(wall, const Offset(0, .5)));
         await g.moveTo(at(wall, const Offset(1, .5)));
         await tester.pump();
         await g.up();
         await tester.pumpAndSettle();
+        if (wall != walls.last) await doubleTap(at(wall, const Offset(.5, .5)));
       }
       expect(
         world.marks.map((m) => m.room).toSet(),
@@ -142,6 +150,7 @@ void main() {
       expect(world.rooms.length, 1);
       expect(painter(tester).progress, 1);
       expect(camera.position, eye);
+      await pointer.removePointer();
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -216,7 +225,7 @@ void main() {
 
   for (final size in [const Size(390, 844), const Size(844, 390)]) {
     testWidgets(
-      'global focus locks the whole view and pinch exits without a camera jump at $size',
+      'focus isolates the reticle surface and pinch restores the scene without a jump at $size',
       (tester) async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
@@ -238,14 +247,24 @@ void main() {
         final ids = scene.meshes.map((m) => m.id).toSet();
         final view = find.byKey(const Key('room-world'));
         final origin = tester.getTopLeft(view);
-        // Empty space can lock the whole scene; there is no selected element.
+        // Touch focus selects the architecture under the center reticle.
         final entry = origin + const Offset(25, 25);
         await tester.tapAt(entry);
         await tester.pump(const Duration(milliseconds: 60));
         await tester.tapAt(entry);
         await tester.pumpAndSettle();
         expect(painter(tester).progress, 1);
-        expect(scene.meshes.map((m) => m.id).toSet(), ids);
+        expect(
+          scene.meshes.where((m) => m.visible).length,
+          lessThan(ids.length),
+        );
+        expect(scene.meshes.where((m) => m.visible), isNotEmpty);
+        expect(
+          scene.meshes
+              .where((m) => m.visible)
+              .every((m) => m.material.opacity == 1),
+          true,
+        );
         expect(camera.position, eye);
         expect(camera.target, target);
         expect(camera.orthographicScale, scale);
@@ -272,6 +291,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(painter(tester).progress, 0);
         expect(painter(tester).pointer, isNull);
+        expect(scene.meshes.map((m) => m.id).toSet(), ids);
         expect(world.marks, isEmpty);
         expect(camera.position, eye);
         expect(camera.target, target);

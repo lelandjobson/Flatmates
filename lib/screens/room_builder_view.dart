@@ -164,6 +164,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     if (last == null ||
         loading ||
         renderer.preparing ||
+        _isolatingArchitecture ||
         overlay ||
         _moving != null ||
         !mounted) {
@@ -256,7 +257,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _hideShakeTarget() {
     final target = _shakeTarget;
-    if (mode != _Mode.edit || target == null) return;
+    if (mode != _Mode.edit || _architectureEditing || target == null) return;
     visibility.hide(
       target,
       navigation.distance,
@@ -279,9 +280,79 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     setState(() {});
   }
 
+  bool get _architectureEditing =>
+      mode == _Mode.edit && (tool == _Tool.pencil || tool == _Tool.scissors);
+  bool get _isolatingArchitecture =>
+      _architectureEditing && globalFocus && focus != null;
+  Offset? _hoverAt;
+  final _isolatedMeshes = <Mesh, ({bool visible, bool castsShadow})>{};
+
+  void _restoreIsolation() {
+    for (final entry in _isolatedMeshes.entries) {
+      entry.key
+        ..visible = entry.value.visible
+        ..castsShadow = entry.value.castsShadow;
+    }
+    _isolatedMeshes.clear();
+  }
+
+  void _applyIsolation(Iterable<Mesh> meshes) {
+    if (!_isolatingArchitecture) return;
+    for (final mesh in meshes) {
+      if (_belongsToFocus(mesh)) continue;
+      _isolatedMeshes[mesh] = (
+        visible: mesh.visible,
+        castsShadow: mesh.castsShadow,
+      );
+      mesh
+        ..visible = false
+        ..castsShadow = false;
+    }
+  }
+
+  RoomSurface? get _gridSurface {
+    if (globalFocus) return focus;
+    if (_architectureEditing) {
+      return _surfaceHit(
+        _hoverAt ?? viewport.center(Offset.zero),
+        architectureOnly: true,
+      )?.surface;
+    }
+    if (mode != _Mode.edit || navigation.distance >= 3) return null;
+    final surface = _surfaceHit(viewport.center(Offset.zero))?.surface;
+    return surface != null &&
+            world.entities[surface.owner]!.item.isWallStructure
+        ? surface
+        : null;
+  }
+
+  void _hoverArchitecture(Offset? at) {
+    final previous = _gridSurface;
+    _hoverAt = at;
+    final next = _gridSurface;
+    if (previous?.owner == next?.owner && previous?.key == next?.key) return;
+    _refresh();
+    setState(() {});
+  }
+
+  bool _belongsToFocus(Mesh mesh) {
+    final key = focus;
+    if (key == null) return true;
+    if (mesh.id.startsWith('${key.owner}/${key.key}/')) return true;
+    if (mesh.id.startsWith('@cut/')) {
+      final id = mesh.id.split('/')[1];
+      return world.marks.any(
+        (mark) =>
+            mark.id == id && mark.room == key.owner && mark.face == key.key,
+      );
+    }
+    return false;
+  }
+
   // Move and Properties need opaque, pickable furniture at every zoom level.
   // Leave the stored fades intact so other tools recover their current state.
   bool _ignoresFade(String owner, [String? face]) =>
+      _architectureEditing ||
       ((mode == _Mode.properties ||
               (mode == _Mode.edit && tool == _Tool.move)) &&
           world.canPickUp(owner)) ||
@@ -290,7 +361,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           (!world.entities[owner]!.item.isWallStructure || focus?.key == face));
 
   double _surfaceOpacity(RoomSurface surface) =>
-      _ignoresFade(surface.owner, surface.key)
+      _isolatingArchitecture &&
+          (surface.owner != focus!.owner || surface.key != focus!.key)
+      ? 0
+      : _ignoresFade(surface.owner, surface.key)
       ? 1
       : math.min(
           visibility.surfaceOpacity(surface, world.entities),
@@ -723,10 +797,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _cameraChanged() {
     if (mounted && !overlay) {
-      visibility.zoom(
-        navigation.distance,
-        reducedMotion: MediaQuery.disableAnimationsOf(context),
-      );
+      if (!_architectureEditing) {
+        visibility.zoom(
+          navigation.distance,
+          reducedMotion: MediaQuery.disableAnimationsOf(context),
+        );
+      }
       _animateVisibility();
       if (_followingCamera && !world.fadeNearbyObjects.value) {
         // Camera-only follow: retain meshes/geometry; refresh projection uniforms.
@@ -750,9 +826,17 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           );
   }
 
-  ({RoomSurface surface, Offset point})? _surfaceHit(Offset at) {
+  ({RoomSurface surface, Offset point})? _surfaceHit(
+    Offset at, {
+    bool architectureOnly = false,
+  }) {
     final hits = <({RoomSurface surface, Offset point, double distance})>[];
     for (final s in world.surfaces) {
+      if (architectureOnly &&
+          (!world.entities[s.owner]!.item.isWallStructure ||
+              (!s.wall && s.key != 'floor'))) {
+        continue;
+      }
       if (!visible.contains('${s.owner}/${s.key}')) {
         continue;
       }
@@ -813,6 +897,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _refresh() {
     if (loading || viewport.isEmpty) return;
+    _restoreIsolation();
     var bounds = world.bounds;
     for (final f in world.friends.values.where((f) => !f.collected)) {
       bounds = bounds.expandToInclude(
@@ -832,7 +917,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       applyPose: false,
     );
     proximity.update(
-      enabled: world.fadeNearbyObjects.value,
+      enabled: world.fadeNearbyObjects.value && !_architectureEditing,
       eye: camera.target - camera.forward * navigation.distance,
       volumeWidth: world.roomSide,
       surfaces: world.surfaces,
@@ -959,23 +1044,13 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         reducedMotion: MediaQuery.disableAnimationsOf(context),
       ),
     );
-    final nearby = globalFocus
-        ? focus
-        : (mode == _Mode.edit && navigation.distance < 3
-              ? _surfaceHit(viewport.center(Offset.zero))?.surface
-              : null);
     scene.gpuOverlays = renderer.active == SceneBackend.gpu
         ? gpuInk.build(
             world,
             camera,
             viewport,
             visible,
-            focus:
-                nearby != null &&
-                    (globalFocus ||
-                        world.entities[nearby.owner]!.item.isWallStructure)
-                ? nearby
-                : null,
+            focus: _gridSurface,
             stroke: stroke,
             cutting: tool == _Tool.scissors,
           )
@@ -1005,6 +1080,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     meshes.addAll(blobShadows.meshes);
     selectionGlow.apply(world, meshes);
     _applyVisibility(meshes);
+    _applyIsolation(meshes);
     scene.setMeshes(meshes);
     _hoverSelection();
     _syncTracking();
@@ -1115,6 +1191,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     selection.select(null);
     setState(() {
       mode = next;
+      _hoverAt = null;
       selectedObject = null;
       stroke.clear();
     });
@@ -1139,9 +1216,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     _refresh();
   }
 
-  bool _toolAccepts(RoomEntity e) => toolFilters.contains(
-    e.item.isWallStructure ? SelectionKind.room : SelectionKind.object,
-  );
+  bool _toolAccepts(RoomEntity e) => _architectureEditing
+      ? e.item.isWallStructure
+      : toolFilters.contains(
+          e.item.isWallStructure ? SelectionKind.room : SelectionKind.object,
+        );
 
   void _beginMove(Offset at) {
     if (loading || overlay || loadError != null) return;
@@ -1383,6 +1462,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           .first;
 
   RoomSurface? _focusHit(Offset at, {required bool includeFaded}) {
+    if (_architectureEditing) {
+      return _surfaceHit(at, architectureOnly: true)?.surface;
+    }
     final hit =
         SceneHitTester(scene: scene, camera: camera, viewportSize: viewport)
             .hitTestAll(
@@ -1462,9 +1544,13 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       return;
     }
     if (mode != _Mode.edit || overlay || loading || loadError != null) return;
+    final target = _architectureEditing
+        ? _gridSurface
+        : _focusHit(viewport.center(Offset.zero), includeFaded: true);
+    if (_architectureEditing && target == null) return;
     navigation.pauseForHandoff();
     globalFocus = true;
-    focus = _focusHit(viewport.center(Offset.zero), includeFaded: true);
+    focus = target;
     operationAt = doubleAt;
     setState(() {});
     _refresh();
@@ -1518,6 +1604,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     );
     _shakeTarget =
         mode == _Mode.edit &&
+            !_architectureEditing &&
             tool != _Tool.move &&
             !globalFocus &&
             d.pointerCount == 1
@@ -1855,23 +1942,15 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                 }
                               });
                             }
-                            final nearby = globalFocus
-                                ? focus
-                                : (mode == _Mode.edit && navigation.distance < 3
-                                      ? _surfaceHit(
-                                          viewport.center(Offset.zero),
-                                        )?.surface
-                                      : null);
-                            final gridSurface =
-                                nearby != null &&
-                                    (globalFocus ||
-                                        world
-                                            .entities[nearby.owner]!
-                                            .item
-                                            .isWallStructure)
-                                ? nearby
-                                : null;
+                            final gridSurface = _gridSurface;
                             return MouseRegion(
+                              onExit: (_) {
+                                if (_architectureEditing && !globalFocus) {
+                                  _hoverArchitecture(null);
+                                } else {
+                                  _hoverAt = null;
+                                }
+                              },
                               cursor: _moving != null
                                   ? SystemMouseCursors.grabbing
                                   : mode == _Mode.edit && tool == _Tool.move
@@ -1880,7 +1959,13 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                               child: Listener(
                                 onPointerSignal: _scroll,
                                 onPointerHover: (e) {
+                                  if (_architectureEditing &&
+                                      !globalFocus &&
+                                      pointers.isEmpty) {
+                                    _hoverArchitecture(e.localPosition);
+                                  }
                                   if (globalFocus && pointers.isEmpty) {
+                                    _hoverAt = e.localPosition;
                                     setState(() => _pointAt(e.localPosition));
                                     if (renderer.active == SceneBackend.gpu) {
                                       _refresh();
@@ -1985,7 +2070,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                             ),
                                           ),
                                         ),
-                                      if (world.showGraph.value)
+                                      if (world.showGraph.value &&
+                                          !_isolatingArchitecture)
                                         IgnorePointer(
                                           child: CustomPaint(
                                             key: const Key(
@@ -2008,22 +2094,23 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                           viewport: viewport,
                                           onAction: _placementAction,
                                         ),
-                                      RoomFriendOverlay(
-                                        heldFriend:
-                                            _moving?.kind ==
-                                                SelectionKind.friend
-                                            ? _moving!.id
-                                            : null,
-                                        world: world,
-                                        simulation: friendSimulation,
-                                        selection: selection,
-                                        scene: scene,
-                                        camera: camera,
-                                        viewport: viewport,
-                                        properties: mode == _Mode.properties,
-                                        onFriend: _visitFriend,
-                                        onRoster: _friendRoster,
-                                      ),
+                                      if (!_isolatingArchitecture)
+                                        RoomFriendOverlay(
+                                          heldFriend:
+                                              _moving?.kind ==
+                                                  SelectionKind.friend
+                                              ? _moving!.id
+                                              : null,
+                                          world: world,
+                                          simulation: friendSimulation,
+                                          selection: selection,
+                                          scene: scene,
+                                          camera: camera,
+                                          viewport: viewport,
+                                          properties: mode == _Mode.properties,
+                                          onFriend: _visitFriend,
+                                          onRoster: _friendRoster,
+                                        ),
                                       if (mode != null)
                                         RoomFocusReticle(
                                           events: world.operationEvents,
@@ -2088,49 +2175,51 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                       child: Column(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          RoomToolFilters(
-                                            key: const Key(
-                                              'edit-target-filters',
+                                          if (!_architectureEditing)
+                                            RoomToolFilters(
+                                              key: const Key(
+                                                'edit-target-filters',
+                                              ),
+                                              available: tool == _Tool.move
+                                                  ? const [
+                                                      SelectionKind.friend,
+                                                      SelectionKind.object,
+                                                    ]
+                                                  : const [
+                                                      SelectionKind.room,
+                                                      SelectionKind.object,
+                                                    ],
+                                              enabled: toolFilters,
+                                              onToggle: (kind) => setState(() {
+                                                _cancelMove();
+                                                if (!toolFilters.remove(kind)) {
+                                                  toolFilters.add(kind);
+                                                }
+                                                stroke.clear();
+                                                selectedObject = null;
+                                                if (focus != null &&
+                                                    !toolFilters.contains(
+                                                      world
+                                                                      .entities[focus!
+                                                                          .owner]
+                                                                      ?.item
+                                                                      .isRoom ==
+                                                                  true ||
+                                                              world
+                                                                      .entities[focus!
+                                                                          .owner]
+                                                                      ?.item ==
+                                                                  RoomItem
+                                                                      .partition
+                                                          ? SelectionKind.room
+                                                          : SelectionKind
+                                                                .object,
+                                                    )) {
+                                                  focus = null;
+                                                }
+                                                _refresh();
+                                              }),
                                             ),
-                                            available: tool == _Tool.move
-                                                ? const [
-                                                    SelectionKind.friend,
-                                                    SelectionKind.object,
-                                                  ]
-                                                : const [
-                                                    SelectionKind.room,
-                                                    SelectionKind.object,
-                                                  ],
-                                            enabled: toolFilters,
-                                            onToggle: (kind) => setState(() {
-                                              _cancelMove();
-                                              if (!toolFilters.remove(kind)) {
-                                                toolFilters.add(kind);
-                                              }
-                                              stroke.clear();
-                                              selectedObject = null;
-                                              if (focus != null &&
-                                                  !toolFilters.contains(
-                                                    world
-                                                                    .entities[focus!
-                                                                        .owner]
-                                                                    ?.item
-                                                                    .isRoom ==
-                                                                true ||
-                                                            world
-                                                                    .entities[focus!
-                                                                        .owner]
-                                                                    ?.item ==
-                                                                RoomItem
-                                                                    .partition
-                                                        ? SelectionKind.room
-                                                        : SelectionKind.object,
-                                                  )) {
-                                                focus = null;
-                                              }
-                                              _refresh();
-                                            }),
-                                          ),
                                           Row(
                                             mainAxisAlignment:
                                                 MainAxisAlignment.center,
@@ -2149,7 +2238,17 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                                   t.name,
                                                   () => setState(() {
                                                     _cancelMove();
-                                                    if (t == _Tool.move) {
+                                                    if (t == _Tool.move ||
+                                                        ((t == _Tool.pencil ||
+                                                                t ==
+                                                                    _Tool
+                                                                        .scissors) &&
+                                                            focus != null &&
+                                                            !world
+                                                                .entities[focus!
+                                                                    .owner]!
+                                                                .item
+                                                                .isWallStructure)) {
                                                       _leaveFocus();
                                                     }
                                                     tool = t;
