@@ -51,8 +51,13 @@ Leaving focus collapses the border back to the centered reticle over 150 ms.
 Reduced motion switches immediately.
 
 While globally focused, the tool reticle follows touch, drag or mouse hover.
-Pencil and scissors drags stay on the key room face and snap to its contextual
-grid, vertices and boundaries; hovering and dragging do not change the key. Dots, ink, stroke and cut previews
+Pencil and scissors drags stay on the key room face and connect its visible
+grid dots, vertices and grid/boundary intersections; hovering and dragging do not
+change the key. A dot captures the pointer only within a small screen-space
+radius, with gaps between neighboring capture areas to suppress jitter. Straight
+runs collapse to their endpoints and retracing removes the trailing path. Cuts
+reject crossing segments and stop accepting points once the outline closes.
+The dot targets and camera pose stay fixed for the duration of a stroke. Dots, ink, stroke and cut previews
 sit just outside the camera-facing side of the rendered wall slab. Drawing picks
 that visible surface and snaps on the same plane as the dots, so both sides are
 editable without the wall covering its own guides. Marks use the same canonical
@@ -110,7 +115,8 @@ Walls and furniture fade linearly from 5% at zero distance to 100% at 1.5 volume
 widths, measured from the virtual zoom eye to the nearest object surface. This
 keeps fading tied to zoom even though the physical orthographic eye stays back.
 Floors remain solid placement surfaces. Faded objects pass ordinary placement,
-selection and trash clicks through; focused double-taps can select them. The key
+selection and trash clicks through; Properties and Move keep furniture opaque
+and pickable at every zoom level. Focused double-taps can select faded objects. The key
 face (or whole furniture object) stays opaque. Attached objects inherit their
 support's fade. This setting is session-only and does not change saves/history.
 Disabling it restores proximity-faded objects; shake-hidden objects keep their
@@ -510,6 +516,10 @@ without establishing that every possible workload is leak-free.
 
 The calendar starts at Day 1, Morning and advances only with the next-phase
 button beside devtools: Morning → Afternoon → Evening → the next Morning.
+The background follows the phase: muted teal in Morning, warm ochre-brown in
+Afternoon, and deep indigo in Evening. Phase changes blend over 450 ms; reduced
+motion switches immediately. Loading a saved world starts with its saved phase's
+color, and the blueprint backdrop uses the same palette.
 This follows the earlier protoplane housing clock (`1baf50b`, later revised in
 `5d7e595`) and its history boundary. Advancing completes the current phase,
 applies its effects once, chooses the next phase's activities, saves, and clears
@@ -600,7 +610,10 @@ friend or furniture item, drag its lifted preview, then release to drop. The
 preview carries the original appearance; a green/red footprint marks valid or
 invalid support. Furniture brings its supported items (for example a pillow on
 a bed). The cursor changes to a grabbing hand on desktop. Blank-space drags
-still pan; Move does not activate the wall-hide shake gesture.
+still pan; Move does not activate the wall-hide shake gesture. While Move is
+active, movable furniture (including supported items) stays opaque and pickable
+regardless of proximity or temporary hide fades. Walls retain their fading;
+switching tools restores the furniture's existing fade state.
 
 Move validates the final placement again on release: intact support, overlap,
 wall clearance and friend space all apply. It cannot move architecture or room

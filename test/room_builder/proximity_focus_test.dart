@@ -16,6 +16,133 @@ import 'package:flatmates/screens/room_builder_view.dart';
 import 'view_test.dart' show app;
 
 void main() {
+  for (final supported in [false, true]) {
+    testWidgets(
+      'Properties and Move keep ${supported ? 'supported pillows' : 'beds'} opaque and pickable at close zoom',
+      (tester) async {
+        final world = RoomBuilderController();
+        addTearDown(world.dispose);
+        world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
+        world.place(
+          world.preview(
+            RoomItem.bed,
+            const Offset(.75, .75),
+            support: world.surface(world.volumes.single.id, 'floor'),
+          ),
+        );
+        final bed = world.entities.values.last;
+        if (supported) {
+          expect(
+            world.place(
+              world.preview(
+                RoomItem.pillow,
+                const Offset(.75, .75),
+                support: world.surface(bed.id, 'top'),
+              ),
+            ),
+            isNull,
+          );
+        }
+        final target = world.entities.values.last;
+        await tester.pumpWidget(app(world));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Edit controls'));
+        await tester.pumpAndSettle();
+        final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
+        final navigation = state.navigation as MapLookCameraController;
+        navigation.configureView(orthographic: true, pitch: math.pi / 2);
+        navigation.animateDistance(1);
+        navigation.animateLookAt(
+          world.objectGraph.nodes[target.id]!.position,
+          preserveHeight: true,
+        );
+        await tester.pumpAndSettle();
+        final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
+        final originalMeshes = scene.meshes
+            .where((m) => m.id.startsWith('${target.id}/'))
+            .toList();
+        expect(originalMeshes, isNotEmpty);
+        final fadedOpacity = originalMeshes.first.material.opacity;
+        expect(fadedOpacity, lessThan(1));
+        final wallOpacities = {
+          for (final m in scene.meshes)
+            if (m.id.startsWith('${world.volumes.single.id}/wall-'))
+              m.id: m.material.opacity,
+        };
+        expect(wallOpacities.values.any((opacity) => opacity < 1), true);
+        final before = world.encode();
+
+        await tester.tap(find.byTooltip('Properties'));
+        await tester.pumpAndSettle();
+        final selection = state.selection as RoomSelection;
+        selection.setFilter(SelectionKind.object);
+        await tester.pumpAndSettle();
+        expect(selection.hovered?.id, target.id);
+        for (final original in originalMeshes) {
+          final mesh = scene.meshes.singleWhere((m) => m.id == original.id);
+          expect(mesh.material.opacity, 1);
+          expect(mesh.visible, true);
+          expect(identical(mesh.geometry, original.geometry), true);
+        }
+        for (final entry in wallOpacities.entries) {
+          expect(
+            scene.meshes.singleWhere((m) => m.id == entry.key).material.opacity,
+            entry.value,
+          );
+        }
+        await tester.tap(find.byTooltip('Edit controls'));
+        await tester.pumpAndSettle();
+        expect(
+          scene.meshes
+              .firstWhere((m) => m.id == originalMeshes.first.id)
+              .material
+              .opacity,
+          closeTo(fadedOpacity, 1e-9),
+        );
+
+        await tester.tap(find.byTooltip('move'));
+        await tester.pumpAndSettle();
+        for (final original in originalMeshes) {
+          final mesh = scene.meshes.singleWhere((m) => m.id == original.id);
+          expect(mesh.material.opacity, 1);
+          expect(mesh.visible, true);
+          expect(identical(mesh.geometry, original.geometry), true);
+        }
+        for (final entry in wallOpacities.entries) {
+          expect(
+            scene.meshes.singleWhere((m) => m.id == entry.key).material.opacity,
+            entry.value,
+          );
+        }
+        final view = find.byKey(const Key('room-world'));
+        final pickup = await tester.startGesture(tester.getCenter(view));
+        await tester.pump();
+        expect(
+          scene.meshes.any((m) => m.id.startsWith('@move/${target.id}/')),
+          true,
+        );
+        expect(world.encode(), before);
+        await pickup.cancel();
+        await tester.pumpAndSettle();
+        for (final tool in ['scissors', 'pencil']) {
+          await tester.tap(find.byTooltip(tool));
+          await tester.pumpAndSettle();
+          expect(
+            scene.meshes
+                .firstWhere((m) => m.id == originalMeshes.first.id)
+                .material
+                .opacity,
+            closeTo(fadedOpacity, 1e-9),
+          );
+        }
+        expect(world.fadeNearbyObjects.value, true);
+        expect(world.encode(), before);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
   test(
     'nearby fading maps distance across 1.5 volume widths and preserves floors',
     () {
@@ -92,7 +219,7 @@ void main() {
   );
 
   testWidgets(
-    'furniture passes ordinary selection through and its picked face becomes an opaque key with dark dots',
+    'Properties selects furniture regardless of fade settings and edit focus keeps its face opaque with dark dots',
     (tester) async {
       final world = RoomBuilderController();
       addTearDown(world.dispose);
@@ -121,16 +248,13 @@ void main() {
       final selection = state.selection as RoomSelection;
       selection.setFilter(SelectionKind.object);
       await tester.pumpAndSettle();
-      expect(
-        selection.hovered,
-        isNull,
-      ); // The faded bed cannot intercept selection.
+      expect(selection.hovered?.id, bed.id);
       world.fadeNearbyObjects.value = false;
       await tester.pumpAndSettle();
       expect(selection.hovered?.id, bed.id);
       world.fadeNearbyObjects.value = true;
       await tester.pumpAndSettle();
-      expect(selection.hovered, isNull);
+      expect(selection.hovered?.id, bed.id);
       await tester.tap(find.byTooltip('Edit controls'));
       await tester.pumpAndSettle();
       final view = find.byKey(const Key('room-world'));

@@ -10,6 +10,7 @@ import '../room_builder/selection_glow.dart';
 import '../room_builder/friend_widgets.dart';
 import '../room_builder/gpu_ink.dart';
 import '../room_builder/pencil_ink.dart';
+import '../room_builder/dot_stroke.dart';
 import '../rendering/gpu/renderer_controller.dart';
 import '../room_builder/wall_visibility.dart';
 import 'dart:async';
@@ -278,13 +279,18 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     setState(() {});
   }
 
-  bool _isKey(String owner, [String? face]) =>
-      globalFocus &&
-      focus?.owner == owner &&
-      (!world.entities[owner]!.item.isWallStructure || focus?.key == face);
+  // Move and Properties need opaque, pickable furniture at every zoom level.
+  // Leave the stored fades intact so other tools recover their current state.
+  bool _ignoresFade(String owner, [String? face]) =>
+      ((mode == _Mode.properties ||
+              (mode == _Mode.edit && tool == _Tool.move)) &&
+          world.canPickUp(owner)) ||
+      (globalFocus &&
+          focus?.owner == owner &&
+          (!world.entities[owner]!.item.isWallStructure || focus?.key == face));
 
   double _surfaceOpacity(RoomSurface surface) =>
-      _isKey(surface.owner, surface.key)
+      _ignoresFade(surface.owner, surface.key)
       ? 1
       : math.min(
           visibility.surfaceOpacity(surface, world.entities),
@@ -296,7 +302,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     final parts = mesh.id.split('/');
     final entity = world.entities[parts.first];
     if (entity == null) return true;
-    if (_isKey(entity.id, parts.length > 1 ? parts[1] : null)) return true;
+    if (_ignoresFade(entity.id, parts.length > 1 ? parts[1] : null)) {
+      return true;
+    }
     final fade = entity.item.isWallStructure && parts.length > 1
         ? proximity.opacity((owner: entity.id, face: parts[1]))
         : proximity.entityOpacity(entity, world.entities);
@@ -326,7 +334,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           creationAnimations[entity.id]?.value ?? 1,
         );
       }
-      if (_isKey(entity.id, !blob && parts.length > 1 ? parts[1] : null)) {
+      if (_ignoresFade(
+        entity.id,
+        !blob && parts.length > 1 ? parts[1] : null,
+      )) {
         opacity = 1;
       }
       if (blob) opacity *= .38;
@@ -469,6 +480,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   bool _demoFramed = false;
   final Set<String> visible = {};
   final List<Offset> stroke = [];
+  DotStroke? _dotStroke;
   Offset doubleAt = Offset.zero;
   Offset? operationAt;
   Offset? pointerStart;
@@ -834,7 +846,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       final e = world.entities[s.owner]!;
       if (!e.item.isWallStructure) {
         if (_surfaceOpacity(s) > .4 &&
-            (_isKey(s.owner, s.key) ||
+            (_ignoresFade(s.owner, s.key) ||
                 proximity.surfaceOpacity(s, world.entities) >=
                     1 - geometryEpsilon)) {
           visible.add('${s.owner}/${s.key}');
@@ -843,7 +855,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       }
       final opacity = _surfaceOpacity(s);
       if (opacity > .4 &&
-          (_isKey(s.owner, s.key) ||
+          (_ignoresFade(s.owner, s.key) ||
               proximity.surfaceOpacity(s, world.entities) >=
                   1 - geometryEpsilon)) {
         visible.add('${s.owner}/${s.key}');
@@ -1463,33 +1475,22 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   bool get _canDrawFocus =>
       focus != null && world.entities[focus!.owner]!.item.isWallStructure;
 
-  Offset? _snap(Offset at) {
-    final s = focus;
-    if (s == null) return null;
-    final p = _onPlane(
-      at,
-      s.frame,
-      normalOffset: faceInkOffset(camera, s.frame),
+  void _beginStroke() {
+    final s = focus!;
+    navigation.pauseForHandoff();
+    _dotStroke = DotStroke(
+      points: stroke,
+      cutting: tool == _Tool.scissors,
+      dots: [
+        for (final point in faceDots(s, faceSpacing(camera, viewport, s.frame)))
+          if (camera.projectToScreen(
+                s.frame.point(point, faceInkOffset(camera, s.frame)),
+                viewport,
+              )
+              case final screen?)
+            (local: point, screen: screen),
+      ],
     );
-    if (p == null) return null;
-    final local = s.frame.local(p),
-        spacing = faceSpacing(camera, viewport, s.frame);
-    final grid = Offset(
-      (local.dx / spacing).round() * spacing,
-      (local.dy / spacing).round() * spacing,
-    );
-    final candidates = [grid, ...s.frame.region.outer];
-    for (final (a, b) in edges(s.frame.region.outer)) {
-      final d = b - a,
-          t =
-              ((local - a).dx * d.dx + (local - a).dy * d.dy) /
-              d.distanceSquared;
-      candidates.add(a + d * t.clamp(0, 1));
-    }
-    candidates.sort(
-      (a, b) => (a - local).distance.compareTo((b - local).distance),
-    );
-    return candidates.first;
   }
 
   void _start(ScaleStartDetails d) {
@@ -1516,13 +1517,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       _pointAt(pointerStart ?? d.localFocalPoint);
       operationAt = d.localFocalPoint;
       if (tool != _Tool.trash && _canDrawFocus) {
-        final p = _snap(pointerStart ?? d.localFocalPoint);
-        if (p != null) stroke.add(p);
-        final current = _snap(d.localFocalPoint);
-        if (current != null &&
-            (stroke.isEmpty || !near(current, stroke.last))) {
-          stroke.add(current);
-        }
+        _beginStroke();
+        _dotStroke!.add(pointerStart ?? d.localFocalPoint);
+        _dotStroke!.add(d.localFocalPoint);
       } else if (tool == _Tool.trash) {
         selectedObject = _trashHit(d.localFocalPoint);
         _refresh();
@@ -1558,10 +1555,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       if (globalFocus) {
         _pointAt(d.localFocalPoint);
         if (tool != _Tool.trash && _canDrawFocus) {
-          final p = _snap(d.localFocalPoint);
-          if (p != null && (stroke.isEmpty || !near(p, stroke.last))) {
-            stroke.add(p);
-          }
+          _dotStroke?.add(d.localFocalPoint);
         } else if (tool == _Tool.trash) {
           selectedObject = _trashHit(d.localFocalPoint);
           _refresh();
@@ -1670,7 +1664,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           child: BackdropFilter(
             filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
             child: ColoredBox(
-              color: roomBackground.withValues(alpha: .65),
+              color: roomPhaseBackground(world.phase).withValues(alpha: .65),
               child: SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.all(12),
@@ -1720,9 +1714,18 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       return KeyEventResult.ignored;
     },
     child: Scaffold(
-      backgroundColor: roomBackground,
+      backgroundColor: roomPhaseBackground(world.phase),
       body: Stack(
         children: [
+          Positioned.fill(
+            child: AnimatedContainer(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 450),
+              curve: Curves.easeInOut,
+              color: roomPhaseBackground(world.phase),
+            ),
+          ),
           SafeArea(
             child: loading
                 ? const SceneLoadingView()

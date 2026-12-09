@@ -417,18 +417,18 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await draw([const Offset(.125, .125), const Offset(.875, .875)]);
+      await draw([Offset.zero, const Offset(1, 1)]);
       expect(world.marks.length, 1);
       expect((camera.position - position).length, lessThan(1e-6));
       expect((camera.target - target).length, lessThan(1e-6));
       await tester.tap(find.byTooltip('scissors'));
       await tester.pumpAndSettle();
       await draw([
-        const Offset(.25, .25),
-        const Offset(.75, .25),
-        const Offset(.75, .75),
-        const Offset(.25, .75),
-        const Offset(.25, .25),
+        Offset.zero,
+        const Offset(.5, 0),
+        const Offset(.5, .5),
+        const Offset(0, .5),
+        Offset.zero,
       ]);
       expect(world.marks.where((m) => m.cut).length, 1);
       expect((camera.position - position).length, lessThan(1e-6));

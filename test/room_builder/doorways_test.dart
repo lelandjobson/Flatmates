@@ -402,13 +402,13 @@ void main() {
     );
     addTearDown(subscription.cancel);
     final stock = Map.of(w.stock);
-    final gesture = await tester.startGesture(at(const Offset(.375, .5)));
+    final gesture = await tester.startGesture(at(const Offset(.25, .5)));
     for (final p in [
-      const Offset(.375, .75),
-      const Offset(.875, .75),
-      const Offset(.875, 0),
-      const Offset(.375, 0),
-      const Offset(.375, .5),
+      const Offset(.25, .75),
+      const Offset(.75, .75),
+      const Offset(.75, 0),
+      const Offset(.25, 0),
+      const Offset(.25, .5),
     ]) {
       await gesture.moveTo(at(p));
       await tester.pump(const Duration(milliseconds: 40));

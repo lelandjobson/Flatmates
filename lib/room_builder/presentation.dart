@@ -7,6 +7,7 @@ import '../rendering/scene/camera.dart';
 import 'model.dart';
 import 'controller.dart';
 import 'pencil_ink.dart';
+import 'dot_stroke.dart';
 
 const roomDotColor = Color(0xff343731);
 const roomSurfaceDepth = .01;
@@ -22,6 +23,11 @@ double faceInkOffset(Camera camera, CraftPlane frame) =>
     faceSurfaceOffset(camera, frame) == 0 ? -.004 : roomSurfaceDepth + .004;
 
 const roomBackground = Color(0xff202323);
+Color roomPhaseBackground(DayPhase phase) => switch (phase) {
+  DayPhase.morning => const Color(0xff344c50),
+  DayPhase.afternoon => const Color(0xff514735),
+  DayPhase.evening => const Color(0xff272b49),
+};
 const roomAccent = Color(0xffe9b975);
 const roomWallColor = Color(0xffe8dfc6);
 const roomFloorColor = Color(0xffccc8b7);
@@ -184,29 +190,15 @@ class FaceInkPainter extends CustomPainter {
     }
     final s = focus;
     if (s == null) return;
-    final b = s.frame.region.bounds;
-    for (
-      var x = (b.left / spacing).ceil() * spacing;
-      x <= b.right + geometryEpsilon;
-      x += spacing
-    ) {
-      for (
-        var y = (b.top / spacing).ceil() * spacing;
-        y <= b.bottom + geometryEpsilon;
-        y += spacing
-      ) {
-        final p = Offset(x, y);
-        if (!s.regions.any((r) => r.contains(p))) continue;
-        final at = camera.projectToScreen(
-          s.frame.point(p, faceInkOffset(camera, s.frame)),
-          size,
-        );
-        if (at != null) {
-          canvas.drawCircle(at, 1.7, Paint()..color = roomDotColor);
-        }
-      }
+    for (final p in faceDots(s, spacing)) {
+      final at = camera.projectToScreen(
+        s.frame.point(p, faceInkOffset(camera, s.frame)),
+        size,
+      );
+      if (at != null) canvas.drawCircle(at, 1.7, Paint()..color = roomDotColor);
     }
     for (final vertex in s.frame.region.outer) {
+      if (!s.regions.any((r) => r.contains(vertex))) continue;
       final at = camera.projectToScreen(
         s.frame.point(vertex, faceInkOffset(camera, s.frame)),
         size,

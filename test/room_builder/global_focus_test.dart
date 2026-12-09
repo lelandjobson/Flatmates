@@ -110,8 +110,8 @@ void main() {
         await tester.tapAt(at(wall, const Offset(.5, .5)));
         await tester.pump(const Duration(milliseconds: 350));
         await tester.pumpAndSettle();
-        final g = await tester.startGesture(at(wall, const Offset(.25, .5)));
-        await g.moveTo(at(wall, const Offset(.75, .5)));
+        final g = await tester.startGesture(at(wall, const Offset(0, .5)));
+        await g.moveTo(at(wall, const Offset(1, .5)));
         await tester.pump();
         await g.up();
         await tester.pumpAndSettle();

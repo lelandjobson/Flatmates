@@ -7,6 +7,7 @@ import '../rendering/scene/camera.dart';
 import 'controller.dart';
 import 'model.dart';
 import 'presentation.dart';
+import 'dot_stroke.dart';
 import 'pencil_ink.dart';
 
 /// Batched, depth-tested face decorations. Cache by content; camera panning
@@ -110,7 +111,7 @@ class RoomGpuInk {
       final s = focus,
           f = s.frame,
           spacing = faceSpacing(camera, viewport, focus.frame);
-      final b = f.region.bounds, unit = pixel(f);
+      final unit = pixel(f);
       List<Offset> disc(Offset at, double radius) => [
         for (var i = 0; i < 12; i++)
           at +
@@ -118,18 +119,7 @@ class RoomGpuInk {
                   radius,
       ];
       add('@grid/${s.owner}/${s.key}', f, [
-        for (
-          var x = (b.left / spacing).ceil() * spacing;
-          x <= b.right + geometryEpsilon;
-          x += spacing
-        )
-          for (
-            var y = (b.top / spacing).ceil() * spacing;
-            y <= b.bottom + geometryEpsilon;
-            y += spacing
-          )
-            if (s.regions.any((r) => r.contains(Offset(x, y))))
-              disc(Offset(x, y), unit * 1.7),
+        for (final p in faceDots(s, spacing)) disc(p, unit * 1.7),
       ], roomDotColor);
       add('@vertices/${s.owner}/${s.key}', f, [
         for (final p in f.region.outer)
