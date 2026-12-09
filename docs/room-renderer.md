@@ -58,6 +58,84 @@ before presenting the GPU view, even when the world has no drawings yet. Dynamic
 and is bounded to 75–100% with a 60 Hz target. Idle gaps are excluded. This is a
 budget policy, not a guarantee of device frame rate.
 
+## Mesh edges
+
+Room surfaces, placed furniture, and friend bodies opt into crease outlines
+through `Mesh.creaseEdges`. Devtools → Renderer → **Mesh edges** is the master
+switch. **Edge category** selects Walls, Floors, Furniture, Friends, or Floor
+seams. Each category independently retains its enabled state, thickness
+(0.25–4 logical pixels, default 1), HSV/hex color (default dark grey `#444444`),
+and **Line style**: Solid, Dotted, Dashed, Long dash, or Dash-dot. Floor seams
+default to dotted; the other categories default to solid. These settings are
+session-only and work with both GPU and Canvas. Friend bodies share cached
+geometry while moving; animated eye shapes retain their existing fill-only
+presentation. Placement previews, editing ink, and shadows are separate.
+
+`RoomFloorEdges` uses cached volume adjacency and intersects each shared span
+with both intact floor boundaries. It removes the overlapping solid top/bottom
+edges from both tiles and assigns one top seam to a deterministic owner. Cutting
+away one side exposes a normal floor border instead of leaving a floating seam;
+undo restores the joint. The result is cached until floor surfaces or adjacency
+change. A floor mesh can carry both Floors and Floor seams edge batches, so
+hiding or restyling one category leaves the other alone.
+
+`meshEdges` caches topology by geometry identity using weak keys. It keeps open
+boundaries and changes in face plane above 30°, dropping coplanar joins and
+triangle diagonals. Collinear edges are grouped and split at their combined
+endpoints before classifying adjacency. This handles duplicated face vertices
+and T-junctions in cut-wall slab geometry; the outline follows the actual opening
+without exposing the slabs. Flutter Scene 0.24.6 has `MeshData.extractEdges`, but
+it uses shared vertex indices and does not resolve those partial joins, so the
+application supplies this topology to its native `LineSegmentsGeometry`.
+
+The GPU expands each segment into a camera-facing ribbon in the vertex shader.
+Each outlined mesh adds one instanced draw per edge category, not one draw per
+edge or dash. Endpoint buffers are retained across camera, transform, color,
+thickness, pattern, enable/disable,
+selection and fade changes. Geometry or adjacency changes rebuild affected topology;
+the width uniform changes with zoom, and redundant width assignments are skipped
+because Scene's setter recalculates bounds. Edge materials use the parent's
+coverage-discard fade and selection flash, a small depth layer to prevent
+z-fighting, and no shadow casting. Foreground surfaces still occlude them.
+Canvas uses the same edge list within its existing face ordering. Retro
+pixelation includes the outlines in the world pass; their endpoints retain
+exact geometry coordinates rather than using the optional vertex-snap effect.
+
+The reusable pattern API lives in `rendering/line_pattern.dart`, alongside the
+Canvas `paintPatternedLine` helper. Any mesh opts in with `creaseEdges` and an
+`edgeCategory`; an optional `edgeTopology` can assign categories per segment.
+The renderer itself contains no floor-specific pattern logic. The shared GPU
+`assets/renderer/mesh_edge.fmat` works with any `LineSegmentsGeometry` ribbon:
+`line_style` carries the pattern enum index, logical width, and physical pixels
+per logical pixel. UV derivatives measure distance along the line in pixels;
+the fragment shader cuts the pattern without subdividing/uploading endpoints.
+A finite pixel-footprint allowance keeps one-pixel round dots visible between
+pixel centers. Cycles are endpoint-anchored, with spacing scaled by thickness.
+The material is warmed with a line prototype during loading. Adding this shader
+requires a native rebuild; hot reload alone does not compile its bundle.
+
+The native raster fixture verifies all five patterns, default thin dots,
+independent floor/seam visibility and color, occlusion, fading, and buffer reuse.
+Unit tests cover creases, duplicated vertices, partial shared edges, floor cuts
+and undo, friend bodies, compact category controls, and the Canvas fallback. Compare
+the rendering cost at 1/4/16/64 furnished rooms with:
+
+```sh
+flutter drive --driver=test_driver/renderer_benchmark.dart \
+  --target=integration_test/room_renderer_benchmark_test.dart -d macos --profile \
+  --dart-define=ROOM_RENDER_BENCHMARK=true --dart-define=MESH_EDGE_BENCHMARK=true
+```
+
+[December 8 desktop comparison](benchmarks/room-mesh-edges-macos.json), captured
+for the initial solid-edge implementation before categories/patterns, records
+120 frames per scenario after 40 warm-up frames on Apple M5. At 1/4/16/64 rooms,
+enabling edges changed draw counts from 16/46/88/94 to 24/70/132/138. All scenarios
+reused geometry and the atlas; no measured Flutter UI or raster frame exceeded
+16.667 ms. With edges enabled, UI p95 was 5.578/6.037/5.837/4.052 ms. The camera
+follows a local zoom path, so the larger fixtures do not show all rooms at once.
+This single desktop run measures Flutter thread work, not GPU execution time or
+mobile/display FPS; timing variation does not imply that adding edges is faster.
+
 ## Build and fallback
 
 `hook/build.dart` compiles the material and shader bundle. Generated files in

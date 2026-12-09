@@ -71,7 +71,19 @@ void main() {
 
       const retroBenchmark = bool.fromEnvironment('RETRO_BENCHMARK');
       const mobileBenchmark = bool.fromEnvironment('MOBILE_BENCHMARK');
-      final configurations = mobileBenchmark
+      const edgeBenchmark = bool.fromEnvironment('MESH_EDGE_BENCHMARK');
+      final configurations = edgeBenchmark
+          ? [
+              for (final enabled in [false, true])
+                (
+                  enabled ? 'edges_on' : 'edges_off',
+                  SceneBackend.gpu,
+                  const RetroRenderSettings(),
+                  false,
+                  false,
+                ),
+            ]
+          : mobileBenchmark
           ? [
               (
                 'gpu_graphs_on',
@@ -168,6 +180,11 @@ void main() {
         renderer.select(mode);
         renderer.updateRetro(retro);
         renderer.setShadows(shadows);
+        if (edgeBenchmark) {
+          renderer.updateMeshEdges(
+            renderer.meshEdges.copyWith(enabled: label == 'edges_on'),
+          );
+        }
         await tester.pumpAndSettle();
         for (
           var i = 0;
@@ -204,7 +221,9 @@ void main() {
         }
 
         // A complete scroll cycle leaves every style at the same camera pose.
-        await measureFrames(retroBenchmark || mobileBenchmark ? 40 : 30);
+        await measureFrames(
+          retroBenchmark || mobileBenchmark || edgeBenchmark ? 40 : 30,
+        );
         final uploads = renderer.stats.value.geometryUploads;
         final graph = world.objectGraph;
         final syncSamples = <double>[], encodeSamples = <double>[];

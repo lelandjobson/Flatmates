@@ -455,6 +455,10 @@ their receiving floor. Items on furniture cast onto their support's top surface.
 Volumes, partitions, openings, placement ghosts, and uncollected friends do not
 cast blobs. Floor regions provide exact clipping at room edges and cut holes;
 joined floors receive the same ellipse across their seam.
+During Move, held furniture, its supported items, and friends keep their blobs
+on the floors beneath the preview. Shadows follow horizontal movement without
+the pickup lift, cross onto new floor receivers, and disappear over empty space.
+Canceling or dropping restores the normal support receivers.
 
 The unlit alpha material evaluates one radial smoothstep with no texture,
 shadow map, offscreen blur, scene-color read, or depth prepass. It depth-tests

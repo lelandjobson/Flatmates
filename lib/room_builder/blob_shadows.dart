@@ -115,8 +115,11 @@ class RoomBlobShadows {
   void rebuild(
     RoomBuilderController world,
     RoomFriendSimulation actors,
-    BlobShadowSettings settings,
-  ) {
+    BlobShadowSettings settings, {
+    // World X/Z displacement, keyed by entity ID or `friend/<id>`.
+    // Held objects project onto the floors beneath their preview, without lift.
+    Map<String, Offset> dragOffsets = const {},
+  }) {
     _receivers(world);
     final next = <String, Mesh>{};
     if (settings.enabled) {
@@ -138,12 +141,13 @@ class RoomBlobShadows {
           world,
           settings,
           e.id,
-          Offset((left + right) / 2, (top + bottom) / 2),
+          Offset((left + right) / 2, (top + bottom) / 2) +
+              (dragOffsets[e.id] ?? Offset.zero),
           Size(
             math.max(.06, (right - left) / 2),
             math.max(.06, (bottom - top) / 2),
           ),
-          support: e.support == null
+          support: dragOffsets.containsKey(e.id) || e.support == null
               ? null
               : world.surface(e.support!, e.face ?? 'floor'),
         );
@@ -152,15 +156,16 @@ class RoomBlobShadows {
     _static
       ..clear()
       ..addAll(next);
-    updateFriends(world, actors, settings);
+    updateFriends(world, actors, settings, dragOffsets: dragOffsets);
   }
 
   /// Returns whether receiver membership changed and the material-only updates.
   ({bool topology, Set<Mesh> changed}) updateFriends(
     RoomBuilderController world,
     RoomFriendSimulation actors,
-    BlobShadowSettings settings,
-  ) {
+    BlobShadowSettings settings, {
+    Map<String, Offset> dragOffsets = const {},
+  }) {
     _receivers(world);
     final next = <String, Mesh>{}, changed = <Mesh>{};
     if (settings.enabled) {
@@ -179,7 +184,8 @@ class RoomBlobShadows {
           world,
           settings,
           'friend/${actor.id}',
-          Offset(p.x, -p.z),
+          Offset(p.x, -p.z) +
+              (dragOffsets['friend/${actor.id}'] ?? Offset.zero),
           const Size(friendRadius, friendRadius),
           changed: changed,
         );

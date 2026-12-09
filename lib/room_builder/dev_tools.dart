@@ -5,6 +5,7 @@ import 'controller.dart';
 import 'cut_effect.dart';
 import 'model.dart';
 import 'demos.dart';
+import '../protoplane/stroke_color_picker.dart';
 
 /// Shares Protoplane's 75% control scale, material shell and scrollable tabs.
 class RoomBuilderDevTools extends StatelessWidget {
@@ -42,6 +43,90 @@ class RoomBuilderDevTools extends StatelessWidget {
     padding: const EdgeInsets.symmetric(vertical: 8),
     children: children,
   );
+
+  List<Widget> _edgeControls(
+    BuildContext context,
+    SceneRendererController control,
+  ) {
+    final category = control.edgeCategory;
+    final style = control.meshEdges.category(category);
+    void update(MeshEdgeSettings value) => control.updateMeshEdges(
+      control.meshEdges.withCategory(category, value),
+    );
+    return [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: DropdownButtonFormField<MeshEdgeCategory>(
+          key: const Key('mesh-edges-category'),
+          initialValue: category,
+          decoration: const InputDecoration(labelText: 'Edge category'),
+          items: [
+            for (final c in MeshEdgeCategory.values)
+              DropdownMenuItem(value: c, child: Text(c.label)),
+          ],
+          onChanged: (value) {
+            if (value != null) control.selectEdgeCategory(value);
+          },
+        ),
+      ),
+      SwitchListTile(
+        key: const Key('mesh-edges-category-enabled'),
+        dense: true,
+        title: Text('${category.label} edges'),
+        value: style.enabled,
+        onChanged: (value) => update(style.copyWith(enabled: value)),
+      ),
+      _slider(
+        'Edge thickness',
+        '${style.width.toStringAsFixed(2)} px',
+        Slider(
+          key: const Key('mesh-edges-width'),
+          value: style.width,
+          min: .25,
+          max: 4,
+          divisions: 15,
+          onChanged: (value) => update(style.copyWith(width: value)),
+        ),
+      ),
+      ListTile(
+        key: const Key('mesh-edges-color'),
+        dense: true,
+        title: const Text('Edge color'),
+        trailing: Container(
+          width: 24,
+          height: 24,
+          decoration: BoxDecoration(
+            color: style.color,
+            border: Border.all(color: Colors.white38),
+            borderRadius: BorderRadius.circular(4),
+          ),
+        ),
+        onTap: () => showStrokeColorPicker(
+          context,
+          style.color,
+          (color) => update(
+            control.meshEdges.category(category).copyWith(color: color),
+          ),
+          title: 'Edge color',
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: DropdownButtonFormField<LinePattern>(
+          key: ValueKey('mesh-edges-pattern-${category.name}'),
+          initialValue: style.pattern,
+          decoration: const InputDecoration(labelText: 'Line style'),
+          items: [
+            for (final p in LinePattern.values)
+              DropdownMenuItem(value: p, child: Text(p.label)),
+          ],
+          onChanged: (value) {
+            if (value != null) update(style.copyWith(pattern: value));
+          },
+        ),
+      ),
+    ];
+  }
 
   Widget _retroControls(SceneRendererController control) {
     final r = control.retro, enabled = control.active == SceneBackend.gpu;
@@ -612,6 +697,16 @@ class RoomBuilderDevTools extends StatelessWidget {
                                 ),
                               ),
                               _stat('Active', control.active.name),
+                              SwitchListTile(
+                                key: const Key('mesh-edges-enabled'),
+                                dense: true,
+                                title: const Text('Mesh edges'),
+                                value: control.meshEdges.enabled,
+                                onChanged: (value) => control.updateMeshEdges(
+                                  control.meshEdges.copyWith(enabled: value),
+                                ),
+                              ),
+                              ..._edgeControls(context, control),
                               if (control.failure != null)
                                 Padding(
                                   padding: const EdgeInsets.all(12),

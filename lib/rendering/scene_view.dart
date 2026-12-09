@@ -15,6 +15,7 @@ import '../geometry/geometry.dart';
 import 'ground_occlusion.dart';
 import 'lights.dart';
 import 'mesh.dart';
+import 'mesh_edges.dart';
 import 'scene/camera.dart';
 import 'scene/grid_motif.dart';
 import 'scene/planar_texture.dart';
@@ -42,28 +43,29 @@ class SceneView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final canvas = CustomPaint(
+    Widget canvas() => CustomPaint(
       painter: ScenePainter(
         scene: scene,
         gridMotif: gridMotif,
         groundOutlines: groundOutlines,
         groundOutlineColor: groundOutlineColor,
         debugOptions: debugOptions,
+        meshEdgeSettings: renderer?.meshEdges,
       ),
       isComplex: true,
       willChange: true,
     );
     final control = renderer;
-    if (control == null) return canvas;
+    if (control == null) return canvas();
     return ListenableBuilder(
       listenable: control,
       builder: (context, _) {
-        if (control.requested == SceneBackend.canvas) return canvas;
+        if (control.requested == SceneBackend.canvas) return canvas();
         return GpuSceneView(
           key: ValueKey(control.requested),
           scene: scene,
           controller: control,
-          fallback: canvas,
+          fallback: canvas(),
         );
       },
     );
@@ -77,10 +79,12 @@ class ScenePainter extends CustomPainter {
     this.groundOutlines,
     this.groundOutlineColor = kWorldOutlineColor,
     this.debugOptions = const SceneDebugOptions(),
+    this.meshEdgeSettings,
   }) : _scene = scene,
        super(repaint: scene);
 
   final Scene _scene;
+  final MeshEdgeSettings? meshEdgeSettings;
   final GridMotif? gridMotif;
   final Iterable<OutlineEdge>? groundOutlines;
   final Color groundOutlineColor;
@@ -496,6 +500,24 @@ class ScenePainter extends CustomPainter {
           drawCalls++;
         }
 
+        if (face.creaseLines.isNotEmpty) {
+          for (final (a, b, category) in face.creaseLines) {
+            final settings = meshEdgeSettings!.category(category);
+            if (!settings.enabled) continue;
+            final paint = Paint()
+              ..color = Color.lerp(
+                settings.color,
+                Colors.white,
+                face.selectionGlow,
+              )!.withValues(alpha: face.opacity)
+              ..strokeWidth = settings.width
+              ..strokeCap = StrokeCap.round
+              ..colorFilter = face.appearanceFilter;
+            paintPatternedLine(canvas, a, b, paint, settings.pattern);
+            drawCalls++;
+          }
+        }
+
         // Edge stroke.
         if (face.edgeColor != null) {
           // Non-opaque material: draw edges in the material's base colour.
@@ -725,6 +747,13 @@ class ScenePainter extends CustomPainter {
       );
     }
     final faces = geometry.faces;
+    final creases =
+        mesh.creaseEdges &&
+            (meshEdgeSettings?.enabled ?? false) &&
+            !mesh.material.strokeEdges &&
+            !mesh.material.wireframe
+        ? (mesh.edgeTopology ?? meshEdges(geometry)).byFace
+        : const <int, List<MeshEdge>>{};
 
     for (var faceIndex = 0; faceIndex < faces.length; faceIndex++) {
       final face = faces[faceIndex];
@@ -964,6 +993,22 @@ class ScenePainter extends CustomPainter {
         }
         facesToDraw.add(
           _ProjectedFace(
+            creaseLines: [
+              for (final edge in creases[faceIndex] ?? <MeshEdge>[])
+                if (_projectToScreen(
+                      world.transformed3(edge.a),
+                      viewProjection,
+                      size,
+                    )
+                    case final a?)
+                  if (_projectToScreen(
+                        world.transformed3(edge.b),
+                        viewProjection,
+                        size,
+                      )
+                      case final b?)
+                    (a, b, edge.category ?? mesh.edgeCategory),
+            ],
             blobShader: blobShader,
             pencilShades: pencilShades,
             pencilOpacity: mesh.pencilOpacity,
@@ -1080,6 +1125,7 @@ class ScenePainter extends CustomPainter {
   bool shouldRepaint(covariant ScenePainter oldDelegate) =>
       oldDelegate._scene != _scene ||
       oldDelegate.debugOptions != debugOptions ||
+      oldDelegate.meshEdgeSettings != meshEdgeSettings ||
       oldDelegate.gridMotif != gridMotif ||
       oldDelegate.groundOutlines != groundOutlines ||
       oldDelegate.groundOutlineColor != groundOutlineColor;
@@ -1152,6 +1198,7 @@ Matrix4? _planarTransform(
 
 class _ProjectedFace {
   _ProjectedFace({
+    this.creaseLines = const [],
     this.blobShader,
     this.pencilShades = const [],
     this.pencilOpacity = .35,
@@ -1179,6 +1226,7 @@ class _ProjectedFace {
   });
 
   final ui.Shader? blobShader;
+  final List<(Offset, Offset, MeshEdgeCategory)> creaseLines;
   final ColorFilter? appearanceFilter;
   final List<(SurfaceEdgeShade, Matrix4)> pencilShades;
   final double pencilOpacity;

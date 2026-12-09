@@ -3,12 +3,15 @@ import 'package:vector_math/vector_math_64.dart' show Vector3;
 import '../geometry/geometry.dart' show Geometry, MaterialModel;
 import '../protoplane/meshes.dart' as meshes;
 import '../rendering/mesh.dart';
+import '../rendering/mesh_edges.dart';
 import 'model.dart';
 import 'presentation.dart' as presentation;
+import 'floor_edges.dart';
 
 /// Geometry follows model changes; panning, selection and fades only change
 /// presentation. Weak keys release old surface/element versions after history.
 class RoomRenderCache {
+  final floorEdges = RoomFloorEdges();
   final _surfaces = Expando<List<Geometry>>();
   final _items = Expando<List<Mesh>>();
   Object? _previewKey;
@@ -69,6 +72,8 @@ class RoomRenderCache {
         material: parts.first.material,
         textureUp: entity.frame.u,
         shadeEdges: true,
+        creaseEdges: true,
+        edgeCategory: MeshEdgeCategory.furniture,
       ),
     ];
   }

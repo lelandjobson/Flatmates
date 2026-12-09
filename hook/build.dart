@@ -22,6 +22,7 @@ void main(List<String> args) => build(args, (input, output) async {
       'assets/renderer/paper_shadow.fmat',
       'assets/renderer/guide_occluder.fmat',
       'assets/renderer/blob_shadow.fmat',
+      'assets/renderer/mesh_edge.fmat',
       ...retro,
     ],
   );

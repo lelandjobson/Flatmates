@@ -840,6 +840,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     );
     visible.clear();
     final meshes = <Mesh>[];
+    renderCache.floorEdges.update(
+      world.surfaces,
+      world.volumeGraph,
+      renderCache.surfaceGeometry,
+    );
     visibility.retainOwners(world.entities.keys.toSet());
     for (final s in world.surfaces) {
       if (s.key == 'roof') continue;
@@ -867,6 +872,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           geometry: geometry,
           shadeEdges: true,
           planarTexture: paperAtlas.forSurface(s),
+          creaseEdges: true,
+          edgeCategory: s.key == 'floor'
+              ? MeshEdgeCategory.floors
+              : MeshEdgeCategory.walls,
+          edgeTopology: renderCache.floorEdges.topology[geometry],
           textureUp: s.frame.u,
           material: MaterialModel(
             color: selectedObject == s.owner
@@ -979,15 +989,20 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       ),
     );
     meshes.addAll(_moveMeshes());
-    blobShadows.rebuild(world, friendSimulation, renderer.blobShadows);
-    meshes.addAll(
-      blobShadows.meshes.where(
-        (m) =>
-            !_movingIds.contains(m.id.split('/').elementAtOrNull(1)) &&
-            !(_moving?.kind == SelectionKind.friend &&
-                m.id.contains(_moving!.id)),
-      ),
+    final delta = _moveDelta;
+    blobShadows.rebuild(
+      world,
+      friendSimulation,
+      renderer.blobShadows,
+      dragOffsets: {
+        if (delta != null) ...{
+          for (final id in _movingIds) id: Offset(delta.x, -delta.z),
+          if (_moving?.kind == SelectionKind.friend)
+            'friend/${_moving!.id}': Offset(delta.x, -delta.z),
+        },
+      },
     );
+    meshes.addAll(blobShadows.meshes);
     selectionGlow.apply(world, meshes);
     _applyVisibility(meshes);
     scene.setMeshes(meshes);

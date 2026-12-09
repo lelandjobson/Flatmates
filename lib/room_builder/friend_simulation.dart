@@ -6,6 +6,7 @@ import '../geometry/geometry.dart';
 import '../geometry/prefabs/prefab_factory.dart';
 import '../tiles/tiles.dart';
 import '../rendering/mesh.dart';
+import '../rendering/mesh_edges.dart';
 import '../gameplay/friends/friend_expression_player.dart';
 import '../gameplay/friends/friend_expression_pose.dart';
 import '../gameplay/friends/friend_thought.dart';
@@ -27,6 +28,8 @@ class RoomFriendActor {
       body = Mesh(
         id: '@friend/${friend.id}/body',
         name: friend.template.name,
+        creaseEdges: true,
+        edgeCategory: MeshEdgeCategory.friends,
         geometry: geometry,
         material: MaterialModel(
           color: friend.template.color,

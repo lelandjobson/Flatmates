@@ -9,6 +9,7 @@ import 'world_crop_box.dart';
 import 'scene/planar_texture.dart';
 import 'scene/surface_texture.dart';
 import 'surface_edge_shading.dart';
+import 'mesh_edges.dart';
 
 class Mesh extends Transformable {
   Mesh({
@@ -33,6 +34,9 @@ class Mesh extends Transformable {
     this.gpuGuide = false,
     this.castsShadow = true,
     this.gpuLineWidth,
+    this.creaseEdges = false,
+    this.edgeCategory = MeshEdgeCategory.walls,
+    this.edgeTopology,
   }) : _geometry = geometry,
        _material = material,
        _highlightColor = null,
@@ -67,6 +71,11 @@ class Mesh extends Transformable {
   /// GPU-only annotation segments: two-index faces, with camera-facing width.
   /// Updating width changes shader state without uploading endpoints again.
   double? gpuLineWidth;
+
+  /// Render meaningful boundaries/creases using the renderer's edge settings.
+  final bool creaseEdges;
+  final MeshEdgeCategory edgeCategory;
+  final MeshEdges? edgeTopology;
 
   /// Ground-plane paper: paint under volumes / structures / friends.
   bool groundPlane;

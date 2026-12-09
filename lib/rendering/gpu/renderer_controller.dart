@@ -5,6 +5,9 @@ import 'package:flutter/scheduler.dart';
 import '../../debug/frame_timing_stats.dart';
 import 'retro_settings.dart';
 import '../blob_shadow.dart';
+import '../mesh_edges.dart';
+export '../mesh_edges.dart'
+    show MeshEdgeSettings, MeshEdgeCategory, LinePattern;
 export '../blob_shadow.dart';
 export 'retro_settings.dart';
 
@@ -59,6 +62,22 @@ class SceneRendererController extends ChangeNotifier {
 
   void applyRetroPreset() => updateRetro(RetroRenderSettings.preset);
   void resetRetro() => updateRetro(const RetroRenderSettings());
+  MeshEdgeSettings _meshEdges = const MeshEdgeSettings();
+  MeshEdgeSettings get meshEdges => _meshEdges;
+  MeshEdgeCategory _edgeCategory = MeshEdgeCategory.walls;
+  MeshEdgeCategory get edgeCategory => _edgeCategory;
+  void selectEdgeCategory(MeshEdgeCategory value) {
+    if (_disposed || value == _edgeCategory) return;
+    _edgeCategory = value;
+    notifyListeners();
+  }
+
+  void updateMeshEdges(MeshEdgeSettings value) {
+    if (_disposed || identical(_meshEdges, value)) return;
+    _meshEdges = value;
+    notifyListeners();
+  }
+
   BlobShadowSettings _blobShadows = const BlobShadowSettings();
   BlobShadowSettings get blobShadows => _blobShadows;
   void updateBlobShadows(BlobShadowSettings value) {

@@ -8,9 +8,18 @@ import 'package:vector_math/vector_math.dart' as vm;
 import '../../geometry/geometry.dart';
 import '../scene/scene.dart';
 import '../mesh.dart' show Mesh;
+import '../mesh_edges.dart';
 import 'geometry_adapter.dart';
 import 'camera_adapter.dart';
 import 'renderer_controller.dart';
+
+class _CreaseBatch {
+  _CreaseBatch(this.category, this.geometry, this.material, this.node);
+  final MeshEdgeCategory category;
+  final gpu.LineSegmentsGeometry geometry;
+  final gpu.PreprocessedMaterial material;
+  final gpu.Node node;
+}
 
 class _Entry {
   _Entry(this.source, this.mapping, this.node, this.material, this.triangles);
@@ -22,6 +31,8 @@ class _Entry {
   gpu.PreprocessedMaterial? outline, shadowMaterial;
   gpu.PreprocessedMaterial? retroMaterial, retroShadowMaterial, guideMaterial;
   gpu.Node? guideNode;
+  gpu.Node? edgeNode;
+  final creases = <_CreaseBatch>[];
   gpu.LineSegmentsGeometry? edges, strokes;
 }
 
@@ -109,6 +120,14 @@ class GpuSceneAdapter {
           ..shadowCastingMode = gpu.ShadowCastingMode.off,
       );
     }
+    final creaseMaterial = await gpu.loadFmatMaterial(
+      'assets/renderer/mesh_edge.fmat',
+    );
+    if (_disposed) return;
+    warmUpNodes.add(
+      gpu.Node(mesh: gpu.Mesh(line, creaseMaterial))
+        ..shadowCastingMode = gpu.ShadowCastingMode.off,
+    );
     // Compile the optional surface pipelines during the existing loading phase,
     // rather than hitching on the first Retro preset tap.
     for (final path in [
@@ -223,6 +242,9 @@ class GpuSceneAdapter {
         mesh.material.wireframe,
         mesh.gpuLineWidth != null,
         mesh.blobShadow != null,
+        mesh.creaseEdges,
+        mesh.edgeCategory,
+        mesh.edgeTopology,
       );
       var entry = _entries[mesh.id];
       if (entry == null ||
@@ -278,7 +300,36 @@ class GpuSceneAdapter {
         entry = _Entry(mesh.geometry, mapping, node, material, triangles);
         if (geometry is gpu.LineSegmentsGeometry) entry.strokes = geometry;
         _entries[mesh.id] = entry;
-        if (mesh.material.strokeEdges || mesh.material.wireframe) {
+        if (mesh.creaseEdges &&
+            !mesh.material.strokeEdges &&
+            !mesh.material.wireframe) {
+          final groups = <MeshEdgeCategory, List<double>>{};
+          for (final edge
+              in (mesh.edgeTopology ?? meshEdges(mesh.geometry)).segments) {
+            groups
+                .putIfAbsent(edge.category ?? mesh.edgeCategory, () => [])
+                .addAll([...edge.a.storage, ...edge.b.storage]);
+          }
+          for (final group in groups.entries) {
+            final edgeMaterial = await gpu.loadFmatMaterial(
+              'assets/renderer/mesh_edge.fmat',
+            );
+            if (_disposed) return;
+            edgeMaterial.doubleSided = true;
+            edgeMaterial.depthLayer = 1;
+            final edges = gpu.LineSegmentsGeometry(
+              gpu.LineSegmentData(positions: Float32List.fromList(group.value)),
+            );
+            final edgeNode = gpu.Node(
+              name: '${mesh.id}/edges/${group.key.name}',
+              mesh: gpu.Mesh(edges, edgeMaterial),
+            )..shadowCastingMode = gpu.ShadowCastingMode.off;
+            entry.creases.add(
+              _CreaseBatch(group.key, edges, edgeMaterial, edgeNode),
+            );
+            node.add(edgeNode);
+          }
+        } else if (mesh.material.strokeEdges || mesh.material.wireframe) {
           final endpoints = <double>[];
           final seen = <(int, int)>{};
           for (final face in mesh.geometry.faces) {
@@ -286,8 +337,7 @@ class GpuSceneAdapter {
               final a = face[i], b = face[(i + 1) % face.length];
               if (!seen.add(a < b ? (a, b) : (b, a))) continue;
               for (final index in [a, b]) {
-                final p = mesh.geometry.vertices[index];
-                endpoints.addAll([p.x, p.y, p.z]);
+                endpoints.addAll(mesh.geometry.vertices[index].storage);
               }
             }
           }
@@ -303,12 +353,11 @@ class GpuSceneAdapter {
           );
           entry.outline = edgeMaterial;
           entry.edges = edges;
-          node.add(
-            gpu.Node(
-              name: '${mesh.id}/edges',
-              mesh: gpu.Mesh(edges, edgeMaterial),
-            )..shadowCastingMode = gpu.ShadowCastingMode.off,
-          );
+          entry.edgeNode = gpu.Node(
+            name: '${mesh.id}/edges',
+            mesh: gpu.Mesh(edges, edgeMaterial),
+          )..shadowCastingMode = gpu.ShadowCastingMode.off;
+          node.add(entry.edgeNode!);
         }
         scene.add(node);
       }
@@ -403,15 +452,37 @@ class GpuSceneAdapter {
           ),
         );
       }
+      final worldPerPixel = source.camera == null
+          ? .01
+          : source.camera!.orthographicScale *
+                2 /
+                (viewport.height > 0 ? viewport.height : 800);
       entry.outline?.parameters
         ?..setColor('tint', tint.withValues(alpha: 1))
+        ..setFloat('selection_glow', mesh.selectionGlow)
         ..setFloat('coverage', (mesh.material.opacity * tint.a).clamp(0, 1));
-      // Keep edge strokes approximately one logical pixel wide as we zoom.
-      if (entry.edges != null && source.camera != null) {
-        entry.edges!.width =
-            source.camera!.orthographicScale *
-            2 /
-            (viewport.height > 0 ? viewport.height : 800);
+      if (entry.edges != null && entry.edges!.width != worldPerPixel) {
+        entry.edges!.width = worldPerPixel;
+      }
+      for (final batch in entry.creases) {
+        final style = controller.meshEdges.category(batch.category);
+        batch.node.visible = controller.meshEdges.enabled && style.enabled;
+        batch.material.parameters
+          ..setColor('tint', style.color)
+          ..setFloat('selection_glow', mesh.selectionGlow)
+          ..setFloat('coverage', (mesh.material.opacity * tint.a).clamp(0, 1))
+          ..setVec4(
+            'line_style',
+            vm.Vector4(
+              style.pattern.index.toDouble(),
+              style.width,
+              pixelRatio * scene.renderScale,
+              0,
+            ),
+          );
+        final width = worldPerPixel * style.width;
+        // Scene recomputes bounds in this setter; avoid it unless width changes.
+        if (batch.geometry.width != width) batch.geometry.width = width;
       }
       final image = mesh.planarTexture?.atlas.image;
       if (useRetro) {
@@ -530,7 +601,11 @@ class GpuSceneAdapter {
         nodes: _entries.length,
         triangles: _entries.values.fold(
           0,
-          (n, e) => n + e.triangles + (e.edges?.segmentCount ?? 0) * 2,
+          (n, e) =>
+              n +
+              e.triangles +
+              (e.edges?.segmentCount ?? 0) * 2 +
+              e.creases.fold<int>(0, (n, b) => n + b.geometry.segmentCount * 2),
         ),
         geometryUploads: geometryUploads,
         staticGeometryUploads: staticGeometryUploads,

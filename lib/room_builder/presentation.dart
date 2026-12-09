@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../geometry/geometry.dart' show MaterialModel;
 import '../protoplane/meshes.dart';
 import '../rendering/mesh.dart';
+import '../rendering/mesh_edges.dart';
 import '../rendering/scene/camera.dart';
 import 'model.dart';
 import 'controller.dart';
@@ -59,6 +60,8 @@ List<Mesh> itemMeshes(RoomEntity e, {double opacity = 1, Color? tint}) {
         ),
         textureUp: e.frame.u,
         shadeEdges: true,
+        creaseEdges: opacity == 1,
+        edgeCategory: MeshEdgeCategory.furniture,
         material: MaterialModel(
           color: tint ?? const Color(0xffe8dfc6),
           doubleSided: true,

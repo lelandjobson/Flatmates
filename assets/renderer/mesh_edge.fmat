@@ -1,0 +1,48 @@
+material {
+  name: "FlatmatesMeshEdge",
+  shading_model: unlit,
+  blending: opaque,
+  culling: none,
+  parameters: [
+    { type: vec4, name: tint, hint: source_color, default: [0.267, 0.267, 0.267, 1] },
+    { type: float, name: coverage, default: 1 },
+    { type: float, name: selection_glow, default: 0 },
+    // Pattern enum, logical width, physical pixels per logical pixel, reserved.
+    { type: vec4, name: line_style, default: [0, 1, 1, 0] },
+  ],
+}
+fragment {
+  // Reusable for any LineSegmentsGeometry ribbon (u along, v across).
+  // Mirrors rendering/line_pattern.dart. Derivatives keep dot/dash size stable
+  // across zoom and rotation without splitting or re-uploading endpoints.
+  bool InLinePattern(vec2 uv, vec4 style) {
+    if (style.x < 0.5) return true;
+    float pixels = max(style.z, 0.0001);
+    float along = uv.x / max(length(vec2(dFdx(uv.x), dFdy(uv.x))), 0.000001) / pixels;
+    float width = style.y;
+    float unit = max(1.0, width);
+    float gap = 3.0 * unit;
+    float dash = (style.x > 2.5 && style.x < 3.5 ? 10.0 : 5.0) * unit;
+    bool dotted = style.x < 1.5;
+    bool dashdot = style.x > 3.5;
+    float period = dotted ? 4.0 * unit : (dashdot ? dash + gap * 2.0 + width : dash + gap);
+    float phase = mod(along, period);
+    if (!dotted && phase <= dash) return true;
+    if (!dotted && !dashdot) return false;
+    float center = dotted ? period * 0.5 : dash + gap + width * 0.5;
+    vec2 delta = vec2(phase - center, (uv.y - 0.5) * width);
+    // Account for the fragment's pixel footprint. A 1px dot centered between
+    // pixel centers would otherwise lose every sample; ribbon MSAA still
+    // bounds coverage across its configured width.
+    float radius = width * 0.5 + 0.5 / pixels;
+    return dot(delta, delta) <= radius * radius;
+  }
+  void Surface(inout MaterialInputs material) {
+    vec2 pixel = floor(gl_FragCoord.xy);
+    float threshold = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+    if (material_params.coverage <= threshold) discard;
+    if (!InLinePattern(GetUV0(), material_params.line_style)) discard;
+    material.base_color = vec4(mix(material_params.tint.rgb, vec3(1.0), material_params.selection_glow), 1.0);
+    PrepareMaterial(material);
+  }
+}

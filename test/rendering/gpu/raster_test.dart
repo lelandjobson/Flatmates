@@ -8,6 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_scene/scene.dart' as fs;
 import 'package:vector_math/vector_math_64.dart' hide Colors;
 import 'package:flatmates/geometry/geometry.dart';
+import 'package:flatmates/room_builder/controller.dart';
+import 'package:flatmates/room_builder/model.dart' show RoomItem;
+import 'package:flatmates/room_builder/render_cache.dart';
 import 'package:flatmates/rendering/mesh.dart';
 import 'package:flatmates/rendering/scene/scene.dart';
 import 'package:flatmates/rendering/scene/camera.dart';
@@ -543,6 +546,216 @@ void main() {
         final blockedBlob = await render('blob-occluded');
         source.setMeshes([receiver, occluder]);
         expect(await render('blob-occluded-off'), blockedBlob);
+        // Creases use the same depth and coverage rules as their parent.
+        controller.setShadows(false);
+        controller.resetRetro();
+        source.camera = Camera(
+          name: 'edge-fixture',
+          position: Vector3(0, 0, 5),
+          target: Vector3.zero(),
+          projection: ProjectionType.orthographic,
+          orthographicScale: 1.5,
+        );
+        final edged = Mesh(
+          id: 'edged',
+          name: 'edged',
+          creaseEdges: true,
+          geometry: Geometry(
+            id: 'edged',
+            name: 'edged',
+            vertices: [
+              Vector3(-.75, -.75, 0),
+              Vector3(.75, -.75, 0),
+              Vector3(.75, .75, 0),
+              Vector3(-.75, .75, 0),
+            ],
+            faces: [
+              [0, 1, 2],
+              [0, 2, 3],
+            ],
+          ),
+          material: const MaterialModel(
+            color: Colors.white,
+            doubleSided: true,
+            strokeEdges: false,
+          ),
+        );
+        source.setMeshes([edged]);
+        controller.updateMeshEdges(const MeshEdgeSettings(width: 3));
+        final outlined = await render('mesh-edges');
+        final edgePixel = (96 * 192 + 48) * 4;
+        expect(outlined[edgePixel], inInclusiveRange(45, 95));
+        expect(outlined[center], greaterThan(240)); // No triangle diagonal.
+        final edgeUploads = controller.stats.value.geometryUploads;
+        final patternPixels = <LinePattern, int>{};
+        for (final pattern in LinePattern.values) {
+          controller.updateMeshEdges(
+            MeshEdgeSettings(width: 3, color: Colors.black, pattern: pattern),
+          );
+          final image = await render('mesh-pattern-${pattern.name}');
+          patternPixels[pattern] = [
+            for (var y = 50; y < 142; y++)
+              if (image[(y * 192 + 48) * 4] < 100) y,
+          ].length;
+        }
+        expect(patternPixels[LinePattern.solid], greaterThan(85));
+        expect(patternPixels[LinePattern.dotted], inInclusiveRange(10, 35));
+        expect(patternPixels[LinePattern.dashed], inInclusiveRange(45, 70));
+        expect(patternPixels[LinePattern.longDash], inInclusiveRange(65, 85));
+        expect(patternPixels[LinePattern.dashDot], inInclusiveRange(30, 60));
+        expect(controller.stats.value.geometryUploads, edgeUploads);
+        controller.updateMeshEdges(const MeshEdgeSettings(width: 3));
+
+        controller.updateMeshEdges(
+          controller.meshEdges.copyWith(enabled: false),
+        );
+        final plain = await render('mesh-edges-off');
+        expect(plain[edgePixel], greaterThan(outlined[edgePixel] + 100));
+        controller.updateMeshEdges(
+          controller.meshEdges.copyWith(
+            enabled: true,
+            color: const Color(0xffff0000),
+            width: 4,
+          ),
+        );
+        final recolored = await render('mesh-edges-color-width');
+        expect(recolored[edgePixel], greaterThan(220));
+        expect(recolored[edgePixel + 1], lessThan(30));
+        expect(controller.stats.value.geometryUploads, edgeUploads);
+        // The foreground must hide the lines as well as the surface.
+        final edgeCover = crossed('edge-cover', Colors.blue, 0)
+          ..position.z = .1;
+        source.setMeshes([edged, edgeCover]);
+        final covered = await render('mesh-edges-covered');
+        controller.updateMeshEdges(
+          controller.meshEdges.copyWith(enabled: false),
+        );
+        expect(await render('mesh-edges-covered-off'), covered);
+        source.setMeshes([edged]);
+        edged.material = const MaterialModel(
+          color: Colors.white,
+          doubleSided: true,
+          strokeEdges: false,
+          opacity: .25,
+        );
+        controller.updateMeshEdges(
+          controller.meshEdges.copyWith(enabled: true),
+        );
+        final fadedEdges = await render('mesh-edges-faded');
+        final coveredPixels = [
+          for (var y = 64; y < 128; y++)
+            if (fadedEdges[(y * 192 + 48) * 4 + 3] > 0) y,
+        ].length;
+        expect(coveredPixels, inInclusiveRange(8, 25));
+        edged.material = const MaterialModel(
+          color: Colors.white,
+          doubleSided: true,
+          strokeEdges: false,
+          opacity: 0,
+        );
+        controller.updateMeshEdges(
+          controller.meshEdges.copyWith(enabled: true),
+        );
+        final hiddenEdges = await render('mesh-edges-hidden');
+        expect(hiddenEdges[edgePixel + 3], 0);
+
+        // Real room adjacency: floor borders remain solid, the shared top edge
+        // is one patterned batch, and disabling it does not leave a solid copy.
+        final rooms = RoomBuilderController();
+        addTearDown(rooms.dispose);
+        for (final p in [const Offset(.75, .75), const Offset(2.25, .75)]) {
+          expect(rooms.place(rooms.preview(RoomItem.square, p)), isNull);
+        }
+        final cache = RoomRenderCache();
+        cache.floorEdges.update(
+          rooms.surfaces,
+          rooms.volumeGraph,
+          cache.surfaceGeometry,
+        );
+        source.camera = Camera(
+          name: 'floor-seams',
+          position: Vector3(1.5, 5, -.75),
+          target: Vector3(1.5, 0, -.75),
+          up: Vector3(0, 0, -1),
+          projection: ProjectionType.orthographic,
+          orthographicScale: 2,
+        );
+        source.setMeshes([
+          for (final surface in rooms.surfaces.where((s) => s.key == 'floor'))
+            for (final geometry in cache.surfaceGeometry(surface))
+              Mesh(
+                id: geometry.id,
+                name: geometry.id,
+                geometry: geometry,
+                creaseEdges: true,
+                edgeCategory: MeshEdgeCategory.floors,
+                edgeTopology: cache.floorEdges.topology[geometry],
+                material: const MaterialModel(
+                  color: Colors.white,
+                  doubleSided: true,
+                  strokeEdges: false,
+                ),
+              ),
+        ]);
+        controller.updateMeshEdges(
+          const MeshEdgeSettings(width: 3, color: Colors.black),
+        );
+        controller.updateMeshEdges(const MeshEdgeSettings(color: Colors.black));
+        final thinDots = await render('floor-seams-thin-dots');
+        expect(
+          [
+            for (var y = 64; y < 128; y++)
+              if (thinDots[(y * 192 + 96) * 4] < 230) y,
+          ].length,
+          greaterThan(3),
+        );
+        controller.updateMeshEdges(
+          const MeshEdgeSettings(width: 3, color: Colors.black),
+        );
+        final dottedFloor = await render('floor-seams-dotted');
+        int darkAt(Uint8List bytes, int x) => [
+          for (var y = 64; y < 128; y++)
+            if (bytes[(y * 192 + x) * 4] < 100) y,
+        ].length;
+        expect(darkAt(dottedFloor, 96), inInclusiveRange(8, 25));
+        expect(darkAt(dottedFloor, 24), greaterThan(60));
+        final floorUploads = controller.stats.value.geometryUploads;
+        controller.updateMeshEdges(
+          controller.meshEdges.withCategory(
+            MeshEdgeCategory.floorSeams,
+            const MeshEdgeSettings(enabled: false),
+          ),
+        );
+        final noSeams = await render('floor-seams-hidden');
+        expect(darkAt(noSeams, 96), 0);
+        expect(darkAt(noSeams, 24), greaterThan(60));
+        controller.updateMeshEdges(
+          controller.meshEdges
+              .withCategory(
+                MeshEdgeCategory.floors,
+                const MeshEdgeSettings(enabled: false),
+              )
+              .withCategory(
+                MeshEdgeCategory.floorSeams,
+                const MeshEdgeSettings(
+                  width: 3,
+                  color: Color(0xffff0000),
+                  pattern: LinePattern.dashed,
+                ),
+              ),
+        );
+        final onlySeams = await render('floor-seams-only');
+        expect(onlySeams[(96 * 192 + 24) * 4], greaterThan(240));
+        expect(
+          [
+            for (var y = 64; y < 128; y++)
+              if (onlySeams[(y * 192 + 96) * 4] > 200 &&
+                  onlySeams[(y * 192 + 96) * 4 + 1] < 50)
+                y,
+          ].length,
+          greaterThan(20),
+        );
+        expect(controller.stats.value.geometryUploads, floorUploads);
         source.clearMeshes();
         await adapter.sync();
         expect(controller.stats.value.nodes, 0);
