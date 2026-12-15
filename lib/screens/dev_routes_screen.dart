@@ -7,6 +7,7 @@ import '../ui/fm_screen.dart';
 /// Route names listed in the dev menu. Every other [GoRoute] stays registered.
 /// Keep the menu focused on the current game prototypes.
 const kDevMenuRouteNames = {
+  'unfold_crafting',
   'protoplane_concept',
   'pipeline_crafting',
   'room_builder',

@@ -35,31 +35,29 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('dev menu', () {
-    test(
-      'keeps supported routes and lists the protoplane and pipeline views',
-      () {
-        final names = router.configuration.routes
-            .whereType<GoRoute>()
-            .map((route) => route.name)
-            .toSet();
-        expect(
-          names,
-          containsAll([
-            'protoplane_concept',
-            'legacy_crafting',
-            'papercut_puzzles',
-            'craft_room',
-          ]),
-        );
-        expect(names, isNot(contains('gameview')));
-        expect(kDevMenuRouteNames, {
+    test('keeps supported routes and lists the current crafting views', () {
+      final names = router.configuration.routes
+          .whereType<GoRoute>()
+          .map((route) => route.name)
+          .toSet();
+      expect(
+        names,
+        containsAll([
           'protoplane_concept',
-          'pipeline_crafting',
-          'room_builder',
-        });
-        expect(names, containsAll(kDevMenuRouteNames));
-      },
-    );
+          'legacy_crafting',
+          'papercut_puzzles',
+          'craft_room',
+        ]),
+      );
+      expect(names, isNot(contains('gameview')));
+      expect(kDevMenuRouteNames, {
+        'unfold_crafting',
+        'protoplane_concept',
+        'pipeline_crafting',
+        'room_builder',
+      });
+      expect(names, containsAll(kDevMenuRouteNames));
+    });
   });
 
   group('sheet scale', () {
@@ -537,7 +535,7 @@ void main() {
     });
   });
 
-  testWidgets('dev menu lists grid puzzles and papercut still opens', (
+  testWidgets('dev menu lists unfolding and papercut still opens', (
     tester,
   ) async {
     router.go('/dev-routes');
@@ -551,7 +549,7 @@ void main() {
 
     expect(find.textContaining('gameview'), findsNothing);
     expect(find.textContaining('papercut_puzzles'), findsNothing);
-    expect(find.text('grid_puzzles  →  /grid-puzzles'), findsOneWidget);
+    expect(find.text('unfold_crafting  →  /unfold-crafting'), findsOneWidget);
 
     router.goNamed('papercut_puzzles');
     await tester.pumpAndSettle();

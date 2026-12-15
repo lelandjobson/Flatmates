@@ -1,0 +1,252 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:flatmates/rendering/gpu/gpu_scene_view.dart';
+import 'package:flatmates/rendering/gpu/renderer_controller.dart';
+import 'package:flatmates/screens/unfold_crafting_view.dart';
+import 'package:flatmates/unfold_crafting/model.dart';
+import 'package:flatmates/unfold_crafting/model_scene.dart';
+import 'package:flatmates/unfold_crafting/settings.dart';
+import 'package:flatmates/unfold_crafting/session.dart';
+import 'package:vector_math/vector_math_64.dart' show Vector3;
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+    'Flutter Scene renders the chair independently of submission order',
+    (tester) async {
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: const Key('capture'),
+          child: const MaterialApp(
+            debugShowCheckedModeBanner: false,
+            home: UnfoldCraftingView(persistSettings: false),
+          ),
+        ),
+      );
+      await tester.pump();
+      final view = tester.widget<GpuSceneView>(find.byType(GpuSceneView));
+      for (
+        var i = 0;
+        i < 150 &&
+            view.controller.active != SceneBackend.gpu &&
+            view.controller.failure == null;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(view.controller.failure, isNull);
+      expect(view.controller.active, SceneBackend.gpu);
+      expect(
+        tester
+            .widget<UnfoldModelView>(find.byType(UnfoldModelView))
+            .session
+            .model
+            .craft,
+        UnfoldCraft.chair,
+      );
+      Future<void> settleGpu({int frames = 6}) async {
+        // Automation can leave the desktop window unfocused. Exercise frames
+        // as an active player would; the renderer suspends updates while inactive.
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        for (var i = 0; i < frames; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+      }
+
+      Future<Uint8List> capture(String name, {int frames = 6}) async {
+        await settleGpu(frames: frames);
+        final result = await tester.runAsync(() async {
+          final boundary = tester.renderObject<RenderRepaintBoundary>(
+            find.byKey(const Key('capture')),
+          );
+          final image = await boundary.toImage(pixelRatio: 1);
+          final bytes = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          const directory = String.fromEnvironment('UNFOLD_GPU_SCREENSHOTS');
+          if (directory.isNotEmpty) {
+            await Directory(directory).create(recursive: true);
+            final png = await image.toByteData(format: ui.ImageByteFormat.png);
+            await File(
+              '$directory/$name.png',
+            ).writeAsBytes(png!.buffer.asUint8List());
+          }
+          image.dispose();
+          return bytes!.buffer.asUint8List();
+        });
+        return result!;
+      }
+
+      final original = await capture('chair');
+      final uploads = view.controller.stats.value.geometryUploads;
+      view.scene.setMeshes(view.scene.meshes.reversed);
+      final reversed = await capture('chair-reversed');
+      expect(
+        reversed,
+        original,
+        reason: 'Depth must not depend on mesh submission order.',
+      );
+      expect(view.controller.stats.value.geometryUploads, uploads);
+      final rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+      await tester.dragFrom(rect.center, const Offset(80, 20));
+      final orbited = await capture('chair-orbit');
+      expect(view.controller.stats.value.geometryUploads, uploads);
+      final model = tester.widget<UnfoldModelView>(
+        find.byType(UnfoldModelView),
+      );
+      final back =
+          model.session.model.faces.where((f) => f.part == 'back').toList()
+            ..sort(
+              (a, b) => b.normal
+                  .dot(model.camera.eye)
+                  .compareTo(a.normal.dot(model.camera.eye)),
+            );
+      int backRed(Uint8List pixels) {
+        final workspace = tester.getRect(
+          find.byKey(const Key('unfold-workspace')),
+        );
+        final point =
+            workspace.topLeft +
+            model.camera.project(
+              back.first.center,
+              model.session.model,
+              workspace.size,
+            );
+        final width = tester
+            .getSize(find.byKey(const Key('capture')))
+            .width
+            .round();
+        return pixels[(point.dy.floor() * width + point.dx.floor()) * 4];
+      }
+
+      expect(backRed(orbited), greaterThan(100));
+      model.session.selectFaces(
+        model.session.model.faces
+            .where((f) => f.part == 'back')
+            .map((f) => f.id),
+      );
+      final selected = await capture('chair-selected');
+      expect(backRed(selected), greaterThan(backRed(orbited)));
+      await tester.tap(find.byKey(const Key('unfold-unload')));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        tester.widget<UnfoldModelView>(find.byType(UnfoldModelView)).breakaways,
+        isNotEmpty,
+      );
+      await capture('chair-breakaway', frames: 1);
+      await tester.pump(const Duration(milliseconds: 800));
+      final unloaded = await capture('chair-unloaded');
+      expect(backRed(unloaded), lessThan(80));
+      expect(model.session.unloaded.length, 6);
+      expect(view.scene.meshes.where((m) => m.visible).length, 30);
+      expect(view.scene.gpuOverlays.any((m) => m.visible), isTrue);
+      model.session.settings
+        ..ghostVertices = false
+        ..ghostEdgeStyle = GhostEdgeStyle.dashed
+        ..ghostEdgeWidth = 2
+        ..ghostEdgeOpacity = .6;
+      model.session.applySelectionLimit();
+      await capture('chair-ghost-edges');
+      expect(
+        view.scene.gpuOverlays
+            .where((m) => m.visible)
+            .every((m) => m.id.startsWith('ghost-edge/')),
+        isTrue,
+      );
+      model.session.settings
+        ..ghostEdges = false
+        ..ghostVertices = true
+        ..ghostVertexSize = 6
+        ..ghostVertexTone = GhostTone.amber;
+      model.session.applySelectionLimit();
+      await capture('chair-ghost-vertices');
+      expect(
+        view.scene.gpuOverlays
+            .where((m) => m.visible)
+            .every((m) => m.id.startsWith('ghost/')),
+        isTrue,
+      );
+      await tester.tap(find.byKey(const Key('unfold-switch')));
+      await tester.pump(const Duration(milliseconds: 450));
+      await capture('chair-sheet');
+      expect(
+        tester.widget<GpuSceneView>(find.byType(GpuSceneView)).controller,
+        same(view.controller),
+      );
+      expect(view.controller.active, SceneBackend.gpu);
+      expect(tester.takeException(), isNull);
+      final backFace = SourceFace('panel', 'panel', [
+        Vector3(-20, 0, -20),
+        Vector3(20, 0, -20),
+        Vector3(20, 0, 20),
+        Vector3(-20, 0, 20),
+      ]);
+      final panelSession = UnfoldSession.fromModel(
+        UnfoldModel(UnfoldCraft.chair, [backFace]),
+      );
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: const Key('capture'),
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            home: UnfoldCraftingView(
+              persistSettings: false,
+              key: const Key('back-face-test'),
+              session: panelSession,
+            ),
+          ),
+        ),
+      );
+      final panel = tester.widget<GpuSceneView>(find.byType(GpuSceneView));
+      for (
+        var i = 0;
+        i < 150 &&
+            panel.controller.active != SceneBackend.gpu &&
+            panel.controller.failure == null;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(panel.controller.failure, isNull);
+      expect(panel.controller.active, SceneBackend.gpu);
+      final backView = tester.widget<UnfoldModelView>(
+        find.byType(UnfoldModelView),
+      );
+      expect(backFace.normal.dot(backView.camera.eye), lessThan(0));
+      final pixels = await capture('back-face-visible');
+      final center = tester
+          .getRect(find.byKey(const Key('unfold-workspace')))
+          .center;
+      final width = tester
+          .getSize(find.byKey(const Key('capture')))
+          .width
+          .round();
+      expect(
+        pixels[(center.dy.floor() * width + center.dx.floor()) * 4],
+        greaterThan(90),
+      );
+      await tester.tap(find.byKey(const Key('unfold-select')));
+      await tester.pump();
+      await tester.tapAt(center);
+      await tester.pump();
+      expect(panelSession.selectedFaces, {'panel'});
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

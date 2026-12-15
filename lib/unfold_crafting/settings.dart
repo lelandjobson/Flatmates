@@ -1,0 +1,78 @@
+/// Shared by the two views and all four crafts. Game rules (four stack layers
+/// and physical piece accounting) stay fixed; these tune interaction and display.
+enum GhostTone { mint, ivory, blue, amber }
+
+enum GhostEdgeStyle { solid, dashed }
+
+class UnfoldSettings {
+  int maxFaces = 16;
+  int rotationStep = 15;
+  double gridSpacing = .5;
+  double snapPixels = 10;
+  int animationMs = 700;
+  bool breakawayUnfold = false;
+  double ghostOpacity = .38;
+  bool ghostVertices = true;
+  double ghostVertexSize = 3.6;
+  GhostTone ghostVertexTone = GhostTone.mint;
+  bool ghostEdges = true;
+  double ghostEdgeOpacity = .28;
+  double ghostEdgeWidth = 1.1;
+  GhostTone ghostEdgeTone = GhostTone.mint;
+  GhostEdgeStyle ghostEdgeStyle = GhostEdgeStyle.solid;
+  double blur = 4;
+
+  Map<String, dynamic> toJson() => {
+    'maxFaces': maxFaces,
+    'rotationStep': rotationStep,
+    'gridSpacing': gridSpacing,
+    'snapPixels': snapPixels,
+    'animationMs': animationMs,
+    'breakawayUnfold': breakawayUnfold,
+    'ghostOpacity': ghostOpacity,
+    'ghostVertices': ghostVertices,
+    'ghostVertexSize': ghostVertexSize,
+    'ghostVertexTone': ghostVertexTone.index,
+    'ghostEdges': ghostEdges,
+    'ghostEdgeOpacity': ghostEdgeOpacity,
+    'ghostEdgeWidth': ghostEdgeWidth,
+    'ghostEdgeTone': ghostEdgeTone.index,
+    'ghostEdgeStyle': ghostEdgeStyle.index,
+    'blur': blur,
+  };
+
+  void restore(Map<String, dynamic> data) {
+    double number(String key, double fallback, double low, double high) {
+      final value = data[key];
+      return value is num && value.isFinite
+          ? value.toDouble().clamp(low, high)
+          : fallback;
+    }
+
+    maxFaces = number('maxFaces', 16, 1, 64).round();
+    final step = number('rotationStep', 15, 15, 90).round();
+    rotationStep = [15, 30, 45, 90].contains(step) ? step : 15;
+    gridSpacing = number('gridSpacing', .5, .25, 4);
+    snapPixels = number('snapPixels', 10, 4, 32);
+    animationMs = number('animationMs', 700, 0, 1500).round();
+    breakawayUnfold = data['breakawayUnfold'] == true;
+    ghostOpacity = number('ghostOpacity', .38, 0, 1);
+    bool flag(String key) => data[key] is bool ? data[key] as bool : true;
+    T choice<T>(String key, List<T> values) {
+      final value = data[key];
+      return value is int && value >= 0 && value < values.length
+          ? values[value]
+          : values.first;
+    }
+
+    ghostVertices = flag('ghostVertices');
+    ghostVertexSize = number('ghostVertexSize', 3.6, 1, 10);
+    ghostVertexTone = choice('ghostVertexTone', GhostTone.values);
+    ghostEdges = flag('ghostEdges');
+    ghostEdgeOpacity = number('ghostEdgeOpacity', .28, 0, 1);
+    ghostEdgeWidth = number('ghostEdgeWidth', 1.1, .5, 4);
+    ghostEdgeTone = choice('ghostEdgeTone', GhostTone.values);
+    ghostEdgeStyle = choice('ghostEdgeStyle', GhostEdgeStyle.values);
+    blur = number('blur', 4, 0, 10);
+  }
+}
