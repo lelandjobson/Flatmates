@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -10,6 +11,8 @@ import 'package:flatmates/rendering/gpu/renderer_controller.dart';
 import 'package:flatmates/screens/unfold_crafting_view.dart';
 import 'package:flatmates/unfold_crafting/model.dart';
 import 'package:flatmates/unfold_crafting/model_scene.dart';
+import 'package:flatmates/unfold_crafting/painter.dart'
+    show unfoldSelected, unfoldHover;
 import 'package:flatmates/unfold_crafting/settings.dart';
 import 'package:flatmates/unfold_crafting/session.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
@@ -139,7 +142,7 @@ void main() {
             .map((f) => f.id),
       );
       final selected = await capture('chair-selected');
-      expect(backRed(selected), greaterThan(backRed(orbited)));
+      expect(backRed(selected), isNot(backRed(orbited)));
       await tester.tap(find.byKey(const Key('unfold-unload')));
       await tester.pump(const Duration(milliseconds: 50));
       expect(
@@ -188,6 +191,94 @@ void main() {
       );
       expect(view.controller.active, SceneBackend.gpu);
       expect(tester.takeException(), isNull);
+      // Exercise the new reticle/graph interaction on the real GPU scene.
+      model.session.undo();
+      await tester.tap(find.byKey(const Key('unfold-switch')));
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.tap(find.byTooltip('Fit'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      var navigationRect = tester.getRect(
+        find.byKey(const Key('unfold-workspace')),
+      );
+      final firstTarget = model.camera.hit(
+        model.session,
+        navigationRect.size,
+        navigationRect.size.center(Offset.zero),
+      );
+      expect(firstTarget, isNotNull);
+      await tester.tapAt(navigationRect.center);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      await capture('chair-reticle-focus');
+      expect(model.session.currentFace, firstTarget);
+      expect(view.scene.meshes.where((m) => m.visible).length, greaterThan(6));
+      final neighbor = model.session.navigationFaces.firstWhere(
+        (f) => f.id != firstTarget && f.normal.z.abs() < .5,
+      );
+      navigationRect = tester.getRect(
+        find.byKey(const Key('unfold-workspace')),
+      );
+      final turn =
+          (math.atan2(neighbor.normal.x, neighbor.normal.y) -
+                  model.camera.yaw +
+                  math.pi) %
+              (2 * math.pi) -
+          math.pi;
+      final drag =
+          Offset(turn, -model.camera.elevation) /
+          model.session.settings.orbitSensitivity;
+      final gesture = await tester.startGesture(navigationRect.center);
+      await gesture.moveBy(drag);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await capture('chair-reticle-neighbor');
+      expect(
+        view.scene.meshes.firstWhere((m) => m.id == neighbor.id).material.color,
+        unfoldHover,
+      );
+      expect(model.session.cursorFace, firstTarget);
+      expect(model.session.selectedFaces.length, 1);
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      await capture('chair-reticle-confirmed');
+      expect(model.session.currentFace, neighbor.id);
+      expect(model.session.selectedFaces.length, 2);
+      expect(
+        view.scene.meshes.firstWhere((m) => m.id == firstTarget).material.color,
+        unfoldSelected,
+      );
+      expect(
+        view.scene.meshes.firstWhere((m) => m.id == neighbor.id).material.color,
+        Colors.white,
+      );
+      model.session.visitFace(firstTarget!);
+      await capture('chair-reticle-revisited');
+      expect(
+        view.scene.meshes.firstWhere((m) => m.id == firstTarget).material.color,
+        Colors.white,
+      );
+      expect(
+        view.scene.meshes.firstWhere((m) => m.id == neighbor.id).material.color,
+        unfoldSelected,
+      );
+      await tester.tap(find.byKey(const Key('unfold-dev-tools')));
+      await tester.pump(const Duration(milliseconds: 400));
+      tester
+          .widget<SwitchListTile>(find.byKey(const Key('unfold-perspective')))
+          .onChanged!(false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byTooltip('Close Dev Tools'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await capture('chair-reticle-ortho');
+      expect(model.camera.lens, closeTo(1000, .001));
+      await tester.tap(find.byKey(const Key('unfold-unload')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await capture('chair-reticle-unloaded');
+      expect(model.session.unloaded.length, 2);
       final backFace = SourceFace('panel', 'panel', [
         Vector3(-20, 0, -20),
         Vector3(20, 0, -20),
@@ -241,8 +332,6 @@ void main() {
         pixels[(center.dy.floor() * width + center.dx.floor()) * 4],
         greaterThan(90),
       );
-      await tester.tap(find.byKey(const Key('unfold-select')));
-      await tester.pump();
       await tester.tapAt(center);
       await tester.pump();
       expect(panelSession.selectedFaces, {'panel'});

@@ -103,7 +103,7 @@ class UnfoldModelScene {
     strokeEdges: false,
   );
   static const selectedMaterial = MaterialModel(
-    color: unfoldAccent,
+    color: Colors.white,
     doubleSided: true,
     strokeEdges: false,
   );
@@ -166,19 +166,36 @@ class UnfoldModelScene {
     bool showComplete = false,
     List<BreakawayPiece> breakaways = const [],
     double breakawayProgress = 0,
+    Map<String, double>? faceOpacities,
+    String? hoveredFace,
+    double hoverAmount = 1,
   }) {
     if (size.isEmpty) return;
     final removed = session.unloaded;
+    final opacities = showComplete
+        ? <String, double>{}
+        : faceOpacities ?? session.faceOpacities;
     for (final entry in faces.entries) {
+      final color = entry.key == session.cursorFace
+          ? selectedMaterial.color
+          : session.selectedFaces.contains(entry.key)
+          ? unfoldSelected
+          : baseMaterial.color;
       entry.value
         ..geometry = _faceGeometry[entry.key]!
         ..position.setZero()
         ..visible =
             !hidden.contains(entry.key) &&
+            (opacities[entry.key] ?? 1) > 0 &&
             (showComplete || !removed.contains(entry.key))
-        ..material = session.selectedFaces.contains(entry.key)
-            ? selectedMaterial
-            : baseMaterial;
+        ..material = MaterialModel(
+          color: entry.key == hoveredFace
+              ? Color.lerp(color, unfoldHover, hoverAmount.clamp(0.0, 1.0))!
+              : color,
+          doubleSided: true,
+          strokeEdges: false,
+          opacity: opacities[entry.key] ?? 1,
+        );
     }
     for (final piece in breakaways) {
       for (final face in piece.pattern.faces) {
@@ -206,9 +223,17 @@ class UnfoldModelScene {
           );
       }
     }
+    final ghostDistances = session.currentFace == null
+        ? null
+        : session.graph.distances(session.currentFace!);
+    bool ghostVisible(SourceFace face) =>
+        removed.contains(face.id) &&
+        (ghostDistances == null ||
+            (ghostDistances[face.id] ?? session.settings.focusRange) <
+                session.settings.focusRange);
     final ghostKeys = {
       if (!showComplete)
-        for (final face in model.faces.where((f) => removed.contains(f.id)))
+        for (final face in model.faces.where(ghostVisible))
           for (final p in face.vertices) _vertexKey(p),
     };
     final settings = session.settings;
@@ -228,7 +253,7 @@ class UnfoldModelScene {
     }
     final edgeKeys = {
       if (!showComplete)
-        for (final face in model.faces.where((f) => removed.contains(f.id)))
+        for (final face in model.faces.where(ghostVisible))
           for (var i = 0; i < face.vertices.length; i++)
             _edgeKey(
               face.vertices[i],
@@ -317,6 +342,9 @@ class UnfoldModelView extends StatefulWidget {
     this.breakaways = const [],
     this.breakawayProgress = 0,
     this.sceneBuilder,
+    this.faceOpacities,
+    this.hoveredFace,
+    this.hoverAmount = 1,
   });
   final UnfoldSession session;
   final ModelCamera camera;
@@ -325,6 +353,9 @@ class UnfoldModelView extends StatefulWidget {
   final bool showComplete;
   final List<BreakawayPiece> breakaways;
   final double breakawayProgress;
+  final Map<String, double>? faceOpacities;
+  final String? hoveredFace;
+  final double hoverAmount;
 
   /// Headless tests can inspect the source scene without starting a GPU device.
   final UnfoldSceneBuilder? sceneBuilder;
@@ -369,6 +400,9 @@ class _UnfoldModelViewState extends State<UnfoldModelView> {
         showComplete: widget.showComplete,
         breakaways: widget.breakaways,
         breakawayProgress: widget.breakawayProgress,
+        faceOpacities: widget.faceOpacities,
+        hoveredFace: widget.hoveredFace,
+        hoverAmount: widget.hoverAmount,
       );
       if (widget.sceneBuilder case final builder?) {
         return builder(model.source, renderer);

@@ -1,16 +1,27 @@
 /// Shared by the two views and all four crafts. Game rules (four stack layers
 /// and physical piece accounting) stay fixed; these tune interaction and display.
+enum FaceTargeting { reticle, normals }
+
 enum GhostTone { mint, ivory, blue, amber }
 
 enum GhostEdgeStyle { solid, dashed }
 
 class UnfoldSettings {
   int maxFaces = 16;
+  bool perspective = true;
+  FaceTargeting faceTargeting = FaceTargeting.reticle;
+  int focusRange = 5;
+  double orbitSensitivity = .022;
+  bool invertOrbit = true;
+  bool invertPan = true;
+  double firstFaceZoom = .8;
+  double contextOpacity = .35;
   int rotationStep = 15;
   double gridSpacing = .5;
   double snapPixels = 10;
   int animationMs = 700;
   bool breakawayUnfold = false;
+  bool breakawayPush = false;
   double ghostOpacity = .38;
   bool ghostVertices = true;
   double ghostVertexSize = 3.6;
@@ -24,11 +35,20 @@ class UnfoldSettings {
 
   Map<String, dynamic> toJson() => {
     'maxFaces': maxFaces,
+    'perspective': perspective,
+    'faceTargeting': faceTargeting.name,
+    'focusRange': focusRange,
+    'orbitSensitivity': orbitSensitivity,
+    'invertOrbit': invertOrbit,
+    'invertPan': invertPan,
+    'firstFaceZoom': firstFaceZoom,
+    'contextOpacity': contextOpacity,
     'rotationStep': rotationStep,
     'gridSpacing': gridSpacing,
     'snapPixels': snapPixels,
     'animationMs': animationMs,
     'breakawayUnfold': breakawayUnfold,
+    'breakawayPush': breakawayPush,
     'ghostOpacity': ghostOpacity,
     'ghostVertices': ghostVertices,
     'ghostVertexSize': ghostVertexSize,
@@ -49,6 +69,18 @@ class UnfoldSettings {
           : fallback;
     }
 
+    perspective = data['perspective'] != false;
+    faceTargeting =
+        FaceTargeting.values
+            .where((mode) => mode.name == data['faceTargeting'])
+            .firstOrNull ??
+        FaceTargeting.reticle;
+    focusRange = number('focusRange', 5, 2, 12).round();
+    orbitSensitivity = number('orbitSensitivity', .022, .01, .04);
+    invertOrbit = data['invertOrbit'] != false;
+    invertPan = data['invertPan'] != false;
+    firstFaceZoom = number('firstFaceZoom', .8, .25, 1.5);
+    contextOpacity = number('contextOpacity', .35, 0, .75);
     maxFaces = number('maxFaces', 16, 1, 64).round();
     final step = number('rotationStep', 15, 15, 90).round();
     rotationStep = [15, 30, 45, 90].contains(step) ? step : 15;
@@ -56,6 +88,7 @@ class UnfoldSettings {
     snapPixels = number('snapPixels', 10, 4, 32);
     animationMs = number('animationMs', 700, 0, 1500).round();
     breakawayUnfold = data['breakawayUnfold'] == true;
+    breakawayPush = data['breakawayPush'] == true;
     ghostOpacity = number('ghostOpacity', .38, 0, 1);
     bool flag(String key) => data[key] is bool ? data[key] as bool : true;
     T choice<T>(String key, List<T> values) {

@@ -11,6 +11,7 @@ class BreakawayPiece {
     Vector3 right,
     Vector3 up, {
     this.unfold = false,
+    this.pushAway = false,
   }) : right = right.clone(),
        up = up.clone() {
     final vertices = pattern.faces
@@ -27,17 +28,18 @@ class BreakawayPiece {
   final UnfoldModel model;
   final UnfoldPattern pattern;
   final Vector3 right, up;
-  final bool unfold;
+  final bool unfold, pushAway;
   late final Vector3 center, direction;
 
   double distance(double progress) {
+    if (!pushAway) return 0;
     final p = progress.clamp(0.0, 1.0);
     final impulse = Curves.easeOutCubic.transform((p / .6).clamp(0.0, 1.0));
     return (model.max - model.min).length * (.11 * impulse + .025 * p);
   }
 
   double opacity(double progress) =>
-      1 - Curves.easeInOut.transform(((progress - .38) / .62).clamp(0.0, 1.0));
+      1 - Curves.easeInOut.transform(progress.clamp(0.0, 1.0));
 
   List<Vector3> vertices(FlatFace face, double progress) {
     final original = model.byId[face.id]!.vertices;

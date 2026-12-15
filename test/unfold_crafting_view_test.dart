@@ -1,10 +1,11 @@
+import 'dart:math' as math;
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flatmates/screens/unfold_crafting_view.dart';
 import 'package:flatmates/unfold_crafting/model.dart';
 import 'package:flatmates/unfold_crafting/model_scene.dart';
-import 'package:flatmates/unfold_crafting/marquee.dart';
+import 'package:flatmates/unfold_crafting/reticle.dart';
 import 'package:flatmates/rendering/gpu/renderer_controller.dart';
 import 'package:flatmates/unfold_crafting/painter.dart';
 import 'package:flatmates/unfold_crafting/session.dart';
@@ -340,7 +341,7 @@ void main() {
   });
 
   testWidgets(
-    'selection previews stage without committing and unload breaks away',
+    'selection previews stage without committing and unload fades in place',
     (tester) async {
       final s = UnfoldSession(UnfoldCraft.chair);
       await open(tester, s);
@@ -373,6 +374,12 @@ void main() {
       await tester.pump();
       expect(s.pieces.map((p) => p.position), positions);
       expect(modelView(tester).breakaways, isNotEmpty);
+      expect(
+        modelView(
+          tester,
+        ).breakaways.every((p) => !p.pushAway && p.distance(.5) == 0),
+        isTrue,
+      );
       expect(sheetPainter(tester).previews, isEmpty);
       expect(
         tester
@@ -388,6 +395,34 @@ void main() {
       await tester.pumpAndSettle();
       expect(modelView(tester).breakaways, isEmpty);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'tapping a previously selected face updates the cursor without adding a face',
+    (tester) async {
+      final s = UnfoldSession(UnfoldCraft.pillow);
+      await open(tester, s);
+      final cam = modelView(tester).camera;
+      final first = s.model.faces.first;
+      s.visitFace(first.id);
+      s.visitFace(s.graph.neighbors[first.id]!.keys.first);
+      await tester.pumpAndSettle();
+      cam
+        ..yaw = math.atan2(first.normal.x, first.normal.y)
+        ..elevation = math.asin(first.normal.z)
+        ..focus = first.center;
+      s.applySelectionLimit();
+      await tester.pumpAndSettle();
+      final rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+      expect(cam.hit(s, rect.size, rect.size.center(Offset.zero)), first.id);
+      final parents = Map.of(s.selectionParents);
+      await tester.tapAt(rect.center);
+      await tester.pumpAndSettle();
+      expect(s.cursorFace, first.id);
+      expect(s.selectedFaces.length, 2);
+      expect(s.selectionParents, parents);
+      expect(sheetPainter(tester).session.cursorFace, first.id);
     },
   );
 
@@ -513,6 +548,14 @@ void main() {
     s.unload();
     await tester.pumpAndSettle();
     await tap(tester, find.byKey(const Key('unfold-dev-tools')));
+    for (final key in ['unfold-invert-orbit', 'unfold-invert-pan']) {
+      tester.widget<SwitchListTile>(find.byKey(Key(key))).onChanged!(false);
+      await tester.pump();
+    }
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('unfold-face-limit')),
+      150,
+    );
     tester
         .widget<Slider>(find.byKey(const Key('unfold-face-limit')))
         .onChanged!(24);
@@ -524,10 +567,16 @@ void main() {
     await settleIo(() => modelView(tester).session.settings.maxFaces == 24);
     await tester.pumpAndSettle();
     expect(modelView(tester).session.settings.maxFaces, 24);
+    expect(modelView(tester).session.settings.invertOrbit, isFalse);
+    expect(modelView(tester).session.settings.invertPan, isFalse);
     expect(modelView(tester).session.pieces, isEmpty);
     expect(modelView(tester).session.canUndo, isFalse);
     await tap(tester, find.byKey(const Key('unfold-switch')));
     await tap(tester, find.byKey(const Key('unfold-dev-tools')));
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('unfold-face-limit')),
+      150,
+    );
     expect(
       tester.widget<Slider>(find.byKey(const Key('unfold-face-limit'))).value,
       24,
@@ -536,6 +585,8 @@ void main() {
     await settleIo(() => store.writesPending == 0);
     final saved = await tester.runAsync(store.loadSettings);
     expect(saved!['maxFaces'], 16);
+    expect(saved['invertOrbit'], isTrue);
+    expect(saved['invertPan'], isTrue);
     final legacy = await tester.runAsync(() => store.load(UnfoldCraft.chair));
     expect(legacy!['pieces'], isNotEmpty);
     expect(tester.takeException(), isNull);
@@ -599,44 +650,377 @@ void main() {
     },
   );
 
-  testWidgets(
-    'leftward crossing and rightward window marquees have distinct semantics and strokes',
-    (tester) async {
-      final session = UnfoldSession(UnfoldCraft.pillow);
-      await open(tester, session);
-      await tap(tester, find.byKey(const Key('unfold-select')));
-      expect(find.byTooltip('Select through'), findsNothing);
-      final rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
-      final projected = modelView(tester).camera.faces(session, rect.size);
-      final face = projected.firstWhere((f) => f.face.id == 'body/top');
-      final center =
-          face.ring.reduce((a, b) => a + b) / face.ring.length.toDouble();
-      final box = Rect.fromCenter(
-        center: rect.topLeft + center,
-        width: 26,
-        height: 26,
-      );
-      for (final crossing in [false, true]) {
-        final gesture = await tester.startGesture(
-          crossing ? box.topRight : box.topLeft,
-        );
-        await gesture.moveTo(crossing ? box.bottomLeft : box.bottomRight);
-        await tester.pump();
-        final marquee = tester
-            .widgetList<CustomPaint>(find.byType(CustomPaint))
-            .map((p) => p.painter)
-            .whereType<MarqueePainter>()
-            .single;
-        expect(marquee.crossing, crossing);
-        await gesture.up();
-        await tester.pumpAndSettle();
-        if (crossing) {
-          expect(session.selectedFaces, contains(face.face.id));
-        } else {
-          expect(session.selectedFaces, isEmpty);
+  for (final inverted in [true, false]) {
+    testWidgets(
+      '3D orbit direction ($inverted) works before and during selection',
+      (tester) async {
+        final s = UnfoldSession(UnfoldCraft.pillow)
+          ..settings.invertOrbit = inverted;
+        await open(tester, s);
+        final camera = modelView(tester).camera;
+        for (final selecting in [false, true]) {
+          if (selecting) {
+            s.visitFace(s.model.faces.first.id);
+            await tester.pumpAndSettle();
+          }
+          final rect = tester.getRect(
+            find.byKey(const Key('unfold-workspace')),
+          );
+          final yaw = camera.yaw, elevation = camera.elevation;
+          final gesture = await tester.startGesture(
+            rect.topLeft + const Offset(15, 15),
+          );
+          await gesture.moveBy(const Offset(40, 30));
+          await tester.pump();
+          expect(camera.yaw, inverted ? greaterThan(yaw) : lessThan(yaw));
+          expect(
+            camera.elevation,
+            inverted ? greaterThan(elevation) : lessThan(elevation),
+          );
+          await gesture.cancel();
+          await tester.pumpAndSettle();
         }
+      },
+    );
+
+    testWidgets(
+      '3D pan direction ($inverted) matches distance without pointer jumps',
+      (tester) async {
+        final s = UnfoldSession(UnfoldCraft.chair)
+          ..settings.invertPan = inverted;
+        await open(tester, s);
+        final rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+        final c = modelView(tester).camera;
+        final a = await tester.startGesture(
+          rect.topLeft + const Offset(25, 30),
+          pointer: 1,
+        );
+        final b = await tester.startGesture(
+          rect.topLeft + const Offset(85, 30),
+          pointer: 2,
+        );
+        await a.moveBy(const Offset(0, 25));
+        await b.moveBy(const Offset(0, 25));
+        await tester.pump();
+        final before = c.project(s.model.center, s.model, rect.size);
+        final yaw = c.yaw, elevation = c.elevation;
+        await a.moveBy(const Offset(32, 18));
+        await b.moveBy(const Offset(32, 18));
+        await tester.pump();
+        expect(
+          (c.project(s.model.center, s.model, rect.size) -
+                  before -
+                  const Offset(32, 18) * (inverted ? -1 : 1))
+              .distance,
+          lessThan(.01),
+        );
+        expect(c.yaw, yaw);
+        expect(c.elevation, elevation);
+        final beforeFingerChange = c.project(
+          s.model.center,
+          s.model,
+          rect.size,
+        );
+        final third = await tester.startGesture(
+          rect.topLeft + const Offset(230, 180),
+          pointer: 3,
+        );
+        await third.moveBy(const Offset(1, 0));
+        await tester.pump();
+        expect(
+          (c.project(s.model.center, s.model, rect.size) - beforeFingerChange)
+              .distance,
+          lessThan(2),
+        );
+        await third.up();
+        await tester.pump();
+        expect(
+          (c.project(s.model.center, s.model, rect.size) - beforeFingerChange)
+              .distance,
+          lessThan(2),
+        );
+        await a.up();
+        await b.up();
+        await tester.pumpAndSettle();
+        expect(s.selectedFaces, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('local orbit highlights by normals and commits only on release', (
+    tester,
+  ) async {
+    final session = UnfoldSession(UnfoldCraft.pillow)
+      ..settings.faceTargeting = FaceTargeting.normals;
+    await open(tester, session);
+    expect(find.byKey(const Key('unfold-select')), findsNothing);
+    expect(find.byKey(const Key('unfold-orbit')), findsNothing);
+    var rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+    final cam = modelView(tester).camera;
+    final first = cam.hit(session, rect.size, rect.size.center(Offset.zero))!;
+    final background = rect.topLeft + const Offset(8, 8);
+    expect(cam.hit(session, rect.size, const Offset(8, 8)), isNull);
+    await tester.tapAt(background);
+    await tester.pump(const Duration(milliseconds: 230));
+    await tester.pumpAndSettle();
+    expect(session.currentFace, first);
+    expect(cam.zoom, greaterThan(1));
+    rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+    expect((cam.focus! - session.navigationTarget).length, lessThan(.001));
+    final neighbor = session.navigationFaces.firstWhere(
+      (f) => f.id != first && f.normal.z.abs() < .5,
+    );
+    final yaw = cam.yaw, elevation = cam.elevation;
+    final turn =
+        (math.atan2(neighbor.normal.x, neighbor.normal.y) - yaw + math.pi) %
+            (2 * math.pi) -
+        math.pi;
+    final drag = Offset(turn, -elevation) / session.settings.orbitSensitivity;
+    final gesture = await tester.startGesture(rect.center);
+    await gesture.moveBy(drag);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    ReticlePainter reticle() => tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((p) => p.painter)
+        .whereType<ReticlePainter>()
+        .single;
+    expect(reticle().candidate, neighbor.id);
+    expect(modelView(tester).hoveredFace, neighbor.id);
+    expect(modelView(tester).hoverAmount, inExclusiveRange(0, 1));
+    expect(sheetPainter(tester).session.cursorFace, first);
+    expect(cam.yaw, closeTo(yaw + turn, .001));
+    expect(reticle().progress, inExclusiveRange(0, 1));
+    expect(session.selectedFaces, {first});
+    await gesture.up();
+    expect(session.currentFace, neighbor.id);
+    final releasedYaw = cam.yaw, releasedElevation = cam.elevation;
+    await tester.pumpAndSettle();
+    expect(cam.yaw, releasedYaw);
+    expect(cam.elevation, releasedElevation);
+    expect((cam.focus! - session.navigationTarget).length, lessThan(.001));
+    expect(session.selectedFaces.length, 2);
+    expect(session.preview().single.hinges.single.a, first);
+    await tap(tester, find.byKey(const Key('unfold-unload')));
+    expect(session.unloaded, {first, neighbor.id});
+    expect(session.currentFace, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'pinch and pointer cancellation never commit an orbit candidate',
+    (tester) async {
+      for (final cancel in [false, true]) {
+        await tester.pumpWidget(const SizedBox.shrink());
+        final s = UnfoldSession(UnfoldCraft.pillow)
+          ..settings.faceTargeting = FaceTargeting.normals;
+        await open(tester, s);
+        var rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+        await tester.tapAt(rect.center);
+        await tester.pumpAndSettle();
+        final current = s.currentFace!;
+        final cam = modelView(tester).camera;
+        final next = s.navigationFaces.firstWhere(
+          (f) => f.id != current && f.normal.z.abs() < .5,
+        );
+        final turn =
+            (math.atan2(next.normal.x, next.normal.y) - cam.yaw + math.pi) %
+                (2 * math.pi) -
+            math.pi;
+        rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+        final first = await tester.startGesture(rect.center, pointer: 1);
+        await first.moveBy(
+          Offset(turn, -cam.elevation) / s.settings.orbitSensitivity,
+        );
+        await tester.pump();
+        expect(cam.facingNeighbor(s), next.id);
+        if (cancel) {
+          await first.cancel();
+        } else {
+          final second = await tester.startGesture(
+            rect.center + const Offset(40, 0),
+            pointer: 2,
+          );
+          await tester.pump();
+          expect(s.selectedFaces, {current});
+          await second.moveBy(const Offset(20, 10));
+          await second.up();
+          await first.up();
+        }
+        await tester.pumpAndSettle();
+        expect(s.selectedFaces, {current});
+        expect(s.currentFace, current);
+        expect(tester.takeException(), isNull);
       }
-      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'new adjacent faces fade to full opacity while prior selections stay opaque',
+    (tester) async {
+      final s = UnfoldSession(UnfoldCraft.chair);
+      await open(tester, s);
+      final first = s.model.faces.first;
+      s.visitFace(first.id);
+      await tester.pumpAndSettle();
+      final opposite = s.model.faces.firstWhere(
+        (f) =>
+            f.part == first.part &&
+            f.id != first.id &&
+            !s.graph.neighbors[first.id]!.containsKey(f.id),
+      );
+      final before = modelView(tester).faceOpacities![opposite.id]!;
+      expect(before, lessThan(1));
+      s.visitFace(s.graph.neighbors[first.id]!.keys.first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final middle = modelView(tester).faceOpacities![opposite.id]!;
+      expect(middle, greaterThan(before));
+      expect(middle, lessThan(1));
+      expect(modelView(tester).faceOpacities![first.id], 1);
+      await tester.pumpAndSettle();
+      expect(modelView(tester).faceOpacities![opposite.id], 1);
+    },
+  );
+
+  testWidgets('selection orbit crosses both poles without a 180 degree limit', (
+    tester,
+  ) async {
+    final s = UnfoldSession(UnfoldCraft.pillow);
+    await open(tester, s);
+    var rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+    await tester.tapAt(rect.center);
+    await tester.pumpAndSettle();
+    rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+    final c = modelView(tester).camera, first = s.currentFace;
+    final start = c.elevation, eye = c.eye.clone();
+    final gesture = await tester.startGesture(rect.center);
+    for (var i = 1; i <= 4; i++) {
+      await gesture.moveBy(
+        Offset(0, math.pi / 2 / s.settings.orbitSensitivity),
+      );
+      await tester.pump();
+      expect(c.elevation, closeTo(start + i * math.pi / 2, .001));
+      expect(c.up.dot(c.eye).abs(), lessThan(1e-8));
+      expect(
+        c
+            .sceneCamera(s.model, rect.size)
+            .viewMatrix
+            .storage
+            .every((v) => v.isFinite),
+        isTrue,
+      );
+    }
+    expect((c.eye - eye).length, lessThan(1e-8));
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    expect(s.currentFace, first);
+  });
+
+  testWidgets(
+    'reticle selects on release and recenters the next neighborhood; targeting mode is adjustable',
+    (tester) async {
+      final s = UnfoldSession(UnfoldCraft.pillow);
+      await open(tester, s);
+      var rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+      await tester.tapAt(rect.center);
+      await tester.pumpAndSettle();
+      final c = modelView(tester).camera, first = s.currentFace!;
+      final oldTarget = c.focus!.clone(), zoom = c.zoom;
+      final next = s.navigationFaces.firstWhere(
+        (f) => f.id != first && f.normal.z.abs() < .5,
+      );
+      final direction = (next.center - s.navigationTarget).normalized();
+      final turn =
+          (math.atan2(direction.x, direction.y) - c.yaw + math.pi) %
+              (2 * math.pi) -
+          math.pi;
+      final pitch = math.asin(direction.z) - c.elevation;
+      rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+      final gesture = await tester.startGesture(rect.center);
+      await gesture.moveBy(Offset(turn, pitch) / s.settings.orbitSensitivity);
+      await tester.pump();
+      expect(c.hit(s, rect.size, rect.size.center(Offset.zero)), next.id);
+      expect(modelView(tester).hoveredFace, next.id);
+      expect(s.currentFace, first);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(s.currentFace, next.id);
+      expect((c.focus! - s.navigationTarget).length, lessThan(.001));
+      expect((c.focus! - oldTarget).length, greaterThan(.001));
+      expect(c.zoom, closeTo(zoom, .001));
+      await tap(tester, find.byKey(const Key('unfold-dev-tools')));
+      tester
+          .widget<DropdownButton<FaceTargeting>>(
+            find.byKey(const Key('unfold-face-targeting')),
+          )
+          .onChanged!(FaceTargeting.normals);
+      await tester.pumpAndSettle();
+      expect(s.settings.faceTargeting, FaceTargeting.normals);
+      tester
+          .widget<DropdownButton<FaceTargeting>>(
+            find.byKey(const Key('unfold-face-targeting')),
+          )
+          .onChanged!(FaceTargeting.reticle);
+      await tester.pumpAndSettle();
+      expect(s.settings.faceTargeting, FaceTargeting.reticle);
+    },
+  );
+
+  testWidgets(
+    'first face zoom uses the post-layout fit and Dev Tools multiplier',
+    (tester) async {
+      for (final size in [const Size(360, 780), const Size(900, 400)]) {
+        await tester.pumpWidget(const SizedBox.shrink());
+        final s = UnfoldSession(UnfoldCraft.pillow);
+        await open(tester, s, size: size);
+        var rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+        await tester.tapAt(rect.center);
+        await tester.pumpAndSettle();
+        rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+        final camera = modelView(tester).camera;
+        final face = s.model.byId[s.currentFace]!;
+        final fit = camera.faceFitZoom(
+          s.model,
+          rect.size,
+          face,
+          s.navigationTarget,
+        );
+        expect(s.settings.firstFaceZoom, .8);
+        expect(camera.zoom, closeTo(fit * .8, .001));
+        await tap(tester, find.byKey(const Key('unfold-dev-tools')));
+        tester
+            .widget<Slider>(find.byKey(const Key('unfold-first-face-zoom')))
+            .onChanged!(1);
+        await tester.pumpAndSettle();
+        expect(s.settings.firstFaceZoom, 1);
+        expect(camera.zoom, closeTo(fit, .001));
+        await tap(tester, find.byTooltip('Close Dev Tools'));
+      }
+    },
+  );
+
+  testWidgets(
+    'Dev Tools lens switch dollies smoothly and preserves target framing',
+    (tester) async {
+      await open(tester, UnfoldSession(UnfoldCraft.chair));
+      final cam = modelView(tester).camera;
+      expect(cam.lens, 50);
+      await tap(tester, find.byKey(const Key('unfold-dev-tools')));
+      tester
+          .widget<SwitchListTile>(find.byKey(const Key('unfold-perspective')))
+          .onChanged!(false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(cam.lens, inExclusiveRange(50, 1000));
+      await tester.pumpAndSettle();
+      expect(cam.lens, closeTo(1000, .001));
+      tester
+          .widget<SwitchListTile>(find.byKey(const Key('unfold-perspective')))
+          .onChanged!(true);
+      await tester.pumpAndSettle();
+      expect(cam.lens, closeTo(50, .001));
     },
   );
 
@@ -650,6 +1034,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(session.selectedFaces.length, 16);
       await tap(tester, find.byTooltip('Dev Tools'));
+      for (final key in ['unfold-invert-orbit', 'unfold-invert-pan']) {
+        final toggle = tester.widget<SwitchListTile>(find.byKey(Key(key)));
+        expect(toggle.value, isTrue);
+        toggle.onChanged!(false);
+        await tester.pumpAndSettle();
+      }
+      expect(session.settings.invertOrbit, isFalse);
+      expect(session.settings.invertPan, isFalse);
       var slider = tester.widget<Slider>(
         find.byKey(const Key('unfold-face-limit')),
       );
@@ -660,6 +1052,14 @@ void main() {
       await tap(tester, find.byTooltip('Close Dev Tools'));
       await tap(tester, find.byKey(const Key('unfold-switch')));
       await tap(tester, find.byTooltip('Dev Tools'));
+      for (final key in ['unfold-invert-orbit', 'unfold-invert-pan']) {
+        final toggle = tester.widget<SwitchListTile>(find.byKey(Key(key)));
+        expect(toggle.value, isFalse);
+        toggle.onChanged!(true);
+        await tester.pumpAndSettle();
+      }
+      expect(session.settings.invertOrbit, isTrue);
+      expect(session.settings.invertPan, isTrue);
       slider = tester.widget<Slider>(
         find.byKey(const Key('unfold-face-limit')),
       );
@@ -677,52 +1077,35 @@ void main() {
   );
 
   testWidgets(
-    'quick face taps toggle individually and never trigger a view switch',
+    'rapid face taps preserve selection and a background orbit selects on release',
     (tester) async {
       final session = UnfoldSession(UnfoldCraft.pillow);
       await open(tester, session);
-      await tap(tester, find.byKey(const Key('unfold-select')));
-      String? id;
-      for (var i = 0; i < 2; i++) {
-        final rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
-        final painter = modelView(tester);
-        final f = painter.camera
-            .faces(session, rect.size)
-            .where((p) => p.front)
-            .last;
-        id = f.face.id;
-        await tester.tapAt(
-          rect.topLeft +
-              f.ring.reduce((a, b) => a + b) / f.ring.length.toDouble(),
-        );
-        await tester.pump(const Duration(milliseconds: 40));
-        expect(session.selectedFaces, i == 0 ? {id} : isEmpty);
-      }
-      expect(find.byTooltip('2D'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      var rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+      await tester.tapAt(rect.center);
+      await tester.pumpAndSettle();
+      final selected = Set.of(session.selectedFaces);
+      rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+      await tester.tapAt(rect.center);
+      await tester.pump(const Duration(milliseconds: 40));
+      await tester.tapAt(rect.center);
+      await tester.pumpAndSettle();
+      expect(session.selectedFaces, selected);
+      final camera = modelView(tester).camera,
+          yaw = modelView(tester).camera.yaw;
+      await tester.dragFrom(
+        rect.topLeft + const Offset(8, 8),
+        const Offset(60, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(camera.yaw, greaterThan(yaw));
+      expect(session.selectedFaces, containsAll(selected));
+      expect(
+        session.selectedFaces.length,
+        greaterThanOrEqualTo(selected.length),
+      );
     },
   );
-
-  testWidgets('chair marquee stops at 16 and unloads precisely those faces', (
-    tester,
-  ) async {
-    final session = UnfoldSession(UnfoldCraft.chair);
-    await open(tester, session);
-    await tap(tester, find.byKey(const Key('unfold-select')));
-    expect(find.byTooltip('Select through'), findsNothing);
-    final rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
-    await tester.dragFrom(
-      rect.topLeft + const Offset(4, 4),
-      Offset(rect.width - 8, rect.height - 8),
-    );
-    await tester.pumpAndSettle();
-    expect(session.selectedFaces.length, 16);
-    final selected = Set.of(session.selectedFaces);
-    await tap(tester, find.byKey(const Key('unfold-unload')));
-    expect(session.unloaded, selected);
-    expect(session.canCraft, isFalse);
-    expect(tester.takeException(), isNull);
-  });
 
   testWidgets('rotation ring uses 15 degree steps and one undo transaction', (
     tester,
@@ -750,20 +1133,15 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('mobile marquee unloads pillow, transforms it, and returns it', (
+  testWidgets('mobile pillow unload, transform and return loop', (
     tester,
   ) async {
     final session = UnfoldSession(UnfoldCraft.pillow);
     await open(tester, session);
     await screenshot(tester, 'pillow-3d');
-    await tap(tester, find.byKey(const Key('unfold-select')));
-    expect(find.byTooltip('Select through'), findsNothing);
+    session.selectFaces(session.model.faces.map((f) => f.id));
     final workspace = find.byKey(const Key('unfold-workspace'));
     var rect = tester.getRect(workspace);
-    await tester.dragFrom(
-      rect.topLeft + const Offset(8, 8),
-      Offset(rect.width - 16, rect.height - 16),
-    );
     await tester.pumpAndSettle();
     expect(session.selectedFaces.length, 6);
     await tap(tester, find.byKey(const Key('unfold-unload')));
@@ -797,31 +1175,49 @@ void main() {
   });
 
   testWidgets(
-    'tap selects only the visible face; background double tap switches views',
+    'background double tap before selection opens 2D without selecting a face',
     (tester) async {
-      final session = UnfoldSession(UnfoldCraft.pillow);
-      await open(tester, session);
-      await tap(tester, find.byKey(const Key('unfold-select')));
+      final s = UnfoldSession(UnfoldCraft.chair);
+      await open(tester, s);
       final rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
-      final painter = modelView(tester);
-      final f = painter.camera
-          .faces(session, rect.size)
-          .where((p) => p.front)
-          .last;
-      final p = f.ring.reduce((a, b) => a + b) / f.ring.length.toDouble();
-      await tester.tapAt(rect.topLeft + p);
-      await tester.pump(const Duration(milliseconds: 350));
-      await tester.pumpAndSettle();
-      expect(session.selectedFaces, {f.face.id});
-      final background = rect.topLeft + const Offset(10, 10);
+      final background = rect.topLeft + const Offset(8, 8);
       await tester.tapAt(background);
       await tester.pump(const Duration(milliseconds: 60));
       await tester.tapAt(background);
       await tester.pumpAndSettle();
       expect(find.byTooltip('3D'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      expect(s.selectedFaces, isEmpty);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(s.selectedFaces, isEmpty);
     },
   );
+
+  testWidgets('background double tap switches to 2D and preserves selection', (
+    tester,
+  ) async {
+    final session = UnfoldSession(UnfoldCraft.pillow);
+    await open(tester, session);
+    final rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+    final id = modelView(
+      tester,
+    ).camera.hit(session, rect.size, rect.size.center(Offset.zero))!;
+    await tester.tapAt(rect.center);
+    await tester.pumpAndSettle();
+    expect(session.selectedFaces, {id});
+    final background = rect.topLeft + const Offset(10, 10);
+    await tester.tapAt(background);
+    expect(session.selectedFaces, {id});
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(background);
+    await tester.pumpAndSettle();
+    expect(session.selectedFaces, {id});
+    expect(find.byTooltip('3D'), findsOneWidget);
+    await tap(tester, find.byKey(const Key('unfold-switch')));
+    expect(session.selectedFaces, {id});
+    await tap(tester, find.byTooltip('Clear selection'));
+    expect(session.selectedFaces, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'four table legs stack through dragging with undo and layer returns',

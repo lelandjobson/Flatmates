@@ -18,6 +18,72 @@ import 'model.dart';
   return null;
 }
 
+/// Immutable shared-edge graph; touching furniture parts remain separate islands.
+class FaceGraph {
+  FaceGraph(List<SourceFace> faces) {
+    for (final face in faces) {
+      neighbors[face.id] = {};
+    }
+    for (var i = 0; i < faces.length; i++) {
+      for (final b in faces.skip(i + 1)) {
+        final a = faces[i], edge = sharedEdge(faces[i], b);
+        if (edge == null) continue;
+        neighbors[a.id]![b.id] = edge;
+        neighbors[b.id]![a.id] = (edge.$2, edge.$1);
+      }
+    }
+  }
+  final neighbors = <String, Map<String, (int, int)>>{};
+  Map<String, int> distances(String root, {Set<String> excluded = const {}}) {
+    final result = <String, int>{root: 0}, queue = [root];
+    for (var i = 0; i < queue.length; i++) {
+      for (final next in neighbors[queue[i]]!.keys) {
+        if (excluded.contains(next) || result.containsKey(next)) continue;
+        result[next] = result[queue[i]]! + 1;
+        queue.add(next);
+      }
+    }
+    return result;
+  }
+}
+
+/// Honor the player's attachment tree. A conflicting hinge becomes a cut,
+/// rather than silently replacing their chosen fold with a different tree.
+List<UnfoldPattern> unfoldWalk(
+  List<SourceFace> faces,
+  Map<String, String> parents,
+) {
+  final groups = <List<FlatFace>>[], hinges = <List<NetHinge>>[];
+  final groupOf = <String, int>{}, sources = {for (final f in faces) f.id: f};
+  for (final face in faces) {
+    final parent = sources[parents[face.id]];
+    final group = parent == null ? null : groupOf[parent.id];
+    final edge = parent == null ? null : sharedEdge(parent, face);
+    if (group != null && edge != null) {
+      final flat = _flattenAcross(
+        parent!,
+        groups[group].firstWhere((f) => f.id == parent.id),
+        face,
+        edge.$1,
+      );
+      if (!groups[group].any((f) => ringsOverlap(f.ring, flat.ring))) {
+        groups[group].add(flat);
+        hinges[group].add(NetHinge(parent.id, face.id, edge.$1, edge.$2));
+        groupOf[face.id] = group;
+        continue;
+      }
+    }
+    groupOf[face.id] = groups.length;
+    groups.add(unfoldFaces([face])!.faces.toList());
+    hinges.add([]);
+  }
+  return List.generate(groups.length, (i) {
+    final pattern = UnfoldPattern(groups[i], hinges[i]);
+    final center = pattern.bounds.center;
+    return pattern.transformed((p) => p - center);
+  });
+}
+
 List<List<SourceFace>> faceComponents(List<SourceFace> faces) {
   final remaining = faces.toList(), groups = <List<SourceFace>>[];
   while (remaining.isNotEmpty) {

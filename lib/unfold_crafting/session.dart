@@ -1,4 +1,6 @@
 import 'dart:ui';
+import 'dart:math' as math;
+import 'package:vector_math/vector_math_64.dart' show Vector3;
 
 import 'package:flutter/foundation.dart';
 
@@ -38,6 +40,91 @@ class UnfoldSession extends ChangeNotifier {
   List<PaperPiece> _pieces = [];
   List<PaperPiece> get pieces => List.unmodifiable(_pieces);
   final selectedFaces = <String>{};
+  late final graph = FaceGraph(model.faces);
+  String? _currentFace;
+  String? get currentFace =>
+      selectedFaces.contains(_currentFace) ? _currentFace : null;
+  String? get lastAddedFace => selectedFaces.lastOrNull;
+  String? get cursorFace => currentFace ?? lastAddedFace;
+  final selectionParents = <String, String>{};
+  bool visitFace(String id) {
+    if (!model.byId.containsKey(id) || unloaded.contains(id)) return false;
+    final current = currentFace;
+    if (current != null &&
+        id != current &&
+        !selectedFaces.contains(id) &&
+        !graph.neighbors[current]!.containsKey(id)) {
+      return false;
+    }
+    if (!selectedFaces.contains(id) &&
+        selectedFaces.length >= settings.maxFaces) {
+      error = 'Selection limit: ${settings.maxFaces} faces.';
+      notifyListeners();
+      return false;
+    }
+    if (current == null) {
+      selectedFaces.clear();
+      _currentFace = null;
+      selectionParents.clear();
+    }
+    if (selectedFaces.add(id) && current != null) {
+      selectionParents[id] = current;
+    }
+    _currentFace = id;
+    error = null;
+    notifyListeners();
+    return true;
+  }
+
+  /// Current furniture faces are convex, so vertex means lie on each face.
+  List<SourceFace> get navigationFaces {
+    final current = currentFace;
+    if (current == null) return const [];
+    final removed = unloaded;
+    return [
+      model.byId[current]!,
+      for (final id in graph.neighbors[current]!.keys)
+        if (!removed.contains(id)) model.byId[id]!,
+    ];
+  }
+
+  Vector3 get navigationTarget {
+    final faces = navigationFaces;
+    return faces.isEmpty
+        ? model.center
+        : faces.map((f) => f.center).reduce((a, b) => a + b) /
+              faces.length.toDouble();
+  }
+
+  Map<String, double> get faceOpacities {
+    final current = currentFace;
+    if (current == null) return const {};
+    final root = selectedFaces.first;
+    final distances = graph.distances(current, excluded: unloaded);
+    final original = graph.distances(root, excluded: unloaded);
+    final neighborhood = navigationFaces.map((f) => f.id).toSet();
+    final radius = math.max(.001, (model.max - model.min).length * .55);
+    double opacity(SourceFace face) {
+      if (selectedFaces.contains(face.id) || neighborhood.contains(face.id)) {
+        return 1;
+      }
+      final hops = math.min(
+        distances[face.id] ?? settings.focusRange,
+        original[face.id] ?? settings.focusRange,
+      );
+      final connected = (1 - hops / settings.focusRange).clamp(0.0, 1.0);
+      final nearby =
+          settings.contextOpacity *
+          (1 - (face.center - model.byId[root]!.center).length / radius).clamp(
+            0.0,
+            1.0,
+          );
+      return math.max(connected, nearby);
+    }
+
+    return {for (final face in model.faces) face.id: opacity(face)};
+  }
+
   int? selectedPiece;
   bool gridSnap = true, geometrySnap = true, stackSnap = true;
   bool completed = false;
@@ -65,6 +152,8 @@ class UnfoldSession extends ChangeNotifier {
     error = null;
     if (id == null) {
       selectedFaces.clear();
+      _currentFace = null;
+      selectionParents.clear();
     } else if (selectedFaces.contains(id)) {
       selectedFaces.remove(id);
     } else if (model.byId.containsKey(id) && !unloaded.contains(id)) {
@@ -96,9 +185,15 @@ class UnfoldSession extends ChangeNotifier {
   }
 
   void applySelectionLimit() {
+    final walking = _currentFace != null;
     while (selectedFaces.length > settings.maxFaces) {
       selectedFaces.remove(selectedFaces.last);
     }
+    selectionParents.removeWhere(
+      (child, parent) =>
+          !selectedFaces.contains(child) || !selectedFaces.contains(parent),
+    );
+    if (walking && currentFace == null) _currentFace = selectedFaces.lastOrNull;
     error = null;
     notifyListeners();
   }
@@ -117,6 +212,11 @@ class UnfoldSession extends ChangeNotifier {
   }
 
   List<UnfoldPattern> preview({int variant = 0}) {
+    if (currentFace != null) {
+      return unfoldWalk([
+        for (final id in selectedFaces) model.byId[id]!,
+      ], selectionParents);
+    }
     return unfoldSelection(
       model.faces
           .where(
@@ -138,6 +238,8 @@ class UnfoldSession extends ChangeNotifier {
     _pieces = [..._pieces, ...added];
     _nextId += added.length;
     selectedFaces.clear();
+    _currentFace = null;
+    selectionParents.clear();
     selectedPiece = added.last.id;
     _changed();
     return added;
@@ -612,6 +714,8 @@ class UnfoldSession extends ChangeNotifier {
 
   void _clearSelection() {
     selectedFaces.clear();
+    _currentFace = null;
+    selectionParents.clear();
     selectedPiece = null;
   }
 

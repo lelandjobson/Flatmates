@@ -13,6 +13,8 @@ import 'settings.dart';
 const unfoldBackground = Color(0xff202323);
 const unfoldAccent = Color(0xffecc58b);
 const unfoldPaper = Color(0xffa9c9be);
+const unfoldHover = Color(0xffefa55d);
+const unfoldSelected = Color(0xffb6a7c7);
 const unfoldInvalid = Color(0xffed7777);
 
 Color ghostToneColor(GhostTone tone) => switch (tone) {
@@ -52,6 +54,9 @@ class ProjectedFace {
 class ModelCamera {
   double yaw = -.65, elevation = .6, zoom = 1;
   Offset pan = Offset.zero;
+  Vector3? focus;
+  // 24 mm sensor height: 50 mm perspective, 1000 mm near-parallel.
+  double lens = 50;
   Vector3 get eye => Vector3(
     math.sin(yaw) * math.cos(elevation),
     math.cos(yaw) * math.cos(elevation),
@@ -64,29 +69,141 @@ class ModelCamera {
       .62 /
       (model.max - model.min).length *
       zoom;
-  Offset project(Vector3 point, UnfoldModel model, Size size) {
-    final p = point - model.center;
-    return size.center(Offset.zero) +
-        pan +
-        Offset(p.dot(right), -p.dot(up)) * scale(model, size);
-  }
+  Offset project(Vector3 point, UnfoldModel model, Size size) =>
+      sceneCamera(model, size).projectToScreen(point, size) ??
+      const Offset(-100000, -100000);
 
-  /// Shared right-handed projection for GPU rendering, picking and paper flights.
+  /// Dolly and lens move together to keep the target plane's framing stable.
   Camera sceneCamera(UnfoldModel model, Size size) {
     final pixels = scale(model, size);
     final target =
-        model.center - right * (pan.dx / pixels) + up * (pan.dy / pixels);
-    final distance = (model.max - model.min).length * 3 + 100;
+        (focus ?? model.center) -
+        right * (pan.dx / pixels) +
+        up * (pan.dy / pixels);
+    final distance = size.height * lens / (24 * pixels);
     return Camera(
       name: 'unfold',
       position: target + eye * distance,
       target: target,
       up: up,
-      projection: ProjectionType.orthographic,
+      projection: ProjectionType.perspective,
+      // The shared edge renderer uses this target-plane scale for pixel widths.
       orthographicScale: size.height / (2 * pixels),
-      near: .1,
-      far: distance * 2,
+      fovDegrees: 2 * math.atan(12 / lens) * 180 / math.pi,
+      near: math.max(.01, distance * .0001),
+      far: distance + (model.max - model.min).length * 4,
     );
+  }
+
+  /// Tight perspective fit around the existing neighborhood pivot. Solve each
+  /// vertex against both viewport half-angles, including its camera-space depth.
+  double faceFitZoom(
+    UnfoldModel model,
+    Size size,
+    SourceFace face,
+    Vector3 target,
+  ) {
+    if (size.isEmpty) return zoom;
+    final tanY = 12 / lens, tanX = tanY * size.width / size.height;
+    var distance = .1;
+    for (final vertex in face.vertices) {
+      final p = vertex - target, z = (vertex - target).dot(eye);
+      distance = math.max(
+        distance,
+        z +
+            math.max(
+              .1,
+              math.max(p.dot(right).abs() / tanX, p.dot(up).abs() / tanY),
+            ),
+      );
+    }
+    final unitDistance = size.height * lens * zoom / (24 * scale(model, size));
+    return unitDistance / distance;
+  }
+
+  /// Grab a point on a view-facing plane at the touched geometry's depth.
+  /// Empty space uses the current face/focus depth instead.
+  Vector3? panAnchor(UnfoldSession session, Size size, Offset at) {
+    final ray = sceneCamera(session.model, size).unprojectRay(at, size);
+    if (ray == null) return null;
+    final face = session.model.byId[hit(session, size, at)];
+    if (face != null) {
+      return Camera.intersectPlane(
+        ray: ray,
+        point: face.vertices.first,
+        normal: face.normal,
+      );
+    }
+    final plane =
+        session.model.byId[session.currentFace]?.center ??
+        focus ??
+        session.model.center;
+    return Camera.intersectPlane(ray: ray, point: plane, normal: eye);
+  }
+
+  /// Move the eye opposite the gesture so the grabbed point follows the
+  /// fingers exactly, including during simultaneous zoom and lens changes.
+  void panTo(
+    UnfoldModel model,
+    Size size,
+    Vector3 anchor,
+    Offset at,
+    double nextZoom,
+  ) {
+    zoom = nextZoom;
+    final ray = sceneCamera(model, size).unprojectRay(at, size);
+    if (ray == null) return;
+    final underPointer = Camera.intersectPlane(
+      ray: ray,
+      point: anchor,
+      normal: eye,
+    );
+    if (underPointer == null) return;
+    final translation = anchor - underPointer;
+    pan +=
+        Offset(-translation.dot(right), translation.dot(up)) *
+        scale(model, size);
+  }
+
+  String? targetNeighbor(UnfoldSession session, Size size, {String? previous}) {
+    if (session.settings.faceTargeting == FaceTargeting.normals) {
+      return facingNeighbor(session, previous: previous);
+    }
+    final current = session.currentFace;
+    if (current == null) return null;
+    // Filter before depth testing: contextual geometry must not occlude an
+    // eligible next face, even when that geometry is closer to the camera.
+    return hit(
+      session,
+      size,
+      size.center(Offset.zero),
+      candidates: session.graph.neighbors[current]!.keys.toSet(),
+    );
+  }
+
+  /// Choose by surface orientation, independent of the drag vector. The current
+  /// face competes too, so a small orbit cannot accidentally add a side face.
+  String? facingNeighbor(UnfoldSession session, {String? previous}) {
+    final current = session.currentFace;
+    if (current == null) return null;
+    final scores = {
+      for (final face in session.navigationFaces) face.id: face.normal.dot(eye),
+    };
+    var best = current, score = scores[current]!;
+    for (final entry in scores.entries) {
+      if (entry.value > score) {
+        best = entry.key;
+        score = entry.value;
+      }
+    }
+    if (score <= 0) return null;
+    // About two degrees at a typical shared-face bisector.
+    if (previous != null &&
+        (scores[previous] ?? -1) > 0 &&
+        scores[previous]! + .035 >= score) {
+      return previous;
+    }
+    return best == current ? null : best;
   }
 
   List<ProjectedFace> faces(
@@ -109,25 +226,43 @@ class ModelCamera {
     return result;
   }
 
-  String? hit(UnfoldSession session, Size size, Offset p) {
+  String? hit(
+    UnfoldSession session,
+    Size size,
+    Offset p, {
+    Set<String>? candidates,
+  }) {
     if (size.isEmpty) return null;
-    final local =
-        (p - size.center(Offset.zero) - pan) / scale(session.model, size);
-    final origin = session.model.center + right * local.dx - up * local.dy;
+    final ray = sceneCamera(session.model, size).unprojectRay(p, size);
+    if (ray == null) return null;
+    final opacities = session.faceOpacities;
     String? picked;
-    var nearest = -double.infinity;
-    // The actual ray-plane depth can differ from the face center's depth,
-    // especially on a long chair leg crossing the seat in projection.
-    for (final face in faces(session, size)) {
-      if (!inRing(p, face.ring)) continue;
-      final normal = face.face.normal;
-      if (normal.dot(eye).abs() < 1e-5) continue;
-      final depth =
-          normal.dot(face.face.vertices.first - origin) / normal.dot(eye);
-      if (depth > nearest) {
-        nearest = depth;
-        picked = face.face.id;
+    var nearest = double.infinity;
+    final removed = session.unloaded;
+    for (final face in session.model.faces) {
+      if (candidates != null && !candidates.contains(face.id)) continue;
+      if (removed.contains(face.id) || (opacities[face.id] ?? 1) <= .01) {
+        continue;
       }
+      final normal = face.normal;
+      final denominator = normal.dot(ray.direction);
+      if (denominator.abs() < 1e-8) continue;
+      final origin = face.vertices.first;
+      final depth = normal.dot(origin - ray.origin) / denominator;
+      if (depth < 0 || depth >= nearest) continue;
+      // Test in the face's own plane, so near-plane clipping cannot create
+      // false screen polygons when zooming close to or inside the model.
+      final u = (face.vertices[1] - origin).normalized(), v = normal.cross(u);
+      Offset local(Vector3 point) =>
+          Offset((point - origin).dot(u), (point - origin).dot(v));
+      if (!inRing(
+        local(ray.pointAt(depth)),
+        face.vertices.map(local).toList(),
+      )) {
+        continue;
+      }
+      nearest = depth;
+      picked = face.id;
     }
     return picked;
   }
@@ -442,10 +577,15 @@ class SheetPainter extends CustomPainter {
       }
     }
     for (final piece in previews) {
-      for (final ring in piece.rings) {
+      for (final face in piece.layers.first.faces) {
         canvas.drawPath(
-          ringPath(ring.map(screen).toList()),
-          Paint()..color = unfoldAccent.withValues(alpha: .55),
+          ringPath(face.ring.map(piece.transform).map(screen).toList()),
+          Paint()
+            ..color =
+                (face.id == session.cursorFace ? Colors.white : unfoldSelected)
+                    .withValues(
+                      alpha: face.id == session.cursorFace ? .6 : .48,
+                    ),
         );
       }
       for (final cut in mergeCuts(piece.cuts)) {
@@ -453,8 +593,23 @@ class SheetPainter extends CustomPainter {
           screen(cut.a),
           screen(cut.b),
           Paint()
-            ..color = unfoldAccent.withValues(alpha: .85)
+            ..color = unfoldSelected.withValues(alpha: .85)
             ..strokeWidth = 1.8,
+        );
+      }
+    }
+    // Cursor ink is drawn last, including shared hinges, and never follows hover.
+    for (final piece in previews) {
+      for (final face in piece.layers.first.faces.where(
+        (f) => f.id == session.cursorFace,
+      )) {
+        canvas.drawPath(
+          ringPath(face.ring.map(piece.transform).map(screen).toList()),
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 8
+            ..strokeJoin = StrokeJoin.round,
         );
       }
     }

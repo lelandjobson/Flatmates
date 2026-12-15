@@ -12,6 +12,145 @@ import 'package:flatmates/unfold_crafting/session.dart';
 import 'package:flatmates/unfold_crafting/store.dart';
 
 void main() {
+  test(
+    'revisiting a selected nonadjacent face moves the cursor without changing fold ownership',
+    () {
+      final s = UnfoldSession(UnfoldCraft.pillow);
+      final first = s.model.faces.first.id;
+      s.visitFace(first);
+      final second = s.graph.neighbors[first]!.keys.first;
+      s.visitFace(second);
+      final third = s.graph.neighbors[second]!.keys.firstWhere(
+        (id) => id != first && !s.graph.neighbors[first]!.containsKey(id),
+      );
+      s.visitFace(third);
+      final parents = Map.of(s.selectionParents),
+          selected = Set.of(s.selectedFaces);
+      final preview = s.preview();
+      expect(s.visitFace(first), isTrue);
+      expect(s.cursorFace, first);
+      expect(s.lastAddedFace, third);
+      expect(s.selectionParents, parents);
+      expect(s.selectedFaces, selected);
+      expect(
+        s.preview().map((p) => p.hinges.length),
+        preview.map((p) => p.hinges.length),
+      );
+      s.unload();
+      expect(s.visitFace(first), isFalse);
+      expect(s.cursorFace, isNull);
+    },
+  );
+
+  test(
+    'face walks preserve chosen seams, revisit branches, enforce cap and restore visibility',
+    () {
+      final s = UnfoldSession(UnfoldCraft.chair);
+      final first = s.model.faces.first.id;
+      expect(s.visitFace(first), isTrue);
+      final next = s.graph.neighbors[first]!.keys.first;
+      expect(s.visitFace(next), isTrue);
+      expect(s.selectionParents[next], first);
+      expect(s.visitFace(first), isTrue);
+      final branch = s.graph.neighbors[first]!.keys.firstWhere(
+        (id) => id != next,
+      );
+      expect(s.visitFace(branch), isTrue);
+      expect(s.selectedFaces.length, 3);
+      expect(s.lastAddedFace, branch);
+      expect(
+        s.preview().expand((p) => p.hinges).map((h) => (h.a, h.b)).toSet(),
+        {(first, next), (first, branch)},
+      );
+      final island = s.model.faces
+          .firstWhere((f) => f.part != s.model.byId[first]!.part)
+          .id;
+      expect(s.visitFace(island), isFalse);
+      expect(
+        s.faceOpacities[island],
+        lessThanOrEqualTo(s.settings.contextOpacity),
+      );
+      expect(s.faceOpacities[branch], 1);
+      expect(s.faceOpacities[first], 1);
+      s.settings.maxFaces = 2;
+      s.applySelectionLimit();
+      expect(s.currentFace, next);
+      final third = s.graph.neighbors[next]!.keys.firstWhere(
+        (id) => !s.selectedFaces.contains(id),
+      );
+      expect(s.visitFace(third), isFalse);
+      expect(s.error, contains('2'));
+      final ids = Set.of(s.selectedFaces);
+      s.unload();
+      expect(s.unloaded, ids);
+      expect(s.faceOpacities, isEmpty);
+      s.returnFaces(ids);
+      expect(s.unloaded, isEmpty);
+    },
+  );
+
+  test(
+    'graph fade retains the starting region and nearby islands are context only',
+    () {
+      SourceFace square(int i, String part) => SourceFace('$part/$i', part, [
+        Vector3(i.toDouble(), 0, 0),
+        Vector3(i + 1.0, 0, 0),
+        Vector3(i + 1.0, 1, 0),
+        Vector3(i.toDouble(), 1, 0),
+      ]);
+      final s = UnfoldSession.fromModel(
+        UnfoldModel(UnfoldCraft.pillow, [
+          for (var i = 0; i < 7; i++) square(i, 'strip'),
+          square(0, 'island'),
+        ]),
+      );
+      s.visitFace('strip/0');
+      expect(s.graph.distances('strip/0')['strip/6'], 6);
+      expect(s.faceOpacities['strip/4'], closeTo(.2, 1e-8));
+      expect(s.faceOpacities['strip/5'], 0);
+      expect(s.faceOpacities['strip/6'], 0);
+      s.settings.focusRange = 12;
+      expect(s.faceOpacities['island/0'], .35);
+      expect(s.visitFace('island/0'), isFalse);
+      for (var i = 1; i < 7; i++) {
+        s.visitFace('strip/$i');
+      }
+      expect(s.faceOpacities['strip/0'], 1);
+      expect(s.faceOpacities['island/0'], .35);
+      s.settings.contextOpacity = 0;
+      expect(s.faceOpacities['island/0'], 0);
+    },
+  );
+
+  test('walks cut an overlapping prescribed hinge without losing faces', () {
+    // Three coincident panels sharing an edge: unfolding the third back across
+    // that same edge would overlap the first panel.
+    final points = [
+      Vector3(0, 0, 0),
+      Vector3(1, 0, 0),
+      Vector3(1, 1, 0),
+      Vector3(0, 1, 0),
+    ];
+    final faces = [
+      for (var i = 0; i < 3; i++) SourceFace('$i', 'shell', points),
+    ];
+    final nets = unfoldWalk(faces, {'1': '0', '2': '1'});
+    expect(nets.length, 2);
+    expect(nets.expand((n) => n.faces).map((f) => f.id).toSet(), {
+      '0',
+      '1',
+      '2',
+    });
+    expect(nets.first.hinges.single.a, '0');
+    for (final net in nets) {
+      for (var i = 0; i < net.faces.length; i++) {
+        for (final other in net.faces.skip(i + 1)) {
+          expect(ringsOverlap(net.faces[i].ring, other.ring), isFalse);
+        }
+      }
+    }
+  });
+
   test('selection is capped at 16 by default and can be changed safely', () {
     final s = UnfoldSession(UnfoldCraft.chair);
     final ids = s.model.faces.map((f) => f.id).toList();
@@ -75,6 +214,10 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final settings = UnfoldSettings()
       ..maxFaces = 24
+      ..firstFaceZoom = 1.25
+      ..invertOrbit = false
+      ..invertPan = false
+      ..faceTargeting = FaceTargeting.normals
       ..rotationStep = 30
       ..gridSpacing = 1
       ..ghostVertices = false
@@ -87,6 +230,7 @@ void main() {
       ..ghostEdgeStyle = GhostEdgeStyle.dashed
       ..animationMs = 0;
     settings.breakawayUnfold = true;
+    settings.breakawayPush = true;
     final store = UnfoldStore(dir);
     await store.saveSettings(settings.toJson());
     final loaded = UnfoldSettings()..restore((await store.loadSettings())!);
@@ -99,6 +243,15 @@ void main() {
     expect(loaded.ghostVertices, isTrue);
     expect(loaded.ghostEdgeStyle, GhostEdgeStyle.solid);
     expect(loaded.breakawayUnfold, isFalse);
+    expect(loaded.breakawayPush, isFalse);
+    expect(loaded.invertOrbit, isTrue);
+    expect(loaded.invertPan, isTrue);
+    expect(loaded.firstFaceZoom, .8);
+    expect(loaded.faceTargeting, FaceTargeting.reticle);
+    loaded.restore({'firstFaceZoom': double.nan});
+    expect(loaded.firstFaceZoom, .8);
+    loaded.restore({'firstFaceZoom': 10});
+    expect(loaded.firstFaceZoom, 1.5);
   });
 
   List<PaperPiece> unloadAll(UnfoldSession s) {

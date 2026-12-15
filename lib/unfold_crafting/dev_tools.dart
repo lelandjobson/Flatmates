@@ -107,6 +107,84 @@ class _UnfoldDevToolsState extends State<UnfoldDevTools> {
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               children: [
+                SwitchListTile(
+                  key: const Key('unfold-perspective'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Perspective'),
+                  value: settings.perspective,
+                  onChanged: (v) => change(() => settings.perspective = v),
+                ),
+                SwitchListTile(
+                  key: const Key('unfold-invert-orbit'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Invert 3D orbit'),
+                  value: settings.invertOrbit,
+                  onChanged: (v) => change(() => settings.invertOrbit = v),
+                ),
+                SwitchListTile(
+                  key: const Key('unfold-invert-pan'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Invert 3D pan'),
+                  value: settings.invertPan,
+                  onChanged: (v) => change(() => settings.invertPan = v),
+                ),
+                slider(
+                  'First-face fit zoom',
+                  settings.firstFaceZoom,
+                  .25,
+                  1.5,
+                  25,
+                  (v) => settings.firstFaceZoom = v,
+                  key: const Key('unfold-first-face-zoom'),
+                  valueLabel: '${settings.firstFaceZoom.toStringAsFixed(2)}×',
+                ),
+                Row(
+                  children: [
+                    const Expanded(child: Text('Face targeting')),
+                    DropdownButton<FaceTargeting>(
+                      key: const Key('unfold-face-targeting'),
+                      value: settings.faceTargeting,
+                      items: const [
+                        DropdownMenuItem(
+                          value: FaceTargeting.reticle,
+                          child: Text('Reticle'),
+                        ),
+                        DropdownMenuItem(
+                          value: FaceTargeting.normals,
+                          child: Text('Face normals'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) change(() => settings.faceTargeting = v);
+                      },
+                    ),
+                  ],
+                ),
+                slider(
+                  'Focus graph range',
+                  settings.focusRange.toDouble(),
+                  2,
+                  12,
+                  10,
+                  (v) => settings.focusRange = v.round(),
+                ),
+                slider(
+                  'Selection orbit speed',
+                  settings.orbitSensitivity * 1000,
+                  10,
+                  40,
+                  30,
+                  (v) => settings.orbitSensitivity = v / 1000,
+                ),
+                slider(
+                  'Nearby context opacity',
+                  settings.contextOpacity,
+                  0,
+                  .75,
+                  15,
+                  (v) => settings.contextOpacity = v,
+                  valueLabel: '${(settings.contextOpacity * 100).round()}%',
+                ),
                 slider(
                   'Face selection limit',
                   settings.maxFaces.toDouble(),
@@ -157,6 +235,13 @@ class _UnfoldDevToolsState extends State<UnfoldDevTools> {
                   30,
                   (v) => settings.animationMs = v.round(),
                   valueLabel: '${settings.animationMs} ms',
+                ),
+                SwitchListTile(
+                  key: const Key('unfold-breakaway-push'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Push away on unload'),
+                  value: settings.breakawayPush,
+                  onChanged: (v) => change(() => settings.breakawayPush = v),
                 ),
                 SwitchListTile(
                   key: const Key('unfold-breakaway-unfold'),
