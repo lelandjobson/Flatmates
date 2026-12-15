@@ -6,7 +6,7 @@ import '../gridcraft/fold.dart';
 import '../geometry/polygon_union.dart';
 import '../papercut/paper.dart';
 
-enum ModuleKind { paper, cut, fold, craft }
+enum ModuleKind { paper, cut, fold, craft, move, rotate, unfold }
 
 extension ModuleLabel on ModuleKind {
   String get label => switch (this) {
@@ -14,6 +14,9 @@ extension ModuleLabel on ModuleKind {
     ModuleKind.cut => 'Cut',
     ModuleKind.fold => 'Fold',
     ModuleKind.craft => 'Craft',
+    ModuleKind.move => 'Move',
+    ModuleKind.rotate => 'Rotate',
+    ModuleKind.unfold => 'Unfold',
   };
 }
 
@@ -30,6 +33,7 @@ enum Port {
   const Port(this.dx, this.dy);
   final int dx;
   final int dy;
+  String get name => const ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'][index];
   Port get opposite => values[(index + 4) % 8];
   String get label => name.toUpperCase();
 }
@@ -101,6 +105,8 @@ class PipelineNode {
   int height;
   int color;
   String blueprintId;
+  bool get createsPaper => kind == ModuleKind.paper;
+  bool get assemblesCraft => kind == ModuleKind.craft;
   final List<PipelineCommand> commands;
   final Map<String, Port> outputs;
   final Set<String> assembly;

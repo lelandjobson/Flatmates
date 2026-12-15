@@ -118,3 +118,23 @@ flutter test test/pipeline_test.dart test/pipeline_widgets_test.dart test/pipeli
 
 Regression coverage for the reused tooling includes `mixed_craft_test.dart`,
 `blueprint_board_test.dart`, and `paper_fold_test.dart`.
+
+## Friend crafting integration
+
+The standalone demo keeps its existing grid, examples, account, saves, and
+editing behavior. The room builder uses a separate friend-owned grid, opened
+from a Work schedule card in Properties. Skill levels 1–4 provide 3, 6, 9, and
+16 squares with 9, 18, 27, and 48 actions shared across all nodes.
+
+Game boards use one operation type per module: Add Paper, Cut, Fold, Move,
+Rotate, Unfold, or Craft. `limits.dart` validates module capacity, operation type,
+and the aggregate action count. The node editor applies the same rules before
+recording a change, and undo/redo restore the count. Module placement, paper
+routing, and camera gestures do not consume actions; sheets, recorded commands,
+and assembly selections do.
+
+Work executes when a scheduled slot completes. The linked floor/furniture
+location determines output quantity and quality. Room-builder settlement uses
+its own ledger and atomic world save; it does not affect the demo account.
+Physical work-area geometry and connection routing have been removed. See
+`room-builder.md` for schedule, location, production, and migration rules.

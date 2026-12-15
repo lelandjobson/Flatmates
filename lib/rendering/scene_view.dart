@@ -396,6 +396,12 @@ class ScenePainter extends CustomPainter {
         if (face.faceAtlas case final atlas?) {
           canvas.save();
           canvas.clipPath(path, doAntiAlias: false);
+          if (face.appearanceFilter != null) {
+            canvas.saveLayer(
+              path.getBounds(),
+              Paint()..colorFilter = face.appearanceFilter,
+            );
+          }
           canvas.transform(face.textureTransform!.storage);
           canvas.drawImageRect(
             atlas.atlas.image!,
@@ -410,6 +416,7 @@ class ScenePainter extends CustomPainter {
                 BlendMode.modulate,
               ),
           );
+          if (face.appearanceFilter != null) canvas.restore();
           canvas.restore();
         } else if (face.texture case final texture?) {
           canvas.save();
@@ -791,11 +798,13 @@ class ScenePainter extends CustomPainter {
       if (faceDot <= -0.15 && !isDoubleSided) continue;
 
       final shadingNormal = facingCamera ? normal : -normal;
-      final shade = _shadeForFace(
-        shadingNormal,
-        _scene.lights,
-        _scene.globalIllumination,
-      );
+      final shade = mesh.gpuUnlit
+          ? 1.0
+          : _shadeForFace(
+              shadingNormal,
+              _scene.lights,
+              _scene.globalIllumination,
+            );
 
       if (debugOptions.showNormals) {
         final centerScreen = _projectToScreen(faceCenter, viewProjection, size);

@@ -6,12 +6,16 @@ material {
   parameters: [
     { type: vec4, name: tint, hint: source_color, default: [0.267, 0.267, 0.267, 1] },
     { type: float, name: coverage, default: 1 },
+    { type: float, name: saturation, default: 1 },
     { type: float, name: selection_glow, default: 0 },
     // Pattern enum, logical width, physical pixels per logical pixel, reserved.
     { type: vec4, name: line_style, default: [0, 1, 1, 0] },
   ],
 }
 fragment {
+  vec3 EdgeSRGB(vec3 c) {
+    return mix(12.92 * c, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+  }
   // Reusable for any LineSegmentsGeometry ribbon (u along, v across).
   // Mirrors rendering/line_pattern.dart. Derivatives keep dot/dash size stable
   // across zoom and rotation without splitting or re-uploading endpoints.
@@ -43,6 +47,9 @@ fragment {
     if (material_params.coverage <= threshold) discard;
     if (!InLinePattern(GetUV0(), material_params.line_style)) discard;
     material.base_color = vec4(mix(material_params.tint.rgb, vec3(1.0), material_params.selection_glow), 1.0);
+    vec3 display = EdgeSRGB(material.base_color.rgb);
+    float gray = dot(display, vec3(0.2126, 0.7152, 0.0722));
+    material.base_color.rgb = SRGBToLinear(mix(vec3(gray), display, material_params.saturation));
     PrepareMaterial(material);
   }
 }

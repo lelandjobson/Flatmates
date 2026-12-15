@@ -49,6 +49,10 @@ class Mesh extends Transformable {
        );
 
   ColorFilter? appearanceFilter;
+
+  /// GPU color saturation, applied after texture/vertex color without uploads.
+  /// Canvas uses the matching appearanceFilter for the same presentation.
+  double colorSaturation = 1;
   final String id;
   final String name;
   final bool highlightOnClick;

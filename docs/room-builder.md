@@ -19,7 +19,7 @@ physical eye stays at least eight units from its target, outside the one-unit
 walls. The zoom range remains 0.6–30; panning uses the projection scale rather
 than physical eye distance, so close zoom does not clip through walls or jump
 when panning. CPU rendering, GPU rendering and picking share that camera pose. A persistent centered row of bottom icons switches
-between Build, Edit, and Properties, preserving each set's selection and scroll
+between Build, Edit, Properties, and Crafting, preserving each set's selection and scroll
 position. Panels slide horizontally in icon order over 240 ms: later icons enter
 from the right and earlier icons from the left. Opening and closing slide vertically;
 reduced motion switches immediately. Rapid taps settle on the latest choice. Tapping the active icon closes its panel. With no toolset open, the
@@ -42,18 +42,25 @@ Long press an item to open its interactive blueprint, with a growth pulse,
 haptic feedback, fade, and world blur. X, Back, or Escape closes the overlay.
 Blueprint edits are saved separately and never spend or produce world inventory.
 
-In Edit mode, double tap in the world to enter **global focus**. Pencil and
-scissors target architecture: walls, partitions, and floors, rather than furniture.
+In Edit mode, double tap in the world to enter **global focus**. Scissors target architecture: walls, partitions, and floors, rather than furniture.
 Before focus, grid dots preview the architecture under mouse hover at any zoom;
 on touch they preview the centered reticle. Entering focus pins that previewed
 surface with persistent dots and 100% opacity. Without an architectural target,
 these tools do not enter focus. The camera initially locks at its current pose.
 
-Pencil/scissors focus isolates that exact surface, including all of its remaining
-fragments. Other walls, floors, furniture, friends, shadows, and graph/friend
-overlays are hidden; ink, dots, and cut feedback for the key surface remain.
-Hidden meshes retain their renderer resources, so entering/leaving focus does
-not rebuild their geometry. Friend animation pauses while isolated. Exiting
+Scissors focus isolates that exact surface, including all of its remaining
+fragments. Other walls, floors, furniture, and friends fade to 15% opacity and
+pass clicks through; ink, dots, and cut feedback remain on the key surface.
+Graph/friend overlays stay hidden and background objects do not cast shadows.
+Devtools → World provides **Focus background opacity** and **Focus background
+saturation**, each from 0–100%. Defaults are 15% opacity and 100% saturation.
+These session-only controls update live, independently of nearby-object fading.
+Even at 100% opacity the background cannot intercept edits or focus picking;
+0% opacity restores complete isolation and 0% saturation makes it grayscale.
+The key surface keeps its original color and full opacity. Background meshes
+retain their renderer resources; GPU saturation is a material parameter applied
+to texture, vertex and edge colors, without geometry uploads. Canvas applies a
+matching color filter. Friend animation pauses while focused. Exiting
 restores the scene. Select another surface after leaving this isolated focus.
 A centered square reticle expands into a glowing viewport border using
 `easeInOutCubic` over 300 ms, with its stroke increasing from 2 to 6 pixels.
@@ -61,7 +68,7 @@ Leaving focus collapses the border back to the centered reticle over 150 ms.
 Reduced motion switches immediately.
 
 While globally focused, the tool reticle follows touch, drag or mouse hover.
-Pencil and scissors drags stay on the key room face and connect its visible
+Scissors drags stay on the key room face and connect its visible
 grid dots, vertices and grid/boundary intersections; hovering and dragging do not
 change the key. A dot captures the pointer only within a small screen-space
 radius, with gaps between neighboring capture areas to suppress jitter. Straight
@@ -75,7 +82,7 @@ wall coordinates from either side. In the other focus-capable Edit tool (Trash),
 double-tapping a faded object selects it despite click-through and pans
 the camera to its center without changing zoom or rotation; the previous key
 returns to its distance-mapped opacity. Furniture keys show dots on the picked
-mesh face; pencil/scissors edits remain available on architectural surfaces. Closed scissors outlines make holes; outlines
+mesh face; scissors edits remain available on architectural surfaces. Closed scissors outlines make holes; outlines
 ending on the outer boundary remove the smaller enclosed region, previewed in
 orange. Trash taps or drags highlight objects; tapping a highlighted object
 removes it. Undo/redo covers world changes within the session.
@@ -126,7 +133,7 @@ widths, measured from the virtual zoom eye to the nearest object surface. This
 keeps fading tied to zoom even though the physical orthographic eye stays back.
 Floors remain solid placement surfaces. Faded objects pass ordinary placement,
 selection and trash clicks through; Properties and Move keep furniture opaque
-and pickable at every zoom level. Pencil and scissors bypass proximity and
+and pickable at every zoom level. Scissors bypass proximity and
 manual hiding for all objects outside their isolated focus, independently of
 this toggle; switching tools restores the other tool's visibility policy.
 Trash focus double-taps can select faded objects. The key
@@ -146,7 +153,7 @@ Devtools → World exposes **Shake travel** (5–50% width; lower is more sensit
 and **Shake duration** (250–1500 ms). Changes apply to the next gesture and remain
 session-only, outside saves and undo history. One
 gesture hides one target, fading it out over 200 ms. Ordinary pans, pinches,
-rotation, Pencil, Scissors, and focused editing never trigger a shake. Hidden walls also
+rotation, Crafting, Scissors, and focused editing never trigger a shake. Hidden walls also
 hide their window frames; hidden furniture hides its supported items and shadows.
 Zooming out 15% from the closest distance reached since hiding restores the
 objects over 200 ms. An outward zoom at the maximum zoom distance also restores
@@ -362,6 +369,25 @@ level and discovery positions persist. These use the existing prefab geometry,
 eye expressions, facing behavior, hop style, and thought system. Small rounded
 white emoji bubbles and edge waypoints expose their current state.
 
+Uncollected frontier friends are flat gray silhouettes: body lighting and crease
+edges are disabled and eyes stay hidden. Their thought bubble persistently shows
+`?`; roster labels, property labels, and offscreen waypoints also keep their
+identity concealed. Committing a volume over them retains the existing collection
+rule. The `friendCollected` event reveals their color/eyes, drives a 600 ms jump
+with squash/stretch and an expanding ring burst, and plays the bundled 160 ms
+pop in `assets/audio/friend_pop.wav`. The effect uses `audioplayers` with ambient
+audio on iOS and no audio-focus interruption on Android.
+
+Reveal state is presentation-only: it neither changes navigation nor writes to
+saves. Loading and redo restore the appearance without replaying the celebration;
+undo cancels an active reveal and restores the mystery state. Reduced motion
+reveals immediately without the jump/burst, while retaining the sound. Body
+geometry is shared across the appearance change and subsequent animation frames
+update transforms without rebuilding the world. Canvas and GPU both honor the
+unlit silhouette. `mystery_friends_test.dart` covers collection/history/save and
+reduced motion; `integration_test/mystery_friend_test.dart` checks the native
+GPU reveal and playback of the bundled effect.
+
 Friend eye size and spacing vary independently by persistent friend ID. Size
 scales range from 0.75–1.15 and spacing from 0.8–1.2 of the template proportions.
 The same proportions are reused for every expression, blink, frame, actor
@@ -529,61 +555,37 @@ Resident memory ended near its initial 172 MB after peaking at 182 MB; retained
 Dart heap decreased from 44 to 32 MB. This workload showed no accumulating leak,
 without establishing that every possible workload is leak-free.
 
-### Day phases and activity nodes
+### Friend schedules and day phases
 
-The calendar starts at Day 1, Morning and advances only with the next-phase
-button beside devtools: Morning → Afternoon → Evening → the next Morning.
-The background follows the phase: muted teal in Morning, warm ochre-brown in
-Afternoon, and deep indigo in Evening. Phase changes blend over 450 ms; reduced
-motion switches immediately. Loading a saved world starts with its saved phase's
-color, and the blueprint backdrop uses the same palette.
-This follows the earlier protoplane housing clock (`1baf50b`, later revised in
-`5d7e595`) and its history boundary. Advancing completes the current phase,
-applies its effects once, chooses the next phase's activities, saves, and clears
-construction undo/redo. Waiting, animation, backgrounding, and reopening the
-view never advance gameplay or award effects.
+**Properties** shows three schedule cards for a hovered or selected collected
+friend: Morning, Afternoon, Evening. Each activity icon cycles Play → Work → Rest,
+with purple, orange, and blue card backgrounds. The location control enters map
+picking for furniture or an intact floor point; cancel returns to the friend.
+Each slot retains its own location when its activity changes. Furniture is linked
+by entity ID, while floor points are stored in their volume's local coordinates.
+Moving furniture moves the assignment; deleting it leaves an invalid reference
+that can be repaired by picking another location. Unspecified locations default
+to the friend's current home floor. Home assignment remains a separate control.
 
-An **activity node** is a logical room or an interactable placed object. Rooms,
-desks, chairs, beds, and pillows currently offer enjoying the room, studying,
-relaxing, or resting. Each collected, housed friend chooses a reachable node or
-**Doing nothing**. Weights combine phase suitability, a stable individual
-preference, visit history, repetition, and happiness. Furniture admits one friend
-per phase; rooms admit multiple friends with distinct safe destinations. First
-choice rotates between friends each phase. The existing navigation graph limits
-choices to the friend's walkable component across rooms connected by qualifying
-partition doorways. Furniture destinations are safe floor
-positions beside the object, not seated or lying poses.
+**Next phase** completes the current slot and advances Morning → Afternoon →
+Evening → next day. Play adds 2 happiness and Rest adds 3, capped at 100. Work runs
+the friend's pipeline once for that slot. Navigation still requires floor-reachable
+locations; animation walks to a safe approach point near furniture. Seated and
+lying poses are not implemented. Settlement depends on the schedule and reachable
+location, not how many animation frames have elapsed. Schedules replace weighted
+autonomous activity choice and the Encourage control.
 
-Properties offers **Encourage** on a room/volume or furniture node. One household
-invitation can be active at a time: it triples that node's weight for the next
-phase, then expires. It neither changes a current commitment nor guarantees a
-choice. Housing assignment remains a separate existing control; there is no
-manual activity assignment. Friend properties and the roster show the current
-activity, growth level, and happiness.
+Skill is an explicit saved level (default 1), separate from the encounter unlock
+level. It does not increase automatically. Levels 1/2/3/4 provide 3/6/9/16 module
+squares and 9/18/27/48 total actions. Work-slot code buttons open that friend's
+pipeline; multiple work slots reuse it. History in the pipeline and node editors
+restores both the program and its action count.
 
-Balance is provisional and centralized in `ActivityProfile`: rooms give 1 XP and
-1 happiness; desks 3 XP; chairs 1 XP and 2 happiness; beds 1 XP and 3 happiness;
-pillows 1 XP and 2 happiness. Doing nothing gives neither. Happiness starts at
-50 and caps at 100; every 10 XP increases growth level. Encounter `level` still
-identifies the world-expansion unlock and is independent of growth. These values
-are scaffolding for future economies, with no rent, currency, or needs decay.
-
-Choices and approach destinations are saved, including an explicit idle choice.
-Animation only presents travel to that destination. At the phase boundary the
-completed stay is resolved independent of travel duration, so fast advancement
-and slow advancement have identical outcomes. New furniture does not reroll an
-existing choice; deleting a node, obstructing its destination, or disconnecting
-its route cancels the activity and its reward. New arrivals choose immediately.
-Undo restores activities with their world snapshot. Clear World resets the
-calendar and growth along with the world; undoing Clear restores them together.
-The new fields are optional in version 3 saves; older worlds default to Day 1,
-Morning, zero XP and 50 happiness, and get initial choices without rewards.
-
-`activities_test.dart` covers phase settlement, rollover, persistence, legacy
-loading, encouragement, contention, unreachable nodes, idle choices, animation
-independence, canceled activities and history. `activities_view_test.dart`
-covers the calendar controls, encouragement, live friend status, and compact
-portrait/landscape layouts.
+Phase changes stage the whole world, persist it, and then expose the next phase
+and inventory. Failed saves leave time, materials, and output unchanged. Completed
+phases clear construction history so undo cannot replay a paid batch. Waiting,
+backgrounding, and loading never advance the clock. `activities_test.dart`,
+`activities_view_test.dart`, and `friend_pipeline_test.dart` cover these rules.
 
 ### Scissors effects and pencil ink
 
@@ -604,7 +606,7 @@ not pickable, do not cast shadows, and never enter saves or history. Multiple
 cuts may animate concurrently. Undo, clear, and removing the supporting room
 cancel affected scraps. An animation snapshots its settings when it starts.
 
-Pencil strokes use 0.006 world-unit thickness, capped at 1.5 logical pixels
+Legacy decorative pencil strokes use 0.006 world-unit thickness, capped at 1.5 logical pixels
 close up, with 42% maximum opacity. A smooth coverage fade suppresses strokes
 as their projected width approaches 0.15 pixels; they no longer keep a thick
 screen-space width while zooming out. The active pencil stroke uses the same
@@ -622,7 +624,7 @@ independent durations.
 
 ### Move and target filters
 
-Edit includes **Move** beside pencil, scissors and trash. Press a collected
+Edit includes **Move** beside scissors and trash. Press a collected
 friend or furniture item, drag its lifted preview, then release to drop. The
 preview carries the original appearance; a green/red footprint marks valid or
 invalid support. Furniture brings its supported items (for example a pillow on
@@ -651,3 +653,36 @@ the categories relevant to the active tool. Housing assignment temporarily locks
 the Properties filter to rooms. Disabling the selected category stops following
 that target. Tool and filter controls have accessible labels and 44-pixel or
 larger touch targets.
+
+### Friend-owned crafting
+
+Work-area designations, surface overlays, letters, seating reservations,
+physical connection lines, surface routing, and the spatial Program view have
+been removed. The fourth toolset is **Crafting**: it shows today's planned craft
+icons at assigned locations and lists the friend, phase, room, throughput, and
+quality. Selecting an entry returns to that friend's Properties. Completed work
+records retain actual quantities, quality, and any blocking error for the day.
+
+Each friend owns a fixed grid sized by skill. Modules are Add Paper, Cut, Fold,
+Move, Rotate, Unfold, and Craft. A game module records only its named operation.
+An action is one recorded command, one added sheet, or one piece assigned to
+assembly. The budget is shared across all nodes. Routing and editor camera
+changes are configuration, not paid actions. An edit beyond the budget is rejected
+without changing history. The standalone pipeline demo retains its existing
+module menu, flexible setup gestures, examples, account, and saves.
+
+Location balance is provisional and centralized in `workEnvironment`: a desk
+produces 2 copies per output at quality 1.25, a bed produces 1 at quality 0.8, and
+other supported furniture or floor produces 1 at quality 1.0. Each slot charges
+materials once, so a desk's extra output has the same material cost. Standard
+products enter room-building stock; variants remain in the shared crafting
+account. Quality is retained per batch independently of quantity. Imports,
+delivery jobs, and inter-pipeline material transport are deferred; no physical
+connection drawing is required.
+
+Version 6 saves include friend schedules/pipelines and a crafting ledger. Older
+worlds are backed up before their first upgraded save. Version 5's material
+account and earned stock are retained; obsolete work-area geometry, programs,
+connections, and staffing assignments are discarded. The standalone demo is
+stored separately. The data model, validation, location metrics, and phase
+production run without rendering a scene.

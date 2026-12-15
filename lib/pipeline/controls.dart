@@ -6,6 +6,9 @@ IconData pipelineModuleIcon(ModuleKind kind) => switch (kind) {
   ModuleKind.cut => Icons.content_cut,
   ModuleKind.fold => Icons.flip,
   ModuleKind.craft => Icons.dashboard_outlined,
+  ModuleKind.move => Icons.open_with,
+  ModuleKind.rotate => Icons.rotate_right,
+  ModuleKind.unfold => Icons.unfold_more,
 };
 
 /// Compact visible quantities with explanatory labels for touch and screen readers.

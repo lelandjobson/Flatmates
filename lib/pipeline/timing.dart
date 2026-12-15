@@ -20,7 +20,7 @@ class PipelineTimingPolicy {
       : 0;
 
   int nodeTurns(PipelineNode node) =>
-      (node.kind == ModuleKind.paper || node.kind == ModuleKind.craft ? 1 : 0) +
+      ((node.createsPaper ? 1 : 0) + (node.assemblesCraft ? 1 : 0)) +
       setupTurns(node) +
       node.commands.fold(
         0,

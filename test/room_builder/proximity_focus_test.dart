@@ -128,7 +128,7 @@ void main() {
         expect(world.encode(), before);
         await pickup.cancel();
         await tester.pumpAndSettle();
-        for (final tool in ['scissors', 'pencil']) {
+        for (final tool in ['scissors']) {
           await tester.tap(find.byTooltip(tool));
           await tester.pumpAndSettle();
           expect(

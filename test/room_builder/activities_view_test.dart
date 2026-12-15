@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/friend_widgets.dart';
 import 'package:flatmates/room_builder/selection.dart';
+import 'package:flatmates/rendering/scene_view.dart';
+import 'package:flatmates/screens/friend_pipeline_view.dart';
+import 'package:flatmates/screens/pipeline_node_editor.dart';
 import 'view_test.dart' show app, screenshot;
+import 'move_test.dart' show furniture;
 import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
 
 void main() {
@@ -14,7 +19,7 @@ void main() {
     const Size(390, 844),
     const Size(844, 390),
   ]) {
-    testWidgets('calendar, encouragement and friend status fit $size', (
+    testWidgets('schedule cards, map location, and friend pipeline fit $size', (
       tester,
     ) async {
       tester.view.physicalSize = size;
@@ -27,52 +32,83 @@ void main() {
         w.place(w.preview(RoomItem.square, const Offset(.75, .75))),
         isNull,
       );
-      expect(
-        w.place(
-          w.preview(
-            RoomItem.desk,
-            const Offset(.4, .9),
-            support: w.surface(w.volumes.single.id, 'floor'),
-          ),
-        ),
-        isNull,
-      );
-      final desk = w.entities.values.last;
+      final desk = furniture(w, RoomItem.desk, const Offset(.4, .9));
       await tester.pumpWidget(app(w));
       await tester.pumpAndSettle();
-      expect(find.text('Day 1 · Morning'), findsOneWidget);
       await tester.tap(find.byTooltip('Properties'));
       await tester.pumpAndSettle();
       final properties = tester.widget<RoomProperties>(
         find.byType(RoomProperties),
       );
-      properties.selection.select((kind: SelectionKind.object, id: desk.id));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('encourage-node')));
-      await tester.pumpAndSettle();
-      expect(w.encouragedNode, desk.id);
-      expect(find.text('Encouraged'), findsOneWidget);
-      await screenshot(tester, 'activity-node-${size.width.toInt()}');
-      await tester.tap(find.byKey(const Key('advance-phase')));
-      await tester.pumpAndSettle();
-      expect(find.text('Day 1 · Afternoon'), findsOneWidget);
-      expect(w.encouragedNode, isNull);
       properties.selection.select((kind: SelectionKind.friend, id: 'friend-1'));
       await tester.pumpAndSettle();
-      final f = w.friends['friend-1']!;
-      expect(find.text(w.activityLabel(f)), findsOneWidget);
-      expect(find.textContaining('XP'), findsOneWidget);
+      for (final phase in DayPhase.values) {
+        expect(
+          find.byKey(ValueKey('activity-${phase.name}')).hitTestable(),
+          findsOneWidget,
+        );
+      }
+      final cardY = [
+        for (final phase in DayPhase.values)
+          tester.getTopLeft(find.byKey(ValueKey('schedule-${phase.name}'))).dy,
+      ];
+      expect(cardY.toSet().length, 1);
+      await tester.tap(find.byKey(const Key('activity-morning')));
+      await tester.pumpAndSettle();
       expect(
-        find.byKey(const Key('assign-friend')).hitTestable(),
-        findsOneWidget,
+        w.friends['friend-1']!.schedule[DayPhase.morning]!.activity,
+        ScheduledActivity.work,
       );
-      await screenshot(tester, 'activity-friend-${size.width.toInt()}');
+      await screenshot(tester, 'friend-schedule-${size.width.toInt()}');
+      await tester.tap(find.byKey(const Key('location-morning')));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Cancel location'), findsOneWidget);
+      final view = find.byType(SceneView);
+      final camera = tester.widget<SceneView>(view).scene.camera!;
+      camera.setPosition(Vector3(.75, 8, -.75));
+      camera.setTarget(Vector3(.75, 0, -.75));
+      camera.setUp(Vector3(0, 0, -1));
+      camera.orthographicScale = 1;
+      final at = camera.projectToScreen(
+        Vector3(.4, .35, -.9),
+        tester.getSize(view),
+      )!;
+      await tester.tapAt(tester.getTopLeft(view) + at);
+      await tester.pumpAndSettle();
+      expect(
+        w.friends['friend-1']!.schedule[DayPhase.morning]!.location!.entityId,
+        desk.id,
+      );
+      await tester.tap(find.byKey(const Key('pipeline-morning')));
+      await tester.pumpAndSettle();
+      expect(find.byType(FriendPipelineView), findsOneWidget);
+      expect(find.text('0/9 actions'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('friend-module-0-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add Paper'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PipelineNodeEditor), findsOneWidget);
+      expect(find.text('1/9 actions'), findsOneWidget);
+      expect(find.byTooltip('Scissors'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await screenshot(tester, 'friend-pipeline-${size.width.toInt()}');
+      await tester.tap(find.byTooltip('Undo'));
+      await tester.pumpAndSettle();
+      expect(w.friends['friend-1']!.pipeline.nodes, isEmpty);
+      await tester.tap(find.byTooltip('Redo'));
+      await tester.pumpAndSettle();
+      expect(w.friends['friend-1']!.pipeline.nodes.length, 1);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Crafting'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Work Areas'), findsNothing);
+      await screenshot(tester, 'daily-crafting-${size.width.toInt()}');
       await tester.tap(find.byKey(const Key('advance-phase')));
       await tester.pumpAndSettle();
-      expect(find.text('Day 1 · Evening'), findsOneWidget);
-      await tester.tap(find.byTooltip('Next day'));
-      await tester.pumpAndSettle();
-      expect(find.text('Day 2 · Morning'), findsOneWidget);
+      expect(w.phase, DayPhase.afternoon);
+      expect(w.crafting.records.single.issue, isNotNull);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     });

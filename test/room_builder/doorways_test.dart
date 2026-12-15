@@ -273,7 +273,7 @@ void main() {
       final nav = w.navigationFor(w.friendRoom(f)!);
       final target = FriendNavigation.at(nav.nearest(const Offset(2.25, .75))!);
       f.activity = FriendActivity(
-        RoomActivity.enjoyRoom,
+        RoomActivity.play,
         nodeId: right,
         target: target,
       );
@@ -302,24 +302,22 @@ void main() {
       final w = pair();
       cut(w, .45, .6, .8);
       final left = w.roomGraph.roomOfVolume[w.volumes.first.id]!;
-      final right = w.roomGraph.roomOfVolume[w.volumes.last.id]!;
       final f = w.friends['friend-1']!;
       f.position = const Offset(2.25, .75);
       expect(w.assignFriend(f.id, left), isNull);
       expect(w.volumes.first.object.region.contains(f.position), true);
-      var choseOther = false;
-      for (var i = 0; i < 20; i++) {
-        w.encourageNode(right);
-        w.advancePhase();
-        if (f.activity?.nodeId == right) {
-          choseOther = true;
-          expect(
-            w.volumes.last.object.region.contains(f.activity!.target!),
-            true,
-          );
-        }
-      }
-      expect(choseOther, true);
+      final floor = w.surface(w.volumes.last.id, 'floor')!;
+      final point = floor.frame.local(Vector3(2.25, 0, -.75));
+      expect(
+        w.setActivityLocation(
+          f.id,
+          w.phase,
+          ActivityLocation(floor.owner, point),
+        ),
+        isNull,
+      );
+      expect(f.activity!.nodeId, floor.owner);
+      expect(w.volumes.last.object.region.contains(f.activity!.target!), true);
     },
   );
 
@@ -349,7 +347,7 @@ void main() {
       expect(loaded.stock[RoomItem.door], loaded.preset[RoomItem.door]);
       expect(loaded.marks.where((m) => m.cut), hasLength(1));
       expect(canCross(loaded), true);
-      expect(loaded.toJson()['version'], 4);
+      expect(loaded.toJson()['version'], 6);
       expect(
         await File('${directory.path}/world.v3.json').readAsString(),
         original,

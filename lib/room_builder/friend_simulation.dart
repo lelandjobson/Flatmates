@@ -17,6 +17,23 @@ import 'controller.dart';
 import 'friends.dart';
 import 'friend_navigation.dart';
 
+const mysteryFriendColor = Color(0xff92979e);
+const friendRevealDuration = Duration(milliseconds: 600);
+
+Mesh _friendBody(RoomFriend friend, Geometry geometry) => Mesh(
+  id: '@friend/${friend.id}/body',
+  name: friend.displayName,
+  geometry: geometry,
+  gpuUnlit: !friend.collected,
+  creaseEdges: friend.collected,
+  edgeCategory: MeshEdgeCategory.friends,
+  material: MaterialModel(
+    color: friend.collected ? friend.template.color : mysteryFriendColor,
+    doubleSided: true,
+    strokeEdges: false,
+  ),
+);
+
 class RoomFriendActor {
   RoomFriendActor(RoomFriend friend, Geometry geometry, this.scale, this.lift)
     : id = friend.id,
@@ -25,18 +42,8 @@ class RoomFriendActor {
       expression = FriendExpressionPlayer(seed: friend.id, presenting: true),
       thought = FriendThought(seed: friend.id),
       facing = FriendFacing(seed: friend.id, yaw: .35),
-      body = Mesh(
-        id: '@friend/${friend.id}/body',
-        name: friend.template.name,
-        creaseEdges: true,
-        edgeCategory: MeshEdgeCategory.friends,
-        geometry: geometry,
-        material: MaterialModel(
-          color: friend.template.color,
-          doubleSided: true,
-          strokeEdges: false,
-        ),
-      ),
+      mystery = !friend.collected,
+      body = _friendBody(friend, geometry),
       eyes = Mesh(
         id: '@friend/${friend.id}/eyes',
         name: 'Eyes',
@@ -57,7 +64,10 @@ class RoomFriendActor {
       );
   final String id;
   final double scale, lift;
-  final Mesh body, eyes;
+  Mesh body;
+  final Mesh eyes;
+  bool mystery;
+  double? revealProgress;
   final FriendExpressionPlayer expression;
   final FriendThought thought;
   final FriendFacing facing;
@@ -127,6 +137,11 @@ class RoomFriendSimulation extends ChangeNotifier {
         f.id,
         () => RoomFriendActor(f, data.$1, data.$2, data.$3),
       );
+      if (a.mystery == f.collected) {
+        a.mystery = !f.collected;
+        a.body = _friendBody(f, data.$1);
+      }
+      if (!f.collected) a.revealProgress = null;
       final room = world.friendRoom(f);
       final nav = room == null ? null : world.navigationFor(room);
       if (a.activityTarget != f.activity?.target ||
@@ -144,9 +159,26 @@ class RoomFriendSimulation extends ChangeNotifier {
       a.activityTarget = f.activity?.target;
       a.room = room;
       a.nav = nav;
-      a.body.visible = a.eyes.visible = !f.collected || f.homeVolume != null;
+      _visibility(a, f);
       _pose(a, f, 1, 0, inView: true);
     }
+  }
+
+  void _visibility(RoomFriendActor a, RoomFriend f) {
+    a.body.visible =
+        !f.collected || f.homeVolume != null || a.revealProgress != null;
+    a.eyes.visible = a.body.visible && f.collected;
+  }
+
+  /// Presentation only: collection events drive this; loading/sync never does.
+  Set<Mesh> reveal(RoomBuilderController world, String id, double progress) {
+    final a = actors[id], f = world.friends[id];
+    if (a == null || f == null || !f.collected) return {};
+    a.revealProgress = progress < 1 ? progress.clamp(0.0, 1.0) : null;
+    _visibility(a, f);
+    _pose(a, f, 1, 0, inView: true);
+    notifyListeners();
+    return a.meshes.toSet();
   }
 
   Set<Mesh> tick(
@@ -187,7 +219,7 @@ class RoomFriendSimulation extends ChangeNotifier {
       a.previous = a.next;
       a.moving = false;
       final nav = a.nav;
-      if (nav == null || !a.body.visible) continue;
+      if (nav == null || !a.body.visible || a.revealProgress != null) continue;
       a.pause -= dt;
       if (a.path.isEmpty && a.pause <= 0) {
         final start = nav.nearest(
@@ -261,7 +293,10 @@ class RoomFriendSimulation extends ChangeNotifier {
               )
               .up
         : math.sin(a.phase * 2) * .004;
-    final position = Vector3(p.dx, a.lift + hop, -p.dy);
+    final reveal = a.revealProgress;
+    final jump = reveal == null ? 0.0 : math.sin(math.pi * reveal) * .28;
+    final stretch = reveal == null ? 0.0 : math.sin(2 * math.pi * reveal) * .16;
+    final position = Vector3(p.dx, a.lift * (1 + stretch) + hop + jump, -p.dy);
     a.facing.tick(
       dt,
       moving: a.moving,
@@ -274,6 +309,7 @@ class RoomFriendSimulation extends ChangeNotifier {
     for (final mesh in a.meshes) {
       mesh.setPosition(position);
       mesh.setRotation(Vector3(0, a.facing.yaw, 0));
+      mesh.setScale(Vector3(1 - stretch * .5, 1 + stretch, 1 - stretch * .5));
     }
     a.thought.tick(dt, inView: inView, hovered: false);
     if (!inView) return;

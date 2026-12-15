@@ -3,6 +3,9 @@ import 'dart:math' as math;
 import '../gameplay/friends/friend_instance.dart';
 import '../user/friend_provider.dart';
 import 'activities.dart';
+import 'friend_crafting.dart';
+import '../pipeline/model.dart';
+import '../pipeline/limits.dart';
 
 /// Independent, bounded eye proportions derived from persistent identity.
 /// Keep randomness separate from animation and movement random streams.
@@ -40,9 +43,22 @@ class RoomFriend {
     this.experience = 0,
     this.happiness = 50,
     this.activity,
+    this.skillLevel = 1,
+    Map<DayPhase, FriendSlot>? schedule,
+    PipelineDefinition? pipeline,
     Map<String, int>? visits,
   }) : position = position ?? discovery,
-       visits = visits ?? {};
+       visits = visits ?? {},
+       schedule =
+           schedule ??
+           {
+             DayPhase.morning: FriendSlot(ScheduledActivity.play),
+             DayPhase.afternoon: FriendSlot(ScheduledActivity.work),
+             DayPhase.evening: FriendSlot(ScheduledActivity.rest),
+           },
+       pipeline =
+           pipeline ??
+           PipelineDefinition(cells: friendPipelineCells(skillLevel));
   final String id;
   late final eyeVariation = FriendEyeVariation.forId(id);
   final int kind, level;
@@ -52,10 +68,16 @@ class RoomFriend {
   Offset position;
   // `level` is the encounter unlock level, part of the persistent identity.
   int experience, happiness;
-  int get growthLevel => 1 + experience ~/ ActivityProfile.experiencePerLevel;
   FriendActivity? activity;
+  final int skillLevel;
+  final Map<DayPhase, FriendSlot> schedule;
+  PipelineDefinition pipeline;
+  int get moduleCapacity => friendPipelineCells(skillLevel).length;
+  int get actionBudget => moduleCapacity * 3;
   final Map<String, int> visits;
   Friend get template => kBedroomFriendTemplates[kind];
+  String get displayName => collected ? template.name : 'Mystery friend';
+  String get displayIcon => collected ? emoji : '?';
   String get emoji => switch (kind) {
     1 => '🐸',
     2 => '🔺',
@@ -72,6 +94,9 @@ class RoomFriend {
     'experience': experience,
     'happiness': happiness,
     'activity': activity?.toJson(),
+    'skillLevel': skillLevel,
+    'schedule': schedule.map((k, v) => MapEntry(k.name, v.toJson())),
+    'pipeline': pipeline.toJson(),
     'visits': Map<String, int>.of(visits),
   };
   factory RoomFriend.fromJson(Map<String, dynamic> j) {
@@ -85,6 +110,10 @@ class RoomFriend {
     }
 
     final kind = j['kind'] as int, level = j['level'] as int;
+    final skill = (j['skillLevel'] ?? 1) as int;
+    if (skill < 1 || skill > 4) {
+      throw const FormatException('Invalid friend skill');
+    }
     final experience = (j['experience'] ?? 0) as int;
     final happiness = (j['happiness'] ?? 50) as int;
     final visits = Map<String, int>.from(j['visits'] ?? {});
@@ -107,6 +136,18 @@ class RoomFriend {
       collected: j['collected'] as bool,
       homeVolume: j['homeVolume'],
       experience: experience,
+      skillLevel: skill,
+      schedule: j['schedule'] == null
+          ? null
+          : {
+              for (final phase in DayPhase.values)
+                phase: FriendSlot.fromJson(j['schedule'][phase.name]),
+            },
+      pipeline: j['pipeline'] == null
+          ? null
+          : PipelineDefinition.fromJson(
+              Map<String, dynamic>.from(j['pipeline']),
+            ),
       happiness: happiness,
       visits: visits,
       activity: j['activity'] == null

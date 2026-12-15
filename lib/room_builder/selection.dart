@@ -167,7 +167,7 @@ class RoomSelection extends ChangeNotifier {
   String title(RoomBuilderController world, RoomTarget? t) {
     if (t == null) return '';
     return switch (t.kind) {
-      SelectionKind.friend => world.friends[t.id]?.template.name ?? '',
+      SelectionKind.friend => world.friends[t.id]?.displayName ?? '',
       SelectionKind.room =>
         'Room ${world.roomGraph.rooms.keys.toList().indexOf(t.id) + 1}',
       _ => world.entities[t.id]?.item.label ?? '',

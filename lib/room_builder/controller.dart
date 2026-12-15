@@ -5,7 +5,11 @@ import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
-import '../pipeline/model.dart' show PipelineDefinition;
+import '../pipeline/model.dart';
+import '../pipeline/engine.dart';
+import 'friend_crafting.dart';
+import '../pipeline/limits.dart';
+export 'friend_crafting.dart';
 import '../protoplane/room_geometry.dart';
 import 'model.dart';
 import 'graphs.dart';
@@ -21,6 +25,7 @@ export 'activities.dart';
 
 part 'activities_controller.dart';
 part 'move_controller.dart';
+part 'friend_crafting_controller.dart';
 
 class RoomBuilderController extends ChangeNotifier {
   RoomBuilderController({math.Random? random, this.roomSide = defaultRoomSide})
@@ -52,6 +57,8 @@ class RoomBuilderController extends ChangeNotifier {
     shakeTravelFraction.dispose();
     shakeDurationMs.dispose();
     fadeNearbyObjects.dispose();
+    focusBackgroundOpacity.dispose();
+    focusBackgroundSaturation.dispose();
     showRoomColors.dispose();
     showGraph.dispose();
     super.dispose();
@@ -62,15 +69,18 @@ class RoomBuilderController extends ChangeNotifier {
   final Map<String, RoomEntity> entities = {};
   final List<FaceMark> marks = [];
   final Map<String, PipelineDefinition> drafts = {};
+  CraftLedger crafting = CraftLedger();
+  bool productionBusy = false;
+  void _craftingChanged() => notifyListeners();
   final List<Map<String, dynamic>> _undo = [], _redo = [];
   int level = 1, _serial = 0;
   final Map<String, RoomFriend> friends = {};
   int day = 1;
   DayPhase phase = DayPhase.morning;
-  String? encouragedNode;
   int get phaseNumber => (day - 1) * DayPhase.values.length + phase.index;
 
   void advancePhase() {
+    if (productionBusy) return;
     _advanceActivities();
     notifyListeners();
   }
@@ -292,6 +302,8 @@ class RoomBuilderController extends ChangeNotifier {
     PanShakeDetector.defaultDuration.inMilliseconds,
   );
   final fadeNearbyObjects = ValueNotifier<bool>(true);
+  final focusBackgroundOpacity = ValueNotifier<double>(.15);
+  final focusBackgroundSaturation = ValueNotifier<double>(1);
   final showRoomColors = ValueNotifier<bool>(true);
   final showGraph = ValueNotifier<bool>(true);
   VolumeGraph? _volumeGraph;
@@ -1070,12 +1082,12 @@ class RoomBuilderController extends ChangeNotifier {
     () {
       entities.clear();
       marks.clear();
+      crafting = CraftLedger();
       stock = Map.of(preset);
       level = 1;
       friends.clear();
       day = 1;
       phase = DayPhase.morning;
-      encouragedNode = null;
       _friendNavigation.clear();
     },
     volumesChanged: true,
@@ -1093,6 +1105,7 @@ class RoomBuilderController extends ChangeNotifier {
     bool geometryChanged = true,
     RoomEntity? captureVolume,
   }) {
+    if (productionBusy) return;
     _undo.add(_worldJson());
     if (_undo.length > 100) _undo.removeAt(0);
     _redo.clear();
@@ -1115,6 +1128,7 @@ class RoomBuilderController extends ChangeNotifier {
   }
 
   void history(bool redo) {
+    if (productionBusy) return;
     final from = redo ? _redo : _undo, to = redo ? _undo : _redo;
     if (from.isEmpty) return;
     to.add(_worldJson());
@@ -1126,6 +1140,7 @@ class RoomBuilderController extends ChangeNotifier {
   }
 
   Map<String, dynamic> _worldJson() => {
+    'crafting': crafting.toJson(),
     'entities': entities.values.map((e) => e.toJson()).toList(),
     'marks': marks.map((m) => m.toJson()).toList(),
     'stock': stock.map((k, v) => MapEntry(k.name, v)),
@@ -1134,16 +1149,16 @@ class RoomBuilderController extends ChangeNotifier {
     'friends': friends.values.map((f) => f.toJson()).toList(),
     'day': day,
     'phase': phase.name,
-    'encouragedNode': encouragedNode,
   };
   Map<String, dynamic> toJson() => {
-    'version': 4,
+    'version': 6,
     'roomSide': roomSide,
     ..._worldJson(),
     'preset': preset.map((k, v) => MapEntry(k.name, v)),
     'drafts': drafts.map((k, v) => MapEntry(k, v.toJson())),
   };
   void _restoreWorld(Map<String, dynamic> j) {
+    crafting = CraftLedger.fromJson(j['crafting'] ?? j['workshop']);
     _roomCandidates.clear();
     _surfaces = null;
     _partitionEdges = null;
@@ -1174,7 +1189,6 @@ class RoomBuilderController extends ChangeNotifier {
       throw const FormatException('Invalid day phase');
     }
     phase = DayPhase.values.byName(savedPhase);
-    encouragedNode = j['encouragedNode'] as String?;
     friends.clear();
     for (final raw in (j['friends'] as List? ?? [])) {
       final f = RoomFriend.fromJson(Map<String, dynamic>.from(raw));
@@ -1261,7 +1275,7 @@ class RoomBuilderController extends ChangeNotifier {
     Map<String, dynamic> j, {
     bool expandedDemoInventory = false,
   }) {
-    if (![1, 2, 3, 4].contains(j['version'])) {
+    if (![1, 2, 3, 4, 5, 6].contains(j['version'])) {
       throw const FormatException('Unsupported room world');
     }
     final side = j['version'] == 1
@@ -1284,7 +1298,8 @@ class RoomBuilderController extends ChangeNotifier {
       if (c.preset[item]! < 5 ||
           (!expandedDemoInventory && c.preset[item]! > 10) ||
           c.stock[item]! < 0 ||
-          c.stock[item]! + count != c.preset[item]) {
+          c.stock[item]! + count !=
+              c.preset[item]! + (c.crafting.craftedStock[item.name] ?? 0)) {
         throw const FormatException('Invalid room inventory');
       }
     }

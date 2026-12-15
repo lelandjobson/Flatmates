@@ -370,78 +370,85 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
-  testWidgets(
-    'focused drawing and cutting keep camera locked and support undo',
-    (tester) async {
-      final world = RoomBuilderController(roomSide: 1);
-      addTearDown(world.dispose);
-      world.place(world.preview(RoomItem.square, const Offset(.5, .5)));
-      await tester.pumpWidget(app(world));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Edit controls'));
-      await tester.pumpAndSettle();
-      final view = find.byKey(const Key('room-world'));
-      final camera = tester
-          .widget<SceneView>(find.byType(SceneView))
-          .scene
-          .camera!;
-      final s = world.surface(world.rooms.first.id, 'floor')!;
-      final origin = tester.getTopLeft(view), size = tester.getSize(view);
-      final at =
-          origin +
-          camera.projectToScreen(s.frame.point(const Offset(.5, .5)), size)!;
-      await tester.tapAt(at);
-      await tester.pump(const Duration(milliseconds: 60));
-      await tester.tapAt(at);
-      await tester.pumpAndSettle();
-      final painter =
-          tester
-                  .widget<CustomPaint>(
-                    find.byWidgetPredicate(
-                      (w) => w is CustomPaint && w.painter is FaceInkPainter,
-                    ),
-                  )
-                  .painter!
-              as FaceInkPainter;
-      final face = painter.focus!;
-      final target = camera.target.clone(), position = camera.position.clone();
-      Future<void> draw(List<Offset> points) async {
-        Offset screen(Offset p) =>
-            origin + camera.projectToScreen(face.frame.point(p), size)!;
-        final g = await tester.startGesture(screen(points.first));
-        for (final p in points.skip(1)) {
-          await g.moveTo(screen(p));
-          await tester.pump(const Duration(milliseconds: 30));
-        }
-        await g.up();
-        await tester.pumpAndSettle();
+  testWidgets('focused cutting keeps camera locked and supports undo', (
+    tester,
+  ) async {
+    final world = RoomBuilderController(roomSide: 1);
+    addTearDown(world.dispose);
+    world.place(world.preview(RoomItem.square, const Offset(.5, .5)));
+    await tester.pumpWidget(app(world));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Edit controls'));
+    await tester.pumpAndSettle();
+    final view = find.byKey(const Key('room-world'));
+    final camera = tester
+        .widget<SceneView>(find.byType(SceneView))
+        .scene
+        .camera!;
+    final s = world.surface(world.rooms.first.id, 'floor')!;
+    final origin = tester.getTopLeft(view), size = tester.getSize(view);
+    final at =
+        origin +
+        camera.projectToScreen(s.frame.point(const Offset(.5, .5)), size)!;
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(at);
+    await tester.pumpAndSettle();
+    final painter =
+        tester
+                .widget<CustomPaint>(
+                  find.byWidgetPredicate(
+                    (w) => w is CustomPaint && w.painter is FaceInkPainter,
+                  ),
+                )
+                .painter!
+            as FaceInkPainter;
+    final face = painter.focus!;
+    final target = camera.target.clone(), position = camera.position.clone();
+    Future<void> draw(List<Offset> points) async {
+      Offset screen(Offset p) =>
+          origin + camera.projectToScreen(face.frame.point(p), size)!;
+      final g = await tester.startGesture(screen(points.first));
+      for (final p in points.skip(1)) {
+        await g.moveTo(screen(p));
+        await tester.pump(const Duration(milliseconds: 30));
       }
+      await g.up();
+      await tester.pumpAndSettle();
+    }
 
-      await draw([Offset.zero, const Offset(1, 1)]);
-      expect(world.marks.length, 1);
-      expect((camera.position - position).length, lessThan(1e-6));
-      expect((camera.target - target).length, lessThan(1e-6));
-      await tester.tap(find.byTooltip('scissors'));
-      await tester.pumpAndSettle();
-      await draw([
-        Offset.zero,
-        const Offset(.5, 0),
-        const Offset(.5, .5),
-        const Offset(0, .5),
-        Offset.zero,
-      ]);
-      expect(world.marks.where((m) => m.cut).length, 1);
-      expect((camera.position - position).length, lessThan(1e-6));
-      await screenshot(tester, 'cut-face');
-      await tester.tap(find.byTooltip('Undo'));
-      await tester.pumpAndSettle();
-      expect(world.marks.where((m) => m.cut), isEmpty);
-      await tester.tap(find.byTooltip('Redo'));
-      await tester.pumpAndSettle();
-      expect(world.marks.where((m) => m.cut).length, 1);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+    await draw([
+      Offset.zero,
+      const Offset(.5, 0),
+      const Offset(.5, .5),
+      const Offset(0, .5),
+      Offset.zero,
+    ]);
+    expect(world.marks.length, 1);
+    world.history(false);
+    await tester.pumpAndSettle();
+    expect((camera.position - position).length, lessThan(1e-6));
+    expect((camera.target - target).length, lessThan(1e-6));
+    await tester.tap(find.byTooltip('scissors'));
+    await tester.pumpAndSettle();
+    await draw([
+      Offset.zero,
+      const Offset(.5, 0),
+      const Offset(.5, .5),
+      const Offset(0, .5),
+      Offset.zero,
+    ]);
+    expect(world.marks.where((m) => m.cut).length, 1);
+    expect((camera.position - position).length, lessThan(1e-6));
+    await screenshot(tester, 'cut-face');
+    await tester.tap(find.byTooltip('Undo'));
+    await tester.pumpAndSettle();
+    expect(world.marks.where((m) => m.cut), isEmpty);
+    await tester.tap(find.byTooltip('Redo'));
+    await tester.pumpAndSettle();
+    expect(world.marks.where((m) => m.cut).length, 1);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('blueprint piece edits persist independently from world stock', (
     tester,
   ) async {

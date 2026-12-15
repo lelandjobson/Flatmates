@@ -4,6 +4,7 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import '../room_builder/friends.dart';
 import '../room_builder/demos.dart';
 import '../room_builder/friend_simulation.dart';
+import '../room_builder/friend_sound.dart';
 import '../room_builder/selection.dart';
 import '../room_builder/tool_filters.dart';
 import '../room_builder/selection_glow.dart';
@@ -51,8 +52,10 @@ import '../room_builder/placement_overlay.dart';
 import '../room_builder/graph_display.dart';
 import '../gameplay/operation_event.dart';
 import 'pipeline_node_editor.dart';
+import 'friend_pipeline_view.dart';
+import '../room_builder/friend_work_widgets.dart';
 
-enum _Mode { build, edit, properties }
+enum _Mode { build, edit, properties, work }
 
 enum _Tool { pencil, scissors, move, trash }
 
@@ -76,7 +79,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   late RoomBuilderController world;
   final friendSimulation = RoomFriendSimulation();
+  final friendSound = FriendCollectionSound();
+  final friendReveals = <String, AnimationController>{};
   final selection = RoomSelection();
+  ({String friend, DayPhase phase})? schedulePick;
   final blobShadows = RoomBlobShadows();
   late final Ticker friendTicker;
   Duration? _friendTime;
@@ -285,28 +291,83 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   bool get _isolatingArchitecture =>
       _architectureEditing && globalFocus && focus != null;
   Offset? _hoverAt;
-  final _isolatedMeshes = <Mesh, ({bool visible, bool castsShadow})>{};
+  final _isolatedMeshes =
+      <
+        Mesh,
+        ({
+          bool visible,
+          bool castsShadow,
+          MaterialModel material,
+          ColorFilter? filter,
+          double saturation,
+        })
+      >{};
 
   void _restoreIsolation() {
     for (final entry in _isolatedMeshes.entries) {
       entry.key
         ..visible = entry.value.visible
-        ..castsShadow = entry.value.castsShadow;
+        ..castsShadow = entry.value.castsShadow
+        ..material = entry.value.material
+        ..appearanceFilter = entry.value.filter
+        ..colorSaturation = entry.value.saturation;
     }
     _isolatedMeshes.clear();
   }
 
   void _applyIsolation(Iterable<Mesh> meshes) {
     if (!_isolatingArchitecture) return;
+    final opacity = world.focusBackgroundOpacity.value.clamp(0.0, 1.0);
+    final saturation = world.focusBackgroundSaturation.value.clamp(0.0, 1.0);
+    final inverse = 1 - saturation;
+    final r = .2126 * inverse, g = .7152 * inverse, b = .0722 * inverse;
+    final filter = ColorFilter.matrix([
+      r + saturation,
+      g,
+      b,
+      0,
+      0,
+      r,
+      g + saturation,
+      b,
+      0,
+      0,
+      r,
+      g,
+      b + saturation,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+    ]);
     for (final mesh in meshes) {
       if (_belongsToFocus(mesh)) continue;
+      final material = mesh.material;
       _isolatedMeshes[mesh] = (
         visible: mesh.visible,
         castsShadow: mesh.castsShadow,
+        material: material,
+        filter: mesh.appearanceFilter,
+        saturation: mesh.colorSaturation,
       );
       mesh
-        ..visible = false
-        ..castsShadow = false;
+        ..visible = mesh.visible && opacity > 0
+        ..castsShadow = false
+        ..colorSaturation = saturation
+        ..appearanceFilter = saturation == 1 ? mesh.appearanceFilter : filter
+        ..material = MaterialModel(
+          color: material.color,
+          opacity: material.opacity * opacity,
+          doubleSided: material.doubleSided,
+          wireframe: material.wireframe,
+          strokeEdges: material.strokeEdges,
+          surfaceGrid: material.surfaceGrid,
+          perFaceColors: material.perFaceColors,
+          exactPerFaceColors: material.exactPerFaceColors,
+        );
     }
   }
 
@@ -361,6 +422,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           (!world.entities[owner]!.item.isWallStructure || focus?.key == face));
 
   double _surfaceOpacity(RoomSurface surface) =>
+      // This also gates picking/ink. Background rendering is faded separately,
+      // so even a 100% opacity setting cannot make another surface editable.
       _isolatingArchitecture &&
           (surface.owner != focus!.owner || surface.key != focus!.key)
       ? 0
@@ -372,6 +435,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         );
 
   bool _acceptsMesh(Mesh mesh) {
+    if (_isolatingArchitecture && !_belongsToFocus(mesh)) return false;
     if (mesh.id.startsWith('@cut/')) return false;
     final parts = mesh.id.split('/');
     final entity = world.entities[parts.first];
@@ -433,7 +497,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _saveFriendPositions() {
-    if (!friendSimulation.movedSinceSave || store == null) return;
+    if (world.productionBusy ||
+        !friendSimulation.movedSinceSave ||
+        store == null) {
+      return;
+    }
     friendSimulation.movedSinceSave = false;
     store!.save(world).catchError((Object _) {
       if (mounted) setState(() => saveFailed = true);
@@ -458,6 +526,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       return;
     }
     if (viewport.isEmpty) return;
+    if (schedulePick != null) {
+      selection.hover(null);
+      return;
+    }
     if (_trackedTarget != null && selection.assigning == null) {
       selection.hover(selection.selected);
       return;
@@ -493,14 +565,17 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           children: [
             for (final f in world.friends.values)
               ListTile(
-                leading: Text(f.emoji, style: const TextStyle(fontSize: 26)),
-                title: Text(f.template.name),
+                leading: Text(
+                  f.displayIcon,
+                  style: const TextStyle(fontSize: 26),
+                ),
+                title: Text(f.displayName),
                 subtitle: Text(
                   !f.collected
                       ? 'Undiscovered'
                       : world.friendRoom(f) == null
                       ? 'Unassigned'
-                      : '${world.activityLabel(f)}\nLevel ${f.growthLevel} · ${f.happiness} happiness',
+                      : '${world.activityLabel(f)}\nLevel ${f.skillLevel} · ${f.happiness} happiness',
                 ),
                 onTap: () => Navigator.pop(context, f),
               ),
@@ -535,7 +610,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   RoomItem selected = RoomItem.square;
   final placementTurns = <RoomItem, int>{};
   _Mode? mode = _Mode.build;
-  _Tool tool = _Tool.pencil;
+  _Tool tool = _Tool.scissors;
   final toolFilters = <SelectionKind>{
     SelectionKind.friend,
     SelectionKind.object,
@@ -640,6 +715,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       world.roomSnapTolerance.addListener(_previewSettingsChanged);
       world.showGraph.addListener(_previewSettingsChanged);
       world.fadeNearbyObjects.addListener(_previewSettingsChanged);
+      world.focusBackgroundOpacity.addListener(_previewSettingsChanged);
+      world.focusBackgroundSaturation.addListener(_previewSettingsChanged);
       world.showRoomColors.addListener(_previewSettingsChanged);
       operationSubscription = world.operationEvents.listen(_operationEvent);
       cutSubscription = world.cutEvents.listen(_cutCreated);
@@ -684,6 +761,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     visibilityTicker.dispose();
     selection.removeListener(_selectionChanged);
     friendSimulation.dispose();
+    for (final animation in friendReveals.values) {
+      animation.dispose();
+    }
+    friendReveals.clear();
+    unawaited(friendSound.dispose());
     selection.dispose();
     renderer.removeListener(_rendererChanged);
     renderer.dispose();
@@ -700,6 +782,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     world.roomSnapTolerance.removeListener(_previewSettingsChanged);
     world.showGraph.removeListener(_previewSettingsChanged);
     world.fadeNearbyObjects.removeListener(_previewSettingsChanged);
+    world.focusBackgroundOpacity.removeListener(_previewSettingsChanged);
+    world.focusBackgroundSaturation.removeListener(_previewSettingsChanged);
     world.showRoomColors.removeListener(_previewSettingsChanged);
     world.removeListener(_worldChanged);
     if (widget.controller == null) world.dispose();
@@ -727,6 +811,17 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _operationEvent(OperationEvent event) {
+    if (event.opcode == OperationOpcode.friendCollected) {
+      // Collection is emitted inside reconciliation; wait for its final home
+      // and position and for _worldChanged to sync the actor before revealing.
+      scheduleMicrotask(() {
+        if (!mounted || world.friends[event.entityId]?.collected != true) {
+          return;
+        }
+        _revealFriend(event.entityId!);
+      });
+      return;
+    }
     if (event.opcode != OperationOpcode.volumeCreated ||
         !mounted ||
         MediaQuery.disableAnimationsOf(context)) {
@@ -752,6 +847,36 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     _refresh();
   }
 
+  void _revealFriend(String id) {
+    unawaited(friendSound.play());
+    HapticFeedback.lightImpact();
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    friendReveals.remove(id)?.dispose();
+    final animation = AnimationController(
+      vsync: this,
+      duration: friendRevealDuration,
+    );
+    friendReveals[id] = animation;
+    void update() {
+      // Focus may start during the jump. Keep its hidden friends hidden while
+      // retaining their correct post-reveal visibility for exiting focus.
+      if (_isolatingArchitecture) _restoreIsolation();
+      final changed = friendSimulation.reveal(world, id, animation.value);
+      if (_isolatingArchitecture) _applyIsolation(scene.meshes);
+      scene.markMeshesChanged(changed);
+    }
+
+    animation.addListener(update);
+    animation.addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        friendReveals.remove(id);
+        animation.dispose();
+      }
+    });
+    update();
+    animation.forward();
+  }
+
   void _worldChanged() {
     if (!mounted) return;
     _cancelMove(refresh: false);
@@ -759,6 +884,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       world.marks.where((m) => m.cut).map((m) => m.id).toSet(),
     );
     friendSimulation.sync(world);
+    for (final id in friendReveals.keys.toList()) {
+      if (world.friends[id]?.collected != true) {
+        friendReveals.remove(id)?.dispose();
+      }
+    }
     selection.reconcile(world);
     for (final id in creationAnimations.keys.toList()) {
       if (!world.entities.containsKey(id)) {
@@ -1191,6 +1321,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     selection.select(null);
     setState(() {
       mode = next;
+      schedulePick = null;
       _hoverAt = null;
       selectedObject = null;
       stroke.clear();
@@ -1411,6 +1542,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     if (overlay || loading || loadError != null) return;
     if (mode == _Mode.edit && tool == _Tool.move) return;
     if (mode == _Mode.properties) {
+      if (schedulePick != null) {
+        _setActivityLocationAt(at);
+        return;
+      }
       _hoverSelection();
       final picked = selection.hovered;
       if (selection.assigning != null) {
@@ -1716,6 +1851,47 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     }
   }
 
+  Future<void> _friendPipeline(RoomFriend friend) async {
+    if (overlay) return;
+    navigation.pauseForHandoff();
+    setState(() => overlay = true);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => FriendPipelineView(world: world, friendId: friend.id),
+      ),
+    );
+    if (mounted) setState(() => overlay = false);
+  }
+
+  void _pickActivityLocation(RoomFriend friend, DayPhase phase) {
+    selection.select(null);
+    setState(() => schedulePick = (friend: friend.id, phase: phase));
+  }
+
+  void _setActivityLocationAt(Offset at) {
+    final pending = schedulePick!;
+    final hit = _surfaceHit(at);
+    final entity = hit == null ? null : world.entities[hit.surface.owner];
+    final location =
+        entity == null ||
+            hit == null ||
+            !(entity.item.category == 2 ||
+                entity.item.isRoom && hit.surface.key == 'floor')
+        ? null
+        : ActivityLocation(entity.id, hit.point);
+    final issue = location == null
+        ? 'Choose furniture or intact floor'
+        : world.setActivityLocation(pending.friend, pending.phase, location);
+    if (issue != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(issue)));
+    } else {
+      setState(() => schedulePick = null);
+      selection.select((kind: SelectionKind.friend, id: pending.friend));
+    }
+  }
+
   Future<void> _blueprint(RoomItem item) async {
     if (overlay) return;
     navigation.pauseForHandoff();
@@ -1900,9 +2076,25 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                           ),
                           RoomDayControls(
                             world: world,
-                            onAdvance: () {
+                            onAdvance: () async {
                               stroke.clear();
-                              world.advancePhase();
+                              try {
+                                await world.advancePhasePersisted((
+                                  staged,
+                                ) async {
+                                  if (store != null) await store!.save(staged);
+                                });
+                              } catch (error) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Could not save day: $error',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              }
                             },
                           ),
                         ],
@@ -2111,6 +2303,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                           onFriend: _visitFriend,
                                           onRoster: _friendRoster,
                                         ),
+                                      if (mode == _Mode.work)
+                                        DailyCraftingOverlay(
+                                          world: world,
+                                          camera: camera,
+                                          onFriend: _visitFriend,
+                                        ),
                                       if (mode != null)
                                         RoomFocusReticle(
                                           events: world.operationEvents,
@@ -2152,18 +2350,54 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                 _Mode.build => 'Build controls',
                                 _Mode.edit => 'Edit controls',
                                 _Mode.properties => 'Properties',
+                                _Mode.work => 'Crafting',
                               },
                               icon: switch (controlMode) {
                                 _Mode.build => Icons.add_box_outlined,
                                 _Mode.edit => Icons.tune,
                                 _Mode.properties => Icons.ads_click,
+                                _Mode.work => Icons.handyman_outlined,
                               },
-                              child: controlMode == _Mode.properties
-                                  ? RoomProperties(
+                              child: controlMode == _Mode.work
+                                  ? DailyCraftingTools(
                                       world: world,
-                                      selection: selection,
-                                      onRoster: _friendRoster,
+                                      onFriend: _visitFriend,
                                     )
+                                  : controlMode == _Mode.properties
+                                  ? schedulePick != null
+                                        ? Center(
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  '${schedulePick!.phase.label} · Location',
+                                                ),
+                                                IconButton(
+                                                  tooltip: 'Cancel location',
+                                                  icon: const Icon(Icons.close),
+                                                  onPressed: () {
+                                                    final id =
+                                                        schedulePick!.friend;
+                                                    setState(
+                                                      () => schedulePick = null,
+                                                    );
+                                                    selection.select((
+                                                      kind:
+                                                          SelectionKind.friend,
+                                                      id: id,
+                                                    ));
+                                                  },
+                                                ),
+                                              ],
+                                            ),
+                                          )
+                                        : RoomProperties(
+                                            world: world,
+                                            selection: selection,
+                                            onRoster: _friendRoster,
+                                            onLocation: _pickActivityLocation,
+                                            onPipeline: _friendPipeline,
+                                          )
                                   : controlMode == _Mode.build
                                   ? RoomCatalog(
                                       selected: selected,
@@ -2224,7 +2458,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                             mainAxisAlignment:
                                                 MainAxisAlignment.center,
                                             children: [
-                                              for (final t in _Tool.values)
+                                              for (final t
+                                                  in _Tool.values.where(
+                                                    (t) => t != _Tool.pencil,
+                                                  ))
                                                 _button(
                                                   switch (t) {
                                                     _Tool.pencil => Icons.edit,

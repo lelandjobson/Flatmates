@@ -89,7 +89,7 @@ void main() {
     },
   );
 
-  for (final cutting in [false, true]) {
+  for (final cutting in [true]) {
     testWidgets(
       'noisy ${cutting ? 'scissors' : 'pencil'} drag connects a simple rectangle of visible dots',
       (tester) async {

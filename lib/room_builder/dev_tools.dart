@@ -507,6 +507,33 @@ class RoomBuilderDevTools extends StatelessWidget {
                                     world.fadeNearbyObjects.value = v,
                               ),
                             ),
+                            for (final setting in [
+                              (
+                                world.focusBackgroundOpacity,
+                                'Focus background opacity',
+                                'focus-background-opacity',
+                              ),
+                              (
+                                world.focusBackgroundSaturation,
+                                'Focus background saturation',
+                                'focus-background-saturation',
+                              ),
+                            ])
+                              ValueListenableBuilder<double>(
+                                valueListenable: setting.$1,
+                                builder: (context, value, _) => _slider(
+                                  setting.$2,
+                                  '${(value * 100).round()}%',
+                                  Slider(
+                                    key: Key(setting.$3),
+                                    value: value,
+                                    min: 0,
+                                    max: 1,
+                                    divisions: 100,
+                                    onChanged: (v) => setting.$1.value = v,
+                                  ),
+                                ),
+                              ),
                             ValueListenableBuilder<double>(
                               valueListenable: world.shakeTravelFraction,
                               builder: (context, value, _) => _slider(

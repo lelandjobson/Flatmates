@@ -87,7 +87,7 @@ void main() {
   );
 
   test(
-    'each friend body opts into reusable edges without edging animated eyes',
+    'collected friend bodies opt into reusable edges without edging animated eyes',
     () {
       final world = RoomBuilderController();
       addTearDown(world.dispose);
@@ -100,6 +100,7 @@ void main() {
           kind: kind,
           level: kind + 1,
           discovery: Offset(kind.toDouble(), 0),
+          collected: true,
         );
         world.friends[friend.id] = friend;
       }

@@ -141,7 +141,14 @@ class _PipelineCraftingViewState extends State<PipelineCraftingView>
             mainAxisSize: MainAxisSize.min,
             children: [
               const ListTile(title: Text('Place a module')),
-              for (final kind in ModuleKind.values)
+              for (final kind in ModuleKind.values.where(
+                (k) => const [
+                  ModuleKind.paper,
+                  ModuleKind.cut,
+                  ModuleKind.fold,
+                  ModuleKind.craft,
+                ].contains(k),
+              ))
                 ListTile(
                   leading: Icon(pipelineModuleIcon(kind)),
                   title: Text(kind.label),
@@ -151,6 +158,7 @@ class _PipelineCraftingViewState extends State<PipelineCraftingView>
                     ModuleKind.fold =>
                       'Fold paper flat and preserve its layers',
                     ModuleKind.craft => 'Assemble paper over a blueprint',
+                    _ => kind.label,
                   }),
                   onTap: () => Navigator.pop(context, kind),
                 ),

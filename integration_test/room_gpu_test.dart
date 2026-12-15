@@ -8,6 +8,7 @@ import 'package:flutter_scene/scene.dart' as fs;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:flatmates/room_builder/controller.dart';
+import 'package:flatmates/room_builder/dev_tools.dart';
 import 'package:flatmates/room_builder/catalog.dart';
 import 'package:flatmates/room_builder/placement_overlay.dart';
 import 'package:flatmates/room_builder/focus_reticle.dart';
@@ -406,9 +407,12 @@ void main() {
         scene.meshes
             .where((m) => m.visible)
             .every(
-              (m) => m.id.startsWith(
-                '${focusedSurface.owner}/${focusedSurface.key}/',
-              ),
+              (m) =>
+                  m.id.startsWith(
+                    '${focusedSurface.owner}/${focusedSurface.key}/',
+                  )
+                  ? m.material.opacity == 1
+                  : m.material.opacity <= .15 && !m.castsShadow,
             ),
         true,
       );
@@ -430,9 +434,25 @@ void main() {
       }
       expect(find.byType(fs.SceneView), findsNWidgets(2));
       await captureImage('room-retro-guides');
+      final savedWorld = world.encode();
+      world.focusBackgroundOpacity.value = 1;
+      await tester.pumpAndSettle();
+      final coloredFocusPixels = await worldPixels();
+      final focusUploads = control.stats.value.geometryUploads;
+      world.focusBackgroundSaturation.value = 0;
+      await tester.pumpAndSettle();
+      expect(await worldPixels(), isNot(orderedEquals(coloredFocusPixels)));
+      expect(control.stats.value.geometryUploads, focusUploads);
+      expect(world.encode(), savedWorld);
+      await captureImage('focus-background-grayscale-gpu');
+      world.focusBackgroundOpacity.value = .15;
+      await tester.pumpAndSettle();
+      await captureImage('focus-background-faded-gpu');
       control.select(SceneBackend.canvas);
       await tester.pumpAndSettle();
       expect(control.active, SceneBackend.canvas);
+      await captureImage('focus-background-faded-canvas');
+      world.focusBackgroundSaturation.value = 1;
       control.select(SceneBackend.auto);
       await tester.pumpAndSettle();
       for (var i = 0; i < 30 && control.active != SceneBackend.gpu; i++) {
@@ -500,7 +520,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('wall-fade-distance')), findsNothing);
       final graphToggle = find.byKey(const Key('room-graph-display'));
-      await tester.ensureVisible(graphToggle);
+      await tester.scrollUntilVisible(
+        graphToggle,
+        120,
+        scrollable: find
+            .descendant(
+              of: find
+                  .descendant(
+                    of: find.byType(RoomBuilderDevTools),
+                    matching: find.byType(ListView),
+                  )
+                  .first,
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       await tester.pumpAndSettle();
       final relations = world.objectGraph;
       tester.widget<SwitchListTile>(graphToggle).onChanged!(false);

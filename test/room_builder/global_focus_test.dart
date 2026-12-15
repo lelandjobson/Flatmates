@@ -117,8 +117,18 @@ void main() {
         );
         await tester.pumpAndSettle();
         await doubleTap(at(wall, const Offset(.5, .5)));
-        final g = await tester.startGesture(at(wall, const Offset(0, .5)));
-        await g.moveTo(at(wall, const Offset(1, .5)));
+        final contour = [
+          Offset.zero,
+          const Offset(.5, 0),
+          const Offset(.5, .5),
+          const Offset(0, .5),
+          Offset.zero,
+        ];
+        final g = await tester.startGesture(at(wall, contour.first));
+        for (final p in contour.skip(1)) {
+          await g.moveTo(at(wall, p));
+          await tester.pump(const Duration(milliseconds: 30));
+        }
         await tester.pump();
         await g.up();
         await tester.pumpAndSettle();
@@ -155,9 +165,7 @@ void main() {
     },
   );
 
-  testWidgets('pencil and scissors work on either side of the same wall', (
-    tester,
-  ) async {
+  testWidgets('scissors work on either side of the same wall', (tester) async {
     final world = RoomBuilderController();
     addTearDown(world.dispose);
     world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
@@ -190,15 +198,26 @@ void main() {
         await tester.tapAt(at(const Offset(.75, .5)));
         await tester.pumpAndSettle();
       }
-      final gesture = await tester.startGesture(at(const Offset(.25, .5)));
-      await gesture.moveTo(at(const Offset(1, .5)));
-      await tester.pump();
+      final contour = [
+        const Offset(.25, .25),
+        const Offset(.5, .25),
+        const Offset(.5, .5),
+        const Offset(.25, .5),
+        const Offset(.25, .25),
+      ];
+      final gesture = await tester.startGesture(at(contour.first));
+      for (final p in contour.skip(1)) {
+        await gesture.moveTo(at(p));
+        await tester.pump(const Duration(milliseconds: 40));
+      }
       await gesture.up();
       await tester.pumpAndSettle();
-      expect(world.marks, hasLength(++count));
+      expect(world.marks, hasLength(1));
       expect(world.marks.last.face, wall.key);
-      expect(world.marks.last.points.first, const Offset(.25, .5));
-      expect(world.marks.last.points.last, const Offset(1, .5));
+      expect(world.marks.last.cut, true);
+      count++;
+      world.history(false);
+      await tester.pumpAndSettle();
     }
     await tester.tap(find.byTooltip('scissors'));
     await tester.pumpAndSettle();
@@ -255,14 +274,17 @@ void main() {
         await tester.pumpAndSettle();
         expect(painter(tester).progress, 1);
         expect(
-          scene.meshes.where((m) => m.visible).length,
-          lessThan(ids.length),
+          scene.meshes.where((m) => m.visible && m.material.opacity == 1),
+          isNotEmpty,
         );
-        expect(scene.meshes.where((m) => m.visible), isNotEmpty);
+        expect(
+          scene.meshes.where((m) => m.visible && m.material.opacity == .15),
+          isNotEmpty,
+        );
         expect(
           scene.meshes
-              .where((m) => m.visible)
-              .every((m) => m.material.opacity == 1),
+              .where((m) => m.material.opacity < 1)
+              .every((m) => !m.castsShadow),
           true,
         );
         expect(camera.position, eye);

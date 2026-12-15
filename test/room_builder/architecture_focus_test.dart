@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'package:flatmates/room_builder/controller.dart';
+import 'package:flatmates/room_builder/dev_tools.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/presentation.dart';
 import 'package:flatmates/rendering/scene_view.dart';
@@ -14,7 +15,7 @@ import 'wall_visibility_test.dart' show shakeCamera;
 import 'package:flatmates/room_builder/wall_visibility.dart';
 
 void main() {
-  for (final tool in ['pencil', 'scissors']) {
+  for (final tool in ['scissors']) {
     testWidgets(
       '$tool previews hovered architecture, isolates it and restores the scene',
       (tester) async {
@@ -85,6 +86,9 @@ void main() {
         final before = world.encode();
         final meshIds = scene.meshes.map((m) => m.id).toSet();
         final visibility = {for (final m in scene.meshes) m.id: m.visible};
+        final opacities = {
+          for (final m in scene.meshes) m.id: m.material.opacity,
+        };
         await tester.tapAt(at(wall));
         await tester.pump(const Duration(milliseconds: 60));
         await tester.tapAt(at(wall));
@@ -93,20 +97,76 @@ void main() {
         expect((state.focus as RoomSurface).key, wall.key);
         expect((state.focus as RoomSurface).owner, wall.owner);
         expect(scene.meshes.where((m) => m.visible), isNotEmpty);
-        expect(
-          scene.meshes.where((m) => !m.visible).every((m) => !m.castsShadow),
-          true,
+        void checkBackground(double opacity, double saturation) {
+          for (final mesh in scene.meshes) {
+            final key = mesh.id.startsWith('${wall.owner}/${wall.key}/');
+            expect(
+              mesh.material.opacity,
+              closeTo(key ? 1 : opacities[mesh.id]! * opacity, 1e-9),
+            );
+            expect(mesh.colorSaturation, key ? 1 : saturation);
+            if (!key) expect(mesh.castsShadow, false);
+          }
+          // Click-through is independent of the visual opacity, even at 100%.
+          expect(state.visible, {'${wall.owner}/${wall.key}'});
+        }
+
+        expect(world.focusBackgroundOpacity.value, .15);
+        expect(world.focusBackgroundSaturation.value, 1);
+        checkBackground(.15, 1);
+        await tester.tap(find.text('devtools'));
+        await tester.pumpAndSettle();
+        final opacitySlider = find.byKey(const Key('focus-background-opacity'));
+        final saturationSlider = find.byKey(
+          const Key('focus-background-saturation'),
         );
-        expect(
-          scene.meshes
-              .where((m) => m.visible)
-              .every(
-                (m) =>
-                    m.id.startsWith('${wall.owner}/${wall.key}/') &&
-                    m.material.opacity == 1,
-              ),
-          true,
+        final scrollable = find
+            .descendant(
+              of: find
+                  .descendant(
+                    of: find.byType(RoomBuilderDevTools),
+                    matching: find.byType(ListView),
+                  )
+                  .first,
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(
+          opacitySlider,
+          120,
+          scrollable: find
+              .descendant(
+                of: find
+                    .descendant(
+                      of: find.byType(RoomBuilderDevTools),
+                      matching: find.byType(ListView),
+                    )
+                    .first,
+                matching: find.byType(Scrollable),
+              )
+              .first,
         );
+        for (final value in [0.0, .35, 1.0, .15]) {
+          await tester.scrollUntilVisible(
+            opacitySlider,
+            -80,
+            scrollable: scrollable,
+          );
+          await tester.pumpAndSettle();
+          tester.widget<Slider>(opacitySlider).onChanged!(value);
+          await tester.pumpAndSettle();
+          await tester.scrollUntilVisible(
+            saturationSlider,
+            80,
+            scrollable: scrollable,
+          );
+          await tester.pumpAndSettle();
+          tester.widget<Slider>(saturationSlider).onChanged!(value);
+          await tester.pumpAndSettle();
+          checkBackground(value, value);
+        }
+        await tester.tap(find.byTooltip('Close devtools'));
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('room-graph-overlay')), findsNothing);
         expect(ink().focus?.key, wall.key);
         // Hovering other geometry cannot move the pinned dots.
@@ -121,6 +181,15 @@ void main() {
         expect(scene.meshes.map((m) => m.id).toSet(), meshIds);
         expect({for (final m in scene.meshes) m.id: m.visible}, visibility);
         expect(world.encode(), before);
+        expect({
+          for (final m in scene.meshes) m.id: m.material.opacity,
+        }, opacities);
+        expect(
+          scene.meshes.every(
+            (m) => m.colorSaturation == 1 && m.appearanceFilter == null,
+          ),
+          true,
+        );
         // Near-camera fade is bypassed only for these tools, not disabled in settings.
         navigation.restorePose(
           lookAt: wall.frame.point(wall.frame.region.bounds.center),

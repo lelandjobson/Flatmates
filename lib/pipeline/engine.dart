@@ -67,7 +67,9 @@ List<String> validateGraph(PipelineDefinition definition) {
   final errors = <String>[];
   final ids = <String>{};
   final positions = <Cell>{};
-  if (definition.cells.isEmpty) errors.add('The board has no cells.');
+  if (definition.cells.isEmpty) {
+    errors.add('The board has no cells.');
+  }
   for (final n in definition.nodes) {
     if (!ids.add(n.id) || n.id.isEmpty) {
       errors.add('Module ids must be unique and nonempty.');
@@ -175,7 +177,7 @@ PipelineEvaluation evaluatePipeline(PipelineDefinition d) {
       }
     }
     evaluated.pieces = [...evaluated.inputs];
-    if (node.kind == ModuleKind.paper) {
+    if (node.createsPaper) {
       result.cost += node.width * node.height;
       evaluated.pieces.add(
         PipelinePaper(
@@ -260,7 +262,7 @@ PipelineEvaluation evaluatePipeline(PipelineDefinition d) {
             .add(available[entry.key]!);
       }
     }
-    if (node.kind == ModuleKind.craft) {
+    if (node.assemblesCraft) {
       final blueprint = blueprintById(node.blueprintId);
       if (blueprint == null) {
         evaluated.errors.add('Choose an available blueprint.');
@@ -339,7 +341,8 @@ List<PipelinePaper> applyCommand(
   }
   if ((command.kind == CommandKind.fold ||
           command.kind == CommandKind.unfold) &&
-      kind != ModuleKind.fold) {
+      kind != ModuleKind.fold &&
+      kind != ModuleKind.unfold) {
     throw const FormatException('Folding is available only in Fold modules.');
   }
   final output = <PipelinePaper>[];

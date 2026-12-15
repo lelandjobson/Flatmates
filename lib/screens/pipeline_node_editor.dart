@@ -14,6 +14,7 @@ import '../pipeline/engine.dart';
 import '../pipeline/geometry.dart';
 import '../pipeline/grid.dart';
 import '../pipeline/model.dart';
+import '../pipeline/limits.dart';
 import '../pipeline/painter.dart';
 import '../pipeline/routing_view.dart';
 import '../pipeline/timing.dart';
@@ -28,8 +29,10 @@ class PipelineNodeEditor extends StatefulWidget {
     required this.nodeId,
     this.embedded = false,
     this.onChanged,
+    this.friendSkill,
   });
   final PipelineDefinition definition;
+  final int? friendSkill;
   final String nodeId;
 
   /// Compact, fixed-blueprint workspace for the room-builder overlay.
@@ -122,16 +125,29 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
     super.dispose();
   }
 
-  void _edit(void Function() action) {
+  bool _edit(void Function() action) {
+    final before = _definition.clone();
+    action();
+    final issue = widget.friendSkill == null
+        ? null
+        : friendPipelineIssue(_definition, widget.friendSkill!);
+    if (issue != null) {
+      _definition = before;
+      _message(issue);
+      return false;
+    }
     setState(() {
-      _undo.add(_definition.clone());
+      _undo.add(before);
       _redo.clear();
-      action();
       _evaluation = evaluatePipeline(_definition);
       _selected.removeWhere((id) => !_result.pieces.any((p) => p.id == id));
     });
     widget.onChanged?.call(_definition.clone());
+    return true;
   }
+
+  bool _allows(CommandKind command) =>
+      widget.friendSkill == null || moduleAllows(_node.kind, command);
 
   void _history(bool redo) {
     final source = redo ? _redo : _undo;
@@ -241,7 +257,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
   void _fitPaper() {
     final bounds = pipelineSceneBounds(
       _result.pieces,
-      _node.kind == ModuleKind.craft ? blueprintById(_node.blueprintId) : null,
+      _node.assemblesCraft ? blueprintById(_node.blueprintId) : null,
     );
     _center = bounds.center;
     _pan = Offset.zero;
@@ -277,13 +293,11 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
 
   PipelinePaperPainter _painter() => PipelinePaperPainter(
     papers: _papers,
-    blueprint: _node.kind == ModuleKind.craft
-        ? blueprintById(_node.blueprintId)
-        : null,
+    blueprint: _node.assemblesCraft ? blueprintById(_node.blueprintId) : null,
     selected: _selected,
-    assignments: _node.outputs,
+    assignments: _node.outputs.map((k, v) => MapEntry(k, _displayPort(v))),
     assembly: _node.assembly,
-    inputs: _result.origins,
+    inputs: _result.origins.map((k, v) => MapEntry(k, _displayPort(v))),
     zoom: _zoom,
     center: _center,
     pan: _pan,
@@ -298,10 +312,11 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
       .firstOrNull;
 
   void _command(PipelineCommand command) {
+    if (!_allows(command.kind)) return;
     try {
       final before = _result.pieces;
       final after = applyCommand(before, command, _node.kind);
-      _edit(() {
+      final accepted = _edit(() {
         _node.commands.add(command);
         // Routing applies to final pieces. A split requires explicit assignment
         // of its children; do not guess which child should inherit an output.
@@ -309,7 +324,9 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
         _node.outputs.removeWhere((id, _) => !surviving.contains(id));
         _node.assembly.removeWhere((id) => !surviving.contains(id));
       });
-      if (command.kind == CommandKind.cut || command.kind == CommandKind.fold) {
+      if (accepted &&
+          (command.kind == CommandKind.cut ||
+              command.kind == CommandKind.fold)) {
         setState(() => _animationStroke = command.points.take(2).toList());
         _animation.forward(from: 0);
       }
@@ -400,6 +417,9 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
     );
   }
 
+  List<Port> get _ports => Port.values;
+
+  Port _displayPort(Port p) => _ports.where((v) => v == p).firstOrNull ?? p;
   bool _isInput(Port port) =>
       _definition.links.any((l) => l.to == _node.id && l.port.opposite == port);
   bool _usedPort(Port port) =>
@@ -407,7 +427,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
       _definition.links.any((l) => l.from == _node.id && l.port == port);
   Port? _pipAt(Offset local, Size size) {
     if (widget.embedded) return null;
-    for (final port in Port.values) {
+    for (final port in _ports) {
       if ((_routing || _usedPort(port)) &&
           (local - pipelinePipPosition(port, size)).distance <= 24) {
         return port;
@@ -467,7 +487,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
           ? 'Tap the side of the crease to fold over.'
           : 'Drag a crease across paper, then tap the flap side.';
     }
-    return _node.kind == ModuleKind.craft
+    return _node.assemblesCraft
         ? 'Drag paper to move; tap for rotation. Drag empty space to measure, snapping to vertices and grid points. Pinch to pan and zoom.'
         : 'Drag paper to move; tap for rotation. Pinch to zoom, drag empty space to pan. Select paper and tap Link to route it. Paper settings are below.';
   }
@@ -584,6 +604,11 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
       ),
       content: Column(
         children: [
+          if (widget.friendSkill != null)
+            Text(
+              '${pipelineActions(_definition)}/${friendPipelineCells(widget.friendSkill!).length * 3} actions',
+              key: const Key('friend-action-count'),
+            ),
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -614,7 +639,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
                           fromPort: _routeFromPort,
                         ),
                       ),
-                    for (final port in Port.values)
+                    for (final port in _ports)
                       if (!widget.embedded && (_routing || _usedPort(port)))
                         Positioned.fromRect(
                           rect: Rect.fromCenter(
@@ -638,7 +663,9 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
               },
             ),
           ),
-          Row(
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.center,
             children: [
               PipelineScaleIndicator(
                 key: const Key('pipeline-grid-scale'),
@@ -646,8 +673,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
                   _viewportSize ?? const Size(360, 400),
                 ),
               ),
-              const Spacer(),
-              if (_node.kind == ModuleKind.paper)
+              if (_node.createsPaper)
                 IconButton(
                   tooltip: 'Paper settings',
                   onPressed: _paperSettings,
@@ -657,7 +683,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
                 _toolButton(_EditorTool.cut, Icons.content_cut, 'Scissors'),
               if (_node.kind == ModuleKind.fold)
                 _toolButton(_EditorTool.fold, Icons.flip, 'Fold'),
-              if (_node.kind == ModuleKind.craft) ...[
+              if (_node.assemblesCraft) ...[
                 if (!widget.embedded)
                   IconButton(
                     tooltip: 'Blueprint',
@@ -855,14 +881,17 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
                   }),
                   icon: const Icon(Icons.link_off),
                 ),
-              if (!_routing)
+              if (!_routing && _allows(CommandKind.rotate))
                 IconButton(
                   tooltip: 'Rotate',
                   color: _rotating ? kPapercutGreen : null,
                   onPressed: () => setState(() => _rotating = !_rotating),
                   icon: const Icon(Icons.rotate_right),
                 ),
-              if (_node.kind == ModuleKind.fold && !_routing)
+              if ((_node.kind == ModuleKind.fold ||
+                      _node.kind == ModuleKind.unfold) &&
+                  !_routing &&
+                  _allows(CommandKind.unfold))
                 IconButton(
                   tooltip: 'Unfold',
                   onPressed: () => _command(
@@ -1038,7 +1067,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
               _tool == _EditorTool.measure ||
               (_tool == _EditorTool.select &&
                   hit == null &&
-                  _node.kind == ModuleKind.craft);
+                  _node.assemblesCraft);
           _drawing =
               _tool == _EditorTool.cut ||
               (_tool == _EditorTool.fold && _stroke.length != 2);
@@ -1056,7 +1085,7 @@ class _PipelineNodeEditorState extends State<PipelineNodeEditor>
                 ..clear()
                 ..add(hit.id);
             }
-            _moving = true;
+            _moving = _allows(CommandKind.move);
           }
         });
       },

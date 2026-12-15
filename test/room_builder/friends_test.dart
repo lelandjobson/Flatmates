@@ -250,8 +250,16 @@ void main() {
         w.assignFriend('friend-2', w.roomGraph.roomOfVolume[home]!),
         isNull,
       );
-      // Building can cancel a destination. A new phase chooses a fresh stay.
+      // Explicit schedules supply the destination; simulation still owns motion.
       w.advancePhase();
+      expect(
+        w.setActivityLocation(
+          'friend-1',
+          w.phase,
+          ActivityLocation(home, const Offset(.3, 1.1)),
+        ),
+        isNull,
+      );
       final sim = RoomFriendSimulation();
       addTearDown(sim.dispose);
       sim.sync(w);
@@ -291,7 +299,7 @@ void main() {
     expect(restored.stock, w.stock);
     expect(restored.friends.length, 2);
     expect(restored.friends['friend-1']!.collected, true);
-    expect(restored.toJson()['version'], 4);
+    expect(restored.toJson()['version'], 6);
   });
   test('collected friends remain assignable when there is no free floor', () {
     final w = RoomBuilderController(roomSide: .2);
@@ -345,7 +353,7 @@ void main() {
       expect(properties.selection.selected?.kind, SelectionKind.friend);
       expect(old.camera.orthographicScale, scale);
       expect(
-        find.byKey(const Key('selection-filter')).hitTestable(),
+        find.byKey(const Key('schedule-morning')).hitTestable(),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);

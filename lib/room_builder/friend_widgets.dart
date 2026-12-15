@@ -7,6 +7,7 @@ import 'friends.dart';
 import 'friend_simulation.dart';
 import 'selection.dart';
 import 'tool_filters.dart';
+import 'friend_work_widgets.dart';
 
 class RoomDayControls extends StatelessWidget {
   const RoomDayControls({
@@ -47,15 +48,19 @@ class RoomProperties extends StatelessWidget {
     required this.world,
     required this.selection,
     required this.onRoster,
+    this.onLocation,
+    this.onPipeline,
   });
   final RoomBuilderController world;
   final RoomSelection selection;
   final VoidCallback onRoster;
+  final void Function(RoomFriend, DayPhase)? onLocation;
+  final ValueChanged<RoomFriend>? onPipeline;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([world, selection]),
     builder: (context, _) {
-      final target = selection.selected;
+      final target = selection.selected ?? selection.hovered;
       final f = target?.kind == SelectionKind.friend
           ? world.friends[target!.id]
           : null;
@@ -67,10 +72,6 @@ class RoomProperties extends StatelessWidget {
           : world.friendRoom(f);
       final room = world.roomGraph.rooms[roomId];
       final title = selection.title(world, target);
-      final nodeId = f == null
-          ? (e?.item.isRoom == true ? roomId : target?.id)
-          : null;
-      final node = world.activityNodes.where((n) => n.id == nodeId).firstOrNull;
       final details = f != null
           ? (!f.collected
                 ? 'Undiscovered'
@@ -85,6 +86,63 @@ class RoomProperties extends StatelessWidget {
           : e != null
           ? '${e.object.region.bounds.width.toStringAsFixed(2)} × ${e.object.region.bounds.height.toStringAsFixed(2)} u'
           : '';
+      if (f?.collected == true && selection.assigning == null) {
+        return SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${f!.emoji} ${f.displayName}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (selection.selected != null)
+                    IconButton(
+                      key: const Key('assign-friend'),
+                      tooltip: 'Assign home',
+                      icon: const Icon(Icons.home_outlined),
+                      onPressed: () => selection.assign((
+                        kind: SelectionKind.friend,
+                        id: f.id,
+                      )),
+                      constraints: const BoxConstraints.tightFor(
+                        width: 36,
+                        height: 32,
+                      ),
+                      padding: EdgeInsets.zero,
+                    ),
+                  if (selection.selected != null)
+                    IconButton(
+                      key: const Key('clear-selection'),
+                      tooltip: 'Stop following',
+                      onPressed: () => selection.select(null),
+                      icon: const Icon(Icons.close),
+                      constraints: const BoxConstraints.tightFor(
+                        width: 36,
+                        height: 32,
+                      ),
+                      padding: EdgeInsets.zero,
+                    ),
+                ],
+              ),
+              Text(
+                'Skill ${f.skillLevel} · ${f.moduleCapacity} modules · ${f.actionBudget} actions',
+                style: const TextStyle(fontSize: 11),
+              ),
+              FriendScheduleCards(
+                world: world,
+                friend: f,
+                onLocation: (phase) => onLocation?.call(f, phase),
+                onPipeline: () => onPipeline?.call(f),
+              ),
+            ],
+          ),
+        );
+      }
       return SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -160,24 +218,9 @@ class RoomProperties extends StatelessWidget {
             if (f?.collected == true) ...[
               Text(world.activityLabel(f!)),
               Text(
-                'Level ${f.growthLevel} · ${f.experience} XP · ${f.happiness} happiness',
+                'Level ${f.skillLevel} · ${f.experience} XP · ${f.happiness} happiness',
               ),
             ],
-            if (node != null && selection.assigning == null)
-              TextButton.icon(
-                key: const Key('encourage-node'),
-                onPressed: () => world.encourageNode(
-                  world.encouragedNode == node.id ? null : node.id,
-                ),
-                icon: Icon(
-                  world.encouragedNode == node.id
-                      ? Icons.favorite
-                      : Icons.favorite_border,
-                ),
-                label: Text(
-                  world.encouragedNode == node.id ? 'Encouraged' : 'Encourage',
-                ),
-              ),
           ],
         ),
       );
@@ -317,7 +360,7 @@ class RoomFriendOverlay extends StatelessWidget {
             Positioned.fromRect(
               rect: box(),
               child: Tooltip(
-                message: f.template.name,
+                message: f.displayName,
                 child: Material(
                   color: const Color(0xee38454b),
                   borderRadius: BorderRadius.circular(14),
@@ -327,7 +370,7 @@ class RoomFriendOverlay extends StatelessWidget {
                     borderRadius: BorderRadius.circular(14),
                     child: Center(
                       child: Text(
-                        f.emoji,
+                        f.displayIcon,
                         style: const TextStyle(fontSize: 23),
                       ),
                     ),
@@ -336,7 +379,8 @@ class RoomFriendOverlay extends StatelessWidget {
               ),
             ),
           );
-        } else if (actor.thought.showFeelingCard ||
+        } else if (!f.collected ||
+            actor.thought.showFeelingCard ||
             selection.selected == (kind: SelectionKind.friend, id: f.id)) {
           final target = (kind: SelectionKind.friend, id: f.id);
           final bounds =
@@ -370,12 +414,31 @@ class RoomFriendOverlay extends StatelessWidget {
                         borderRadius: BorderRadius.circular(9),
                       ),
                       child: Text(
-                        actor.thought.feeling?.icon ?? '☺',
-                        style: const TextStyle(fontSize: 23),
+                        f.collected ? actor.thought.feeling?.icon ?? '☺' : '?',
+                        key: ValueKey('friend-thought-${f.id}'),
+                        style: TextStyle(
+                          fontSize: 23,
+                          color: f.collected ? null : const Color(0xff50565c),
+                          fontWeight: f.collected ? null : FontWeight.bold,
+                        ),
                       ),
                     ),
                     CustomPaint(size: const Size(10, 7), painter: _Caret()),
                   ],
+                ),
+              ),
+            ),
+          );
+        }
+        final progress = actor.revealProgress;
+        if (projection.onScreen && progress != null) {
+          children.add(
+            Positioned.fromRect(
+              rect: Rect.fromCenter(center: screen, width: 120, height: 120),
+              child: IgnorePointer(
+                child: CustomPaint(
+                  key: ValueKey('friend-pop-${f.id}'),
+                  painter: FriendPopPainter(progress, f.template.color),
                 ),
               ),
             ),
@@ -432,6 +495,39 @@ class RoomFriendOverlay extends StatelessWidget {
       return Stack(clipBehavior: Clip.hardEdge, children: children);
     },
   );
+}
+
+/// A short expanding ring and radial flecks, shared by both scene backends.
+class FriendPopPainter extends CustomPainter {
+  const FriendPopPainter(this.progress, this.color);
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = (progress / .7).clamp(0.0, 1.0);
+    if (t >= 1) return;
+    final center = size.center(Offset.zero);
+    final radius = 12 + 38 * Curves.easeOut.transform(t);
+    final paint = Paint()
+      ..color = Color.lerp(color, Colors.white, .6)!.withValues(alpha: 1 - t)
+      ..strokeWidth = 2 * (1 - t) + .5
+      ..style = PaintingStyle.stroke;
+    canvas.drawCircle(center, radius, paint);
+    for (var i = 0; i < 8; i++) {
+      final angle = i * math.pi / 4;
+      final direction = Offset(math.cos(angle), math.sin(angle));
+      canvas.drawLine(
+        center + direction * (radius + 4),
+        center + direction * (radius + 4 + 8 * (1 - t)),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(FriendPopPainter oldDelegate) =>
+      progress != oldDelegate.progress || color != oldDelegate.color;
 }
 
 class _Caret extends CustomPainter {
