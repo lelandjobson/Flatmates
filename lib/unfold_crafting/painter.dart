@@ -10,7 +10,7 @@ import 'model.dart';
 import 'session.dart';
 import 'settings.dart';
 
-const unfoldBackground = Color(0xff202323);
+const unfoldBackground = Color(0xff202638);
 const unfoldAccent = Color(0xffecc58b);
 const unfoldPaper = Color(0xffa9c9be);
 const unfoldHover = Color(0xffefa55d);
@@ -103,10 +103,19 @@ class ModelCamera {
     SourceFace face,
     Vector3 target,
   ) {
+    return pointsFitZoom(model, size, face.vertices, target);
+  }
+
+  double pointsFitZoom(
+    UnfoldModel model,
+    Size size,
+    Iterable<Vector3> vertices,
+    Vector3 target,
+  ) {
     if (size.isEmpty) return zoom;
     final tanY = 12 / lens, tanX = tanY * size.width / size.height;
     var distance = .1;
-    for (final vertex in face.vertices) {
+    for (final vertex in vertices) {
       final p = vertex - target, z = (vertex - target).dot(eye);
       distance = math.max(
         distance,
@@ -177,7 +186,7 @@ class ModelCamera {
       session,
       size,
       size.center(Offset.zero),
-      candidates: session.graph.neighbors[current]!.keys.toSet(),
+      candidates: session.candidateFaces,
     );
   }
 
@@ -392,6 +401,10 @@ class SheetPainter extends CustomPainter {
     this.stockBounds,
     this.positionOffsets = const {},
     this.scissors = false,
+    this.showPlaced = true,
+    this.pieceOpacities = const {},
+    this.previewOpacity = 1,
+    this.previewCursor,
   });
   final UnfoldSession session;
   final SheetCamera camera;
@@ -403,10 +416,14 @@ class SheetPainter extends CustomPainter {
   final Map<int, Rect>? stockBounds;
   final Map<int, Offset> positionOffsets;
   final bool scissors;
+  final bool showPlaced;
+  final Map<int, double> pieceOpacities;
+  final double previewOpacity;
+  final String? previewCursor;
 
   List<PaperPiece> get displayPieces => [
     for (final piece in [
-      for (final p in session.pieces)
+      for (final p in showPlaced ? session.pieces : <PaperPiece>[])
         p.copyWith(
           position: p.position + (positionOffsets[p.id] ?? Offset.zero),
         ),
@@ -437,7 +454,11 @@ class SheetPainter extends CustomPainter {
         camera.scale *
         sheetGridSpacing(camera.scale, session.settings.gridSpacing);
     final origin = screen(Offset.zero);
-    for (double x = origin.dx % spacing; x < size.width; x += spacing) {
+    for (
+      double x = origin.dx % spacing;
+      showPlaced && x < size.width;
+      x += spacing
+    ) {
       for (double y = origin.dy % spacing; y < size.height; y += spacing) {
         canvas.drawCircle(
           Offset(x, y),
@@ -452,6 +473,14 @@ class SheetPainter extends CustomPainter {
     final pieces = displayPieces;
     final stocks = paperStocks(pieces);
     for (final stock in stocks) {
+      final opacity = stock.pieces.fold(
+        0.0,
+        (a, p) => math.max(a, pieceOpacities[p.id] ?? 1),
+      );
+      canvas.saveLayer(
+        null,
+        Paint()..color = Colors.white.withValues(alpha: opacity),
+      );
       final b = stockBounds?[stock.count] ?? stock.bounds;
       final invalid = stock.pieces.fold(
         0.0,
@@ -481,8 +510,16 @@ class SheetPainter extends CustomPainter {
           stockColor.withValues(alpha: .5),
         );
       }
+      canvas.restore();
     }
     for (final piece in pieces) {
+      canvas.saveLayer(
+        null,
+        Paint()
+          ..color = Colors.white.withValues(
+            alpha: pieceOpacities[piece.id] ?? 1,
+          ),
+      );
       final selected = piece.id == session.selectedPiece;
       final color = Color.lerp(
         selected ? unfoldAccent : paperStockColor(piece.count),
@@ -498,6 +535,7 @@ class SheetPainter extends CustomPainter {
         );
       }
       if (piece.layers.first.faces.every((f) => hidden.contains(f.id))) {
+        canvas.restore();
         continue;
       }
       for (final cut in mergeCuts(piece.cuts)) {
@@ -539,6 +577,7 @@ class SheetPainter extends CustomPainter {
           fontSize: 14,
         );
       }
+      canvas.restore();
     }
     // Shared cuts are counted only within the same stock layer count.
     for (final stock in stocks) {
@@ -560,14 +599,20 @@ class SheetPainter extends CustomPainter {
                   screen(a.a + u * lo),
                   screen(a.a + u * hi),
                   Paint()
-                    ..color = Color.lerp(
-                      const Color(0xffb7e4be),
-                      unfoldInvalid,
-                      math.max(
-                        invalidAmounts[singles[i].id] ?? 0,
-                        invalidAmounts[singles[j].id] ?? 0,
-                      ),
-                    )!
+                    ..color =
+                        Color.lerp(
+                          const Color(0xffb7e4be),
+                          unfoldInvalid,
+                          math.max(
+                            invalidAmounts[singles[i].id] ?? 0,
+                            invalidAmounts[singles[j].id] ?? 0,
+                          ),
+                        )!.withValues(
+                          alpha: math.min(
+                            pieceOpacities[singles[i].id] ?? 1,
+                            pieceOpacities[singles[j].id] ?? 1,
+                          ),
+                        )
                     ..strokeWidth = 3,
                 );
               }
@@ -576,16 +621,18 @@ class SheetPainter extends CustomPainter {
         }
       }
     }
+    canvas.saveLayer(
+      null,
+      Paint()..color = Colors.white.withValues(alpha: previewOpacity),
+    );
+    final cursor = previewCursor ?? session.cursorFace;
     for (final piece in previews) {
       for (final face in piece.layers.first.faces) {
         canvas.drawPath(
           ringPath(face.ring.map(piece.transform).map(screen).toList()),
           Paint()
-            ..color =
-                (face.id == session.cursorFace ? Colors.white : unfoldSelected)
-                    .withValues(
-                      alpha: face.id == session.cursorFace ? .6 : .48,
-                    ),
+            ..color = (face.id == cursor ? Colors.white : unfoldSelected)
+                .withValues(alpha: face.id == cursor ? .6 : .48),
         );
       }
       for (final cut in mergeCuts(piece.cuts)) {
@@ -601,7 +648,7 @@ class SheetPainter extends CustomPainter {
     // Cursor ink is drawn last, including shared hinges, and never follows hover.
     for (final piece in previews) {
       for (final face in piece.layers.first.faces.where(
-        (f) => f.id == session.cursorFace,
+        (f) => f.id == cursor,
       )) {
         canvas.drawPath(
           ringPath(face.ring.map(piece.transform).map(screen).toList()),
@@ -613,6 +660,7 @@ class SheetPainter extends CustomPainter {
         );
       }
     }
+    canvas.restore();
     if (stack != null && session.selection != null) {
       final moving = session.selection!.copyWith(position: stack!.position);
       for (final s in moving.cuts) {

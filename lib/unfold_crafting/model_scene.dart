@@ -231,48 +231,51 @@ class UnfoldModelScene {
         (ghostDistances == null ||
             (ghostDistances[face.id] ?? session.settings.focusRange) <
                 session.settings.focusRange);
-    final ghostKeys = {
-      if (!showComplete)
-        for (final face in model.faces.where(ghostVisible))
-          for (final p in face.vertices) _vertexKey(p),
-    };
+    final ghostAmounts = <String, double>{}, edgeAmounts = <String, double>{};
+    if (!showComplete) {
+      for (final face in model.faces.where(ghostVisible)) {
+        final opacity = opacities[face.id] ?? 1;
+        for (var i = 0; i < face.vertices.length; i++) {
+          final vertex = _vertexKey(face.vertices[i]);
+          final edge = _edgeKey(
+            face.vertices[i],
+            face.vertices[(i + 1) % face.vertices.length],
+          );
+          if (opacity > (ghostAmounts[vertex] ?? 0)) {
+            ghostAmounts[vertex] = opacity;
+          }
+          if (opacity > (edgeAmounts[edge] ?? 0)) edgeAmounts[edge] = opacity;
+        }
+      }
+    }
     final settings = session.settings;
     final radius = settings.ghostVertexSize / 2 / camera.scale(model, size);
     for (final entry in ghosts.entries) {
       entry.value
         ..visible =
-            ghostKeys.contains(entry.key) &&
+            ghostAmounts.containsKey(entry.key) &&
             settings.ghostVertices &&
             settings.ghostOpacity > 0
         ..scale.setValues(radius, radius, radius)
         ..material = MaterialModel(
           color: ghostToneColor(settings.ghostVertexTone),
-          opacity: settings.ghostOpacity,
+          opacity: settings.ghostOpacity * (ghostAmounts[entry.key] ?? 0),
           strokeEdges: false,
         );
     }
-    final edgeKeys = {
-      if (!showComplete)
-        for (final face in model.faces.where(ghostVisible))
-          for (var i = 0; i < face.vertices.length; i++)
-            _edgeKey(
-              face.vertices[i],
-              face.vertices[(i + 1) % face.vertices.length],
-            ),
-    };
     for (final entry in ghostEdges.entries) {
       entry.value
         ..visible =
             settings.ghostEdges &&
             settings.ghostEdgeOpacity > 0 &&
-            edgeKeys.contains(entry.key)
+            edgeAmounts.containsKey(entry.key)
         ..geometry = (settings.ghostEdgeStyle == GhostEdgeStyle.solid
             ? _solidEdges
             : _dashedEdges)[entry.key]!
         ..gpuLineWidth = settings.ghostEdgeWidth / camera.scale(model, size)
         ..material = MaterialModel(
           color: ghostToneColor(settings.ghostEdgeTone),
-          opacity: settings.ghostEdgeOpacity,
+          opacity: settings.ghostEdgeOpacity * (edgeAmounts[entry.key] ?? 0),
           doubleSided: true,
           strokeEdges: false,
         );

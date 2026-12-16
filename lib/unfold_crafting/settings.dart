@@ -20,6 +20,10 @@ class UnfoldSettings {
   double gridSpacing = .5;
   double snapPixels = 10;
   int animationMs = 700;
+  int isolatedPauseMs = 600;
+  int isolatedDelayMs = 180;
+  bool currentOnlyPreview = true;
+  bool volumetricCombos = false;
   bool breakawayUnfold = false;
   bool breakawayPush = false;
   double ghostOpacity = .38;
@@ -47,6 +51,10 @@ class UnfoldSettings {
     'gridSpacing': gridSpacing,
     'snapPixels': snapPixels,
     'animationMs': animationMs,
+    'isolatedPauseMs': isolatedPauseMs,
+    'isolatedDelayMs': isolatedDelayMs,
+    'volumetricCombos': volumetricCombos,
+    'backgroundPreview': currentOnlyPreview ? 'current_only' : 'all',
     'breakawayUnfold': breakawayUnfold,
     'breakawayPush': breakawayPush,
     'ghostOpacity': ghostOpacity,
@@ -87,6 +95,10 @@ class UnfoldSettings {
     gridSpacing = number('gridSpacing', .5, .25, 4);
     snapPixels = number('snapPixels', 10, 4, 32);
     animationMs = number('animationMs', 700, 0, 1500).round();
+    isolatedPauseMs = number('isolatedPauseMs', 600, 0, 3000).round();
+    isolatedDelayMs = number('isolatedDelayMs', 180, 0, 1500).round();
+    currentOnlyPreview = data['backgroundPreview'] != 'all';
+    volumetricCombos = data['volumetricCombos'] == true;
     breakawayUnfold = data['breakawayUnfold'] == true;
     breakawayPush = data['breakawayPush'] == true;
     ghostOpacity = number('ghostOpacity', .38, 0, 1);

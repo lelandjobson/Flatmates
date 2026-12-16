@@ -10,6 +10,7 @@ import 'model.dart';
 import 'net.dart';
 import 'settings.dart';
 import 'snapping.dart';
+import 'volumes.dart';
 
 class StackCandidate {
   const StackCandidate(this.target, this.position);
@@ -48,10 +49,11 @@ class UnfoldSession extends ChangeNotifier {
   String? get cursorFace => currentFace ?? lastAddedFace;
   final selectionParents = <String, String>{};
   bool visitFace(String id) {
-    if (!model.byId.containsKey(id) || unloaded.contains(id)) return false;
+    if (!model.byId.containsKey(id) || unloaded.contains(id)) {
+      return false;
+    }
     final current = currentFace;
     if (current != null &&
-        id != current &&
         !selectedFaces.contains(id) &&
         !graph.neighbors[current]!.containsKey(id)) {
       return false;
@@ -76,15 +78,127 @@ class UnfoldSession extends ChangeNotifier {
     return true;
   }
 
+  /// New faces determine whether the walk has reached a dead end.
+  Set<String> get unselectedAdjacentFaces {
+    final current = currentFace;
+    if (current == null) return {};
+    final removed = unloaded;
+    return {
+      for (final id in graph.neighbors[current]!.keys)
+        if (!removed.contains(id) && !selectedFaces.contains(id)) id,
+    };
+  }
+
+  /// Adjacent selected faces remain navigable without consuming another slot.
+  Set<String> get candidateFaces {
+    final current = currentFace;
+    if (current == null) return {};
+    final removed = unloaded;
+    return {
+      for (final id in graph.neighbors[current]!.keys)
+        if (!removed.contains(id) &&
+            (selectedFaces.contains(id) ||
+                selectedFaces.length < settings.maxFaces))
+          id,
+    };
+  }
+
+  bool get shouldAutoUnload =>
+      currentFace != null &&
+      (selectedFaces.length >= settings.maxFaces ||
+          unselectedAdjacentFaces.isEmpty);
+
+  List<String> get isolatedFaces {
+    final removed = unloaded;
+    return [
+      for (final face in model.faces)
+        if (!removed.contains(face.id) &&
+            !selectedFaces.contains(face.id) &&
+            graph.neighbors[face.id]!.keys.every(removed.contains))
+          face.id,
+    ];
+  }
+
+  late final List<CraftVolume> volumes = closedVolumes(model.faces);
+
+  List<Set<String>> matchingVolumes(Iterable<String> selection) =>
+      volumeMatches(selection).map((match) => match.targetIds).toList();
+
+  List<VolumeMatch> volumeMatches(Iterable<String> selection) {
+    if (!settings.volumetricCombos) return [];
+    final ids = selection.toSet(), removed = unloaded;
+    final sources = closedVolumes([
+      for (final id in ids)
+        if (model.byId.containsKey(id) && !removed.contains(id))
+          model.byId[id]!,
+    ]);
+    final matches = <VolumeMatch>[];
+    for (final volume in volumes) {
+      if (volume.ids.any((id) => ids.contains(id) || removed.contains(id))) {
+        continue;
+      }
+      for (final source in sources) {
+        final match = source.match(volume);
+        if (match != null) {
+          matches.add(match);
+          break;
+        }
+      }
+    }
+    return matches;
+  }
+
+  /// Automatic departures do not select faces or move the selection cursor.
+  List<PaperPiece> unloadFaces(Set<String> ids, {List<UnfoldPattern>? layout}) {
+    final removed = unloaded;
+    if (ids.isEmpty ||
+        ids.any(
+          (id) =>
+              !model.byId.containsKey(id) ||
+              removed.contains(id) ||
+              selectedFaces.contains(id),
+        )) {
+      return [];
+    }
+    if (layout != null) {
+      final faces = layout.expand((p) => p.faces).map((f) => f.id).toList();
+      if (faces.length != ids.length || !setEquals(faces.toSet(), ids)) {
+        return [];
+      }
+    }
+    final added = previewPlacement(
+      layout ?? unfoldSelection([for (final id in ids) model.byId[id]!]),
+    );
+    if (added.isEmpty) return [];
+    _remember();
+    _pieces = [..._pieces, ...added];
+    _nextId += added.length;
+    selectedPiece = added.last.id;
+    _changed();
+    return added;
+  }
+
+  int get remainingFaces => model.faces.length - unloaded.length;
+
+  // Score the actual connected patterns, so return/undo/split cannot farm points.
+  static int patternPoints(UnfoldPattern pattern) =>
+      10 * pattern.faces.length * pattern.faces.length;
+  int get joinPoints => pieces.fold(
+    0,
+    (sum, piece) =>
+        sum +
+        piece.layers.fold(0, (value, layer) => value + patternPoints(layer)),
+  );
+  int get pendingPoints =>
+      preview().fold(0, (sum, p) => sum + patternPoints(p));
+
   /// Current furniture faces are convex, so vertex means lie on each face.
   List<SourceFace> get navigationFaces {
     final current = currentFace;
     if (current == null) return const [];
-    final removed = unloaded;
     return [
       model.byId[current]!,
-      for (final id in graph.neighbors[current]!.keys)
-        if (!removed.contains(id)) model.byId[id]!,
+      for (final id in candidateFaces) model.byId[id]!,
     ];
   }
 

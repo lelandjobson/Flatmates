@@ -13,7 +13,7 @@ import 'package:flatmates/unfold_crafting/store.dart';
 
 void main() {
   test(
-    'revisiting a selected nonadjacent face moves the cursor without changing fold ownership',
+    'revisiting selected faces moves the cursor without changing the fold walk',
     () {
       final s = UnfoldSession(UnfoldCraft.pillow);
       final first = s.model.faces.first.id;
@@ -43,6 +43,48 @@ void main() {
   );
 
   test(
+    'joined-pattern points reward groups and track split, return and undo',
+    () {
+      final s = UnfoldSession(UnfoldCraft.pillow);
+      s.visitFace(s.model.faces.first.id);
+      s.visitFace(s.unselectedAdjacentFaces.first);
+      s.visitFace(s.unselectedAdjacentFaces.first);
+      final patterns = s.preview();
+      expect(patterns.length, 1);
+      expect(s.pendingPoints, 90);
+      s.unload();
+      expect(s.joinPoints, 90);
+      s.split();
+      expect(s.joinPoints, 30);
+      s.undo();
+      expect(s.joinPoints, 90);
+      s.returnFaces(s.unloaded);
+      expect(s.joinPoints, 0);
+      s.undo();
+      expect(s.joinPoints, 90);
+    },
+  );
+
+  test(
+    'isolated facets exclude selected faces and track removed neighbors',
+    () {
+      final s = UnfoldSession(UnfoldCraft.pillow);
+      final remaining = s.model.faces.first.id;
+      s.selectFaces(
+        s.model.faces.map((f) => f.id).where((id) => id != remaining),
+      );
+      s.unload();
+      expect(s.remainingFaces, 1);
+      expect(s.isolatedFaces, [remaining]);
+      s.visitFace(remaining);
+      expect(s.candidateFaces, isEmpty);
+      expect(s.isolatedFaces, isEmpty);
+      s.unload();
+      expect(s.remainingFaces, 0);
+    },
+  );
+
+  test(
     'face walks preserve chosen seams, revisit branches, enforce cap and restore visibility',
     () {
       final s = UnfoldSession(UnfoldCraft.chair);
@@ -52,9 +94,7 @@ void main() {
       expect(s.visitFace(next), isTrue);
       expect(s.selectionParents[next], first);
       expect(s.visitFace(first), isTrue);
-      final branch = s.graph.neighbors[first]!.keys.firstWhere(
-        (id) => id != next,
-      );
+      final branch = s.unselectedAdjacentFaces.first;
       expect(s.visitFace(branch), isTrue);
       expect(s.selectedFaces.length, 3);
       expect(s.lastAddedFace, branch);
@@ -214,6 +254,10 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final settings = UnfoldSettings()
       ..maxFaces = 24
+      ..isolatedPauseMs = 1200
+      ..isolatedDelayMs = 300
+      ..currentOnlyPreview = false
+      ..volumetricCombos = true
       ..firstFaceZoom = 1.25
       ..invertOrbit = false
       ..invertPan = false
@@ -244,6 +288,7 @@ void main() {
     expect(loaded.ghostEdgeStyle, GhostEdgeStyle.solid);
     expect(loaded.breakawayUnfold, isFalse);
     expect(loaded.breakawayPush, isFalse);
+    expect(loaded.volumetricCombos, isFalse);
     expect(loaded.invertOrbit, isTrue);
     expect(loaded.invertPan, isTrue);
     expect(loaded.firstFaceZoom, .8);

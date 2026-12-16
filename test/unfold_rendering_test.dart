@@ -47,8 +47,9 @@ void main() {
       expect(c.targetNeighbor(s, size), isNull);
       s.visitFace(neighbor.id);
       s.visitFace(opposite.id);
-      s.visitFace(first.id);
-      expect(c.targetNeighbor(s, size), isNull);
+      expect(s.visitFace(first.id), isTrue);
+      expect(s.candidateFaces, contains(neighbor.id));
+      expect(s.unselectedAdjacentFaces, isNot(contains(neighbor.id)));
       aim(neighbor);
       expect(c.targetNeighbor(s, size), neighbor.id);
       s.unload();
@@ -235,7 +236,7 @@ void main() {
   );
 
   test(
-    'the white preview outline follows the current face on revisits; earlier faces are purple',
+    'the white preview outline follows revisits without adding another face',
     () {
       final s = UnfoldSession(UnfoldCraft.pillow), c = ModelCamera();
       final first = s.model.faces.first.id;
@@ -262,7 +263,7 @@ void main() {
       }
 
       for (final active in [second, first, second]) {
-        s.visitFace(active);
+        expect(s.visitFace(active), isTrue);
         final other = active == first ? second : first;
         scene.sync(s, c, const Size(400, 400));
         expect(scene.faces[active]!.material.color, Colors.white);

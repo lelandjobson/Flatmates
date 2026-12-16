@@ -253,15 +253,11 @@ void main() {
         view.scene.meshes.firstWhere((m) => m.id == neighbor.id).material.color,
         Colors.white,
       );
-      model.session.visitFace(firstTarget!);
+      expect(model.session.visitFace(firstTarget!), isTrue);
       await capture('chair-reticle-revisited');
       expect(
         view.scene.meshes.firstWhere((m) => m.id == firstTarget).material.color,
         Colors.white,
-      );
-      expect(
-        view.scene.meshes.firstWhere((m) => m.id == neighbor.id).material.color,
-        unfoldSelected,
       );
       await tester.tap(find.byKey(const Key('unfold-dev-tools')));
       await tester.pump(const Duration(milliseconds: 400));
@@ -279,6 +275,59 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await capture('chair-reticle-unloaded');
       expect(model.session.unloaded.length, 2);
+      // Real GPU combo: frame all four table legs, fade the top, and depart
+      // without changing the selection cursor or camera between matching legs.
+      tester
+          .widget<DropdownButton<UnfoldCraft>>(
+            find.byKey(const Key('unfold-craft')),
+          )
+          .onChanged!(UnfoldCraft.table);
+      await tester.pump();
+      final table = tester.widget<UnfoldModelView>(
+        find.byType(UnfoldModelView),
+      );
+      final tableGpu = tester.widget<GpuSceneView>(find.byType(GpuSceneView));
+      table.session.settings.volumetricCombos = true;
+      final leg = table.session.model.faces
+          .firstWhere((f) => f.part.startsWith('leg'))
+          .part;
+      table.session.selectFaces(
+        table.session.model.faces.where((f) => f.part == leg).map((f) => f.id),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const Key('unfold-unload')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await capture('table-combo-framed');
+      final batchTarget = table.camera.focus!.clone(),
+          batchZoom = table.camera.zoom;
+      for (final face in table.session.model.faces.where(
+        (f) => !f.part.startsWith('leg'),
+      )) {
+        expect(
+          tableGpu.scene.meshes.firstWhere((m) => m.id == face.id).visible,
+          isFalse,
+        );
+      }
+      var capturedMiddle = false;
+      for (var i = 0; i < 100 && table.session.unloaded.length < 24; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        if (table.session.unloaded.isNotEmpty) {
+          expect(table.session.selectedFaces, isEmpty);
+          expect((table.camera.focus! - batchTarget).length, lessThan(.001));
+          expect(table.camera.zoom, closeTo(batchZoom, .001));
+        }
+        if (!capturedMiddle && table.session.unloaded.length == 12) {
+          capturedMiddle = true;
+          await capture('table-combo-midway');
+        }
+      }
+      expect(table.session.unloaded.length, 24);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await capture('table-combo-restored');
+      expect(find.byKey(const Key('unfold-reticle')), findsOneWidget);
+      expect(tableGpu.scene.meshes.where((m) => m.visible).length, 6);
       final backFace = SourceFace('panel', 'panel', [
         Vector3(-20, 0, -20),
         Vector3(20, 0, -20),
@@ -287,7 +336,7 @@ void main() {
       ]);
       final panelSession = UnfoldSession.fromModel(
         UnfoldModel(UnfoldCraft.chair, [backFace]),
-      );
+      )..settings.isolatedPauseMs = 3000;
       await tester.pumpWidget(
         RepaintBoundary(
           key: const Key('capture'),
@@ -332,9 +381,18 @@ void main() {
         pixels[(center.dy.floor() * width + center.dx.floor()) * 4],
         greaterThan(90),
       );
-      await tester.tapAt(center);
+      expect(panelSession.selectedFaces, isEmpty);
+      for (var i = 0; i < 45 && panelSession.remainingFaces > 0; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(panelSession.selectedFaces, isEmpty);
+      }
       await tester.pump();
-      expect(panelSession.selectedFaces, {'panel'});
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(panelSession.remainingFaces, 0);
+      expect(find.byType(UnfoldModelView), findsNothing);
+      expect(find.byKey(const Key('unfold-switch')), findsNothing);
+      await capture('panel-auto-arranged');
       expect(tester.takeException(), isNull);
     },
   );

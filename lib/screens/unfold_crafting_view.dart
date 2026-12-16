@@ -19,6 +19,7 @@ import '../unfold_crafting/reticle.dart';
 import '../unfold_crafting/painter.dart';
 import '../unfold_crafting/session.dart';
 import '../unfold_crafting/settings.dart';
+import '../unfold_crafting/selection_hud.dart';
 import '../unfold_crafting/breakaway.dart';
 import '../unfold_crafting/store.dart';
 
@@ -102,13 +103,29 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
   Timer? _pieceTapTimer;
   int? _tappedPiece;
   Offset? _pieceTapPoint;
-  bool get _busy => _flight.isAnimating || _spin.isAnimating;
+  Timer? _autoTimer, _faceTapTimer;
+  int _autoRevision = 0;
+  bool _toolsOpen = false, _batchActive = false;
+  Set<String>? _batchFaces;
+  Timer? _batchTimer;
+  Completer<bool>? _batchWait;
+  String? _tappedFace, _departingCursor;
+  Offset? _faceTapPoint;
+  List<PaperPiece> _departingPreview = [];
+  late final AnimationController _reveal;
+  List<int> _revealIds = [];
+  bool get _busy => _batchActive || _flight.isAnimating || _spin.isAnimating;
 
   @override
   void initState() {
     super.initState();
     _settings = widget.session?.settings ?? UnfoldSettings();
     _appliedFirstFaceZoom = _settings.firstFaceZoom;
+    _reveal = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 200),
+      value: 1,
+    );
     _contextFade = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 220),
@@ -163,6 +180,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
               _flying = [];
               _breakaways = [];
             });
+            _finishUnload();
           }
         });
     for (final craft in UnfoldCraft.values) {
@@ -188,6 +206,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
         stock.count: stock.bounds,
     };
     if (widget.persistSettings) _settingsLoaded = _loadSettings();
+    _queueAuto();
   }
 
   void _animateLens() {
@@ -219,7 +238,13 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
   };
 
   void _updateContext({bool animate = true}) {
-    final next = session.faceOpacities;
+    final batch = _batchFaces;
+    final next = batch == null
+        ? session.faceOpacities
+        : {
+            for (final face in session.model.faces)
+              face.id: batch.contains(face.id) ? 1.0 : 0.0,
+          };
     if (animate && mapEquals(next, _contextTo)) return;
     _contextFrom = animate ? _displayContext : next;
     _contextTo = next;
@@ -230,7 +255,11 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
     }
   }
 
-  void _moveCamera({required Vector3 target, required double zoom}) {
+  TickerFuture _moveCamera({
+    required Vector3 target,
+    required double zoom,
+    Offset pan = Offset.zero,
+  }) {
     _orbitMotion.stop();
     if (_orbitTick != null) _orbitMotion.removeListener(_orbitTick!);
     final cam = camera, start = (camera.focus ?? session.model.center).clone();
@@ -239,11 +268,11 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
       final t = Curves.easeOutCubic.transform(_orbitMotion.value);
       cam.focus = start + (target - start) * t;
       cam.zoom = ui.lerpDouble(startZoom, zoom, t)!;
-      cam.pan = startPan * (1 - t);
+      cam.pan = Offset.lerp(startPan, pan, t)!;
       // Orientation stays under the player's control during a target shift.
     };
     _orbitMotion.addListener(_orbitTick!);
-    _orbitMotion.forward(from: 0);
+    return _orbitMotion.forward(from: 0);
   }
 
   double get _modelMaxZoom {
@@ -268,8 +297,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
       return;
     }
     final selectedSession = session, selectedFace = session.currentFace;
-    // Selection adds the unload controls; fit the resulting canvas, not its
-    // previous height (especially important in landscape).
+    // Fit after layout so portrait/landscape framing uses the final canvas.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
           !identical(session, selectedSession) ||
@@ -288,6 +316,181 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
     });
   }
 
+  void _cancelAuto() {
+    _autoRevision++;
+    _autoTimer?.cancel();
+    _autoTimer = null;
+  }
+
+  void _queueAuto() {
+    if (_batchActive) return;
+    _cancelAuto();
+    final revision = _autoRevision;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          revision != _autoRevision ||
+          _flat ||
+          _busy ||
+          _toolsOpen ||
+          _orbitPointers.isNotEmpty ||
+          session.completed) {
+        return;
+      }
+      if (session.remainingFaces == 0) {
+        _switchView();
+        return;
+      }
+      if (session.selectedFaces.isNotEmpty) {
+        if (session.shouldAutoUnload) {
+          // Let the final number land before the chain departs.
+          _autoTimer = Timer(const Duration(milliseconds: 200), () {
+            if (mounted && revision == _autoRevision) _unload();
+          });
+        }
+        return;
+      }
+      final isolated = session.isolatedFaces;
+      if (isolated.isNotEmpty) {
+        unawaited(
+          _runBatch([
+            for (final id in isolated) {id},
+          ]),
+        );
+      }
+    });
+  }
+
+  Future<bool> _batchDelay(int milliseconds) {
+    final wait = Completer<bool>();
+    _batchWait = wait;
+    _batchTimer = Timer(Duration(milliseconds: milliseconds), () {
+      if (!wait.isCompleted) wait.complete(true);
+    });
+    return wait.future;
+  }
+
+  Future<void> _runBatch(
+    List<Set<String>> groups, {
+    bool selectedFirst = false,
+    Map<String, List<UnfoldPattern>> layouts = const {},
+  }) async {
+    if (_busy || groups.isEmpty || _flat) return;
+    _cancelAuto();
+    _faceTapTimer?.cancel();
+    _candidate = null;
+    final savedFocus = camera.focus?.clone(),
+        savedZoom = camera.zoom,
+        savedPan = camera.pan;
+    final ids = groups.expand((g) => g).toSet();
+    final vertices = [
+      for (final id in ids) ...session.model.byId[id]!.vertices,
+    ];
+    final target =
+        vertices.reduce((a, b) => a + b) / vertices.length.toDouble();
+    final zoom =
+        camera.pointsFitZoom(session.model, _size, vertices, target) * .8;
+    final animate =
+        !MediaQuery.disableAnimationsOf(context) && _settings.animationMs != 0;
+    setState(() {
+      _batchActive = true;
+      _batchFaces = ids;
+    });
+    _updateContext(animate: animate);
+    try {
+      if (animate) {
+        await _moveCamera(target: target, zoom: zoom).orCancel;
+      } else {
+        _orbitMotion.stop();
+        camera
+          ..focus = target
+          ..zoom = zoom
+          ..pan = Offset.zero;
+      }
+      if (!mounted || !await _batchDelay(_settings.isolatedPauseMs)) return;
+      for (var i = 0; i < groups.length; i++) {
+        if (!mounted) return;
+        final flight = _commitUnload(
+          ids: selectedFirst && i == 0 ? null : groups[i],
+          layout: layouts[groups[i].first],
+        );
+        if (flight != null) await flight.orCancel;
+        if (!mounted) return;
+        if (i + 1 < groups.length &&
+            !await _batchDelay(_settings.isolatedDelayMs)) {
+          return;
+        }
+      }
+      _batchFaces = null;
+      _updateContext(animate: animate);
+      if (session.remainingFaces > 0) {
+        if (animate) {
+          await _moveCamera(
+            target: savedFocus ?? session.model.center,
+            zoom: savedZoom,
+            pan: savedPan,
+          ).orCancel;
+        } else {
+          camera
+            ..focus = savedFocus
+            ..zoom = savedZoom
+            ..pan = savedPan;
+        }
+      }
+    } on TickerCanceled {
+      // View disposal cancels all in-flight camera/departure animations.
+    } finally {
+      _batchTimer?.cancel();
+      _batchWait = null;
+      if (mounted) {
+        setState(() {
+          _batchActive = false;
+          _batchFaces = null;
+        });
+        _updateContext();
+        if (session.remainingFaces == 0 && !_flat) {
+          HapticFeedback.heavyImpact();
+          _switchView();
+        } else {
+          _queueAuto();
+        }
+      }
+    }
+  }
+
+  void _startReveal() {
+    _revealIds = session.pieces.map((p) => p.id).toList();
+    _reveal.duration = Duration(
+      milliseconds: 200 + math.max(0, _revealIds.length - 1) * 60,
+    );
+    if (MediaQuery.disableAnimationsOf(context) || _settings.animationMs == 0) {
+      _reveal.value = 1;
+    } else {
+      _reveal.forward(from: 0);
+    }
+  }
+
+  Map<int, double> get _revealAmounts => {
+    for (var i = 0; i < _revealIds.length; i++)
+      _revealIds[i]: Curves.easeOut.transform(
+        ((_reveal.value * _reveal.duration!.inMilliseconds - i * 60) / 200)
+            .clamp(0.0, 1.0),
+      ),
+  };
+
+  void _finishUnload() {
+    if (_departingPreview.isNotEmpty) {
+      setState(() {
+        _departingPreview = [];
+        _departingCursor = null;
+      });
+      if (!_batchActive && session.remainingFaces == 0 && !_flat) {
+        HapticFeedback.heavyImpact();
+        _switchView();
+      }
+    }
+    _queueAuto();
+  }
+
   void _confirmFace(String? next) {
     if (next == session.currentFace) return;
     final first = session.currentFace == null;
@@ -301,6 +504,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
   void _tapModel(Offset point) {
     final hit = camera.hit(session, _size, point);
     if (hit == null) {
+      _faceTapTimer?.cancel();
       if (_backgroundTapTimer?.isActive == true &&
           _backgroundTap != null &&
           (point - _backgroundTap!).distance < 24) {
@@ -330,8 +534,24 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
     _backgroundTap = null;
     if (session.currentFace == null) {
       _confirmFace(camera.hit(session, _size, _size.center(Offset.zero)));
-    } else if (session.selectedFaces.contains(hit)) {
+    }
+    if (session.selectedFaces.contains(hit)) {
+      if (_faceTapTimer?.isActive == true &&
+          _tappedFace == hit &&
+          _faceTapPoint != null &&
+          (point - _faceTapPoint!).distance < 24) {
+        _faceTapTimer?.cancel();
+        _unload();
+        return;
+      }
       _confirmFace(hit);
+      _faceTapTimer?.cancel();
+      _tappedFace = hit;
+      _faceTapPoint = point;
+      _faceTapTimer = Timer(
+        const Duration(milliseconds: 220),
+        () => _tappedFace = null,
+      );
     }
   }
 
@@ -345,6 +565,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
       if (s.selectedFaces.length > _settings.maxFaces) s.applySelectionLimit();
     }
     _updateContext();
+    _queueAuto();
     setState(() {});
   }
 
@@ -389,8 +610,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
     if (identical(s, session)) {
       _updateContext();
       if (s.currentFace == null ||
-          (_candidate != null &&
-              !s.graph.neighbors[s.currentFace]!.containsKey(_candidate))) {
+          (_candidate != null && !s.candidateFaces.contains(_candidate))) {
         _candidate = null;
       }
       _updatePlacementFeedback();
@@ -419,6 +639,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
         if (!_flat && selectionChanged) _queueSheetFit();
       }
       setState(() {});
+      _queueAuto();
     } else if (!s.editing) {
       _paperBounds[s.model.craft] = SheetCamera.paperBounds(s.pieces);
     }
@@ -426,6 +647,13 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
 
   @override
   void dispose() {
+    _cancelAuto();
+    _batchTimer?.cancel();
+    if (_batchWait case final wait?) {
+      if (!wait.isCompleted) wait.complete(false);
+    }
+    _faceTapTimer?.cancel();
+    _reveal.dispose();
     _contextFade.dispose();
     _orbitMotion.dispose();
     _lensMotion.dispose();
@@ -447,7 +675,11 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
   }
 
   void _switchView() {
-    if (_busy) return;
+    if (_busy || (_flat && session.remainingFaces == 0 && !session.completed)) {
+      return;
+    }
+    _cancelAuto();
+    _faceTapTimer?.cancel();
     _backgroundTapTimer?.cancel();
     _pieceTapTimer?.cancel();
     _backgroundTap = null;
@@ -456,7 +688,9 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
       _flat = !_flat;
       _stack = null;
     });
-    if (_previewPieces.isNotEmpty) _queueSheetFit();
+    if (_flat) _startReveal();
+    _queueSheetFit();
+    _queueAuto();
     if (MediaQuery.disableAnimationsOf(context) || _settings.animationMs == 0) {
       _focus.value = _flat ? 1 : 0;
     } else {
@@ -469,6 +703,9 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
 
   void _chooseCraft(UnfoldCraft craft) {
     if (_busy || craft == _craft) return;
+    _cancelAuto();
+    _faceTapTimer?.cancel();
+    _departingPreview = [];
     _backgroundTapTimer?.cancel();
     _backgroundTap = null;
     _orbitMotion.stop();
@@ -501,6 +738,8 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
         stock.count: stock.bounds,
     };
     _stockMotion.value = 1;
+    if (_flat) _startReveal();
+    _queueAuto();
   }
 
   void _fit() {
@@ -703,18 +942,50 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
   }
 
   void _unload() {
+    if (_busy || session.selectedFaces.isEmpty) return;
+    final matches = session.volumeMatches(session.selectedFaces);
+    if (matches.isNotEmpty) {
+      final sourceLayout = session.preview();
+      unawaited(
+        _runBatch(
+          [
+            Set.of(session.selectedFaces),
+            for (final match in matches) match.targetIds,
+          ],
+          selectedFirst: true,
+          layouts: {
+            for (final match in matches)
+              match.targetIds.first: match.copyLayout(sourceLayout),
+          },
+        ),
+      );
+      return;
+    }
+    _commitUnload();
+  }
+
+  TickerFuture? _commitUnload({Set<String>? ids, List<UnfoldPattern>? layout}) {
+    _cancelAuto();
+    _faceTapTimer?.cancel();
+    _candidate = null;
+    _departingCursor = ids == null ? session.cursorFace : null;
     _unloading = true;
     late final List<PaperPiece> pieces;
     try {
-      pieces = session.unload();
+      pieces = ids == null
+          ? session.unload()
+          : session.unloadFaces(ids, layout: layout);
     } finally {
       _unloading = false;
     }
-    if (pieces.isEmpty) return;
+    if (pieces.isEmpty) return null;
+    _departingPreview = pieces;
+    HapticFeedback.mediumImpact();
     _sheetFocusBounds = SheetCamera.paperBounds(pieces);
     _queueSheetFit();
     if (MediaQuery.disableAnimationsOf(context) || _settings.animationMs == 0) {
-      return;
+      _finishUnload();
+      return null;
     }
     setState(() {
       _flying = [];
@@ -733,7 +1004,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
     _flight.duration = Duration(
       milliseconds: (_settings.animationMs * .5).round(),
     );
-    _flight.forward(from: 0);
+    return _flight.forward(from: 0);
   }
 
   void _return(Set<String> ids) {
@@ -924,6 +1195,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
   void _scaleStart(ScaleStartDetails details) {
     if (_busy) return;
     _pieceTapTimer?.cancel();
+    _faceTapTimer?.cancel();
     _stopSheetMotion();
     _rawPan = sheet.pan;
     _backgroundTapTimer?.cancel();
@@ -1109,6 +1381,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
       _modelPanPoint = null;
     });
     if (cameraGesture) _settleSheet();
+    _queueAuto();
   }
 
   void _scroll(PointerScrollEvent event) {
@@ -1176,6 +1449,8 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
   Future<void> _devTools() async {
     await _settingsLoaded;
     if (!mounted || _busy) return;
+    _cancelAuto();
+    _toolsOpen = true;
     _closeRotation();
     await showModalBottomSheet<void>(
       context: context,
@@ -1190,6 +1465,8 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
         },
       ),
     );
+    _toolsOpen = false;
+    if (mounted) _queueAuto();
   }
 
   Future<void> _snaps() async {
@@ -1273,6 +1550,19 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
     return FmScreen(
       backgroundColor: unfoldBackground,
       minimum: EdgeInsets.zero,
+      background: AnimatedContainer(
+        key: const Key('unfold-heat'),
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+        color: _flat || session.selectedFaces.isEmpty
+            ? unfoldBackground
+            : Color.lerp(
+                unfoldBackground,
+                selectionHeat(session.selectedFaces.length, _settings.maxFaces),
+                .23,
+              ),
+      ),
       content: Column(
         children: [
           Padding(
@@ -1282,13 +1572,22 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                 IconButton(
                   tooltip: 'Dev routes',
                   onPressed: () => context.goNamed('dev_routes'),
-                  icon: const Icon(Icons.arrow_back, size: 20),
+                  icon: const Icon(
+                    Icons.arrow_back,
+                    size: 20,
+                    color: Colors.white70,
+                  ),
                 ),
                 Expanded(
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<UnfoldCraft>(
                       key: const Key('unfold-craft'),
                       value: _craft,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 15,
+                      ),
+                      iconEnabledColor: unfoldAccent,
                       isExpanded: true,
                       dropdownColor: unfoldBackground,
                       items: [
@@ -1306,50 +1605,66 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                     ),
                   ),
                 ),
-                _button(
-                  _flat ? '3D' : '2D',
-                  _flat ? Icons.view_in_ar : Icons.dashboard_outlined,
-                  _switchView,
-                  key: const Key('unfold-switch'),
-                ),
+                if (session.remainingFaces > 0 || session.completed)
+                  _button(
+                    _flat ? '3D' : '2D',
+                    _flat ? Icons.view_in_ar : Icons.dashboard_outlined,
+                    _switchView,
+                    key: const Key('unfold-switch'),
+                  ),
                 if (!_flat)
                   IconButton(
                     tooltip: 'Fit',
                     onPressed: _busy ? null : _fit,
-                    icon: const Icon(Icons.crop_free, size: 21),
+                    icon: const Icon(
+                      Icons.crop_free,
+                      size: 21,
+                      color: Colors.white70,
+                    ),
                   ),
                 IconButton(
                   key: const Key('unfold-dev-tools'),
                   tooltip: 'Dev Tools',
                   onPressed: _busy ? null : () => unawaited(_devTools()),
-                  icon: const Icon(Icons.tune, size: 21),
+                  icon: const Icon(Icons.tune, size: 21, color: Colors.white70),
                 ),
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 16,
-              runSpacing: 5,
-              children: [
-                _metric('Cost', score.cost.toStringAsFixed(1)),
-                _metric('Paper', '${score.paper.toStringAsFixed(1)} u²'),
-                _metric(
-                  'Cuts',
-                  '${score.straightCuts} · ${score.cutLength.toStringAsFixed(1)} u',
-                ),
-                _metric('Pieces', '${score.pieces}'),
-                _metric(
-                  'Faces',
-                  '${session.unloaded.length}/${session.model.faces.length}',
-                ),
-                if (session.bestCost != null)
-                  _metric('Best', session.bestCost!.toStringAsFixed(1)),
-              ],
+          if (!_flat)
+            SelectionHud(
+              key: const Key('unfold-selection-hud'),
+              count: session.selectedFaces.length,
+              maximum: _settings.maxFaces,
+              points: session.joinPoints,
+              pending: session.pendingPoints,
+              remaining: session.remainingFaces,
             ),
-          ),
+          if (_flat)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 16,
+                runSpacing: 5,
+                children: [
+                  _metric('Points', '${session.joinPoints}'),
+                  _metric('Cost', score.cost.toStringAsFixed(1)),
+                  _metric('Paper', '${score.paper.toStringAsFixed(1)} u²'),
+                  _metric(
+                    'Cuts',
+                    '${score.straightCuts} · ${score.cutLength.toStringAsFixed(1)} u',
+                  ),
+                  _metric('Pieces', '${score.pieces}'),
+                  _metric(
+                    'Faces',
+                    '${session.unloaded.length}/${session.model.faces.length}',
+                  ),
+                  if (session.bestCost != null)
+                    _metric('Best', session.bestCost!.toStringAsFixed(1)),
+                ],
+              ),
+            ),
           if (error != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1376,6 +1691,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
               ),
             ),
           Expanded(
+            key: const ValueKey('unfold-canvas-slot'),
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final nextSize = constraints.biggest;
@@ -1395,6 +1711,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                     children: [
                       Listener(
                         onPointerDown: (e) {
+                          _cancelAuto();
                           _down = e.localPosition;
                           if (_orbitPointers.isEmpty) {
                             _orbitSelectionBlocked = false;
@@ -1404,7 +1721,10 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                             _orbitSelectionBlocked = true;
                           }
                         },
-                        onPointerUp: (e) => _orbitPointers.remove(e.pointer),
+                        onPointerUp: (e) {
+                          _orbitPointers.remove(e.pointer);
+                          _queueAuto();
+                        },
                         onPointerCancel: (e) {
                           _orbitPointers.remove(e.pointer);
                           _orbitSelectionBlocked = true;
@@ -1418,6 +1738,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                             _last = null;
                           });
                           if (_flat) _settleSheet();
+                          _queueAuto();
                         },
                         onPointerSignal: (e) {
                           if (e is PointerScrollEvent) {
@@ -1448,48 +1769,55 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                               _lensMotion,
                               _hoverMotion,
                               _contextFade,
+                              _reveal,
                             ]),
                             builder: (context, child) {
                               final t = _focus.value;
-                              Widget model() => IgnorePointer(
-                                key: const ValueKey('unfold-model-layer'),
-                                child: Opacity(
-                                  opacity: 1 - .88 * t,
-                                  child: ImageFiltered(
-                                    imageFilter: ui.ImageFilter.blur(
-                                      sigmaX: _settings.blur * t,
-                                      sigmaY: _settings.blur * t,
-                                    ),
-                                    child: UnfoldModelView(
-                                      session: session,
-                                      camera: camera,
-                                      faceOpacities: _displayContext,
-                                      hoveredFace: _flat
-                                          ? null
-                                          : _candidate ??
-                                                (session.currentFace == null
-                                                    ? camera.hit(
-                                                        session,
-                                                        _size,
-                                                        _size.center(
-                                                          Offset.zero,
-                                                        ),
-                                                      )
-                                                    : null),
-                                      hoverAmount: _candidate == null
-                                          ? 1
-                                          : Curves.easeOutCubic.transform(
-                                              _hoverMotion.value,
-                                            ),
-                                      hidden: hidden,
-                                      showComplete: session.completed,
-                                      breakaways: _breakaways,
-                                      breakawayProgress: _flight.value,
-                                      sceneBuilder: widget.sceneBuilder,
-                                    ),
-                                  ),
-                                ),
-                              );
+                              Widget model() =>
+                                  session.remainingFaces == 0 &&
+                                      !_flight.isAnimating &&
+                                      !session.completed
+                                  ? const SizedBox.shrink()
+                                  : IgnorePointer(
+                                      key: const ValueKey('unfold-model-layer'),
+                                      child: Opacity(
+                                        opacity: 1 - .88 * t,
+                                        child: ImageFiltered(
+                                          imageFilter: ui.ImageFilter.blur(
+                                            sigmaX: _settings.blur * t,
+                                            sigmaY: _settings.blur * t,
+                                          ),
+                                          child: UnfoldModelView(
+                                            session: session,
+                                            camera: camera,
+                                            faceOpacities: _displayContext,
+                                            hoveredFace: _flat || _batchActive
+                                                ? null
+                                                : _candidate ??
+                                                      (session.currentFace ==
+                                                              null
+                                                          ? camera.hit(
+                                                              session,
+                                                              _size,
+                                                              _size.center(
+                                                                Offset.zero,
+                                                              ),
+                                                            )
+                                                          : null),
+                                            hoverAmount: _candidate == null
+                                                ? 1
+                                                : Curves.easeOutCubic.transform(
+                                                    _hoverMotion.value,
+                                                  ),
+                                            hidden: hidden,
+                                            showComplete: session.completed,
+                                            breakaways: _breakaways,
+                                            breakawayProgress: _flight.value,
+                                            sceneBuilder: widget.sceneBuilder,
+                                          ),
+                                        ),
+                                      ),
+                                    );
                               Widget paper() => IgnorePointer(
                                 key: const ValueKey('unfold-paper-layer'),
                                 child: Opacity(
@@ -1508,10 +1836,25 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                                         session,
                                         sheet,
                                         hidden: hidden,
+                                        showPlaced:
+                                            _flat ||
+                                            !_settings.currentOnlyPreview,
+                                        pieceOpacities: _flat
+                                            ? _revealAmounts
+                                            : const {},
+                                        previewCursor: _departingCursor,
+                                        previewOpacity:
+                                            _departingPreview.isEmpty
+                                            ? 1
+                                            : (1 -
+                                                  ((_flight.value - .5) * 2)
+                                                      .clamp(0.0, 1.0)),
                                         stack: _stack,
                                         invalidAmounts: _invalidAmounts,
                                         previews: !_flat
-                                            ? _previewPieces
+                                            ? (_departingPreview.isNotEmpty
+                                                  ? _departingPreview
+                                                  : _previewPieces)
                                             : const [],
                                         turnOffsets: _turnOffsets,
                                         positionOffsets: {
@@ -1544,7 +1887,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                                     model(),
                                     paper(),
                                   ],
-                                  if (!_flat)
+                                  if (!_flat && !_batchActive)
                                     IgnorePointer(
                                       child: CustomPaint(
                                         key: const Key('unfold-reticle'),
@@ -1615,23 +1958,28 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
               },
             ),
           ),
-          if (!_flat && session.selectedFaces.isNotEmpty)
+          if (!_flat)
             Center(
-              child: IconButton.filled(
-                key: const Key('unfold-unload'),
-                tooltip: 'Unload',
-                style: IconButton.styleFrom(
-                  backgroundColor: const Color(0xff9ccbb4),
-                  foregroundColor: unfoldBackground,
-                  minimumSize: const Size(54, 48),
-                ),
-                onPressed: _busy
+              child: SizedBox(
+                height: 48,
+                child: session.selectedFaces.isEmpty
                     ? null
-                    : () {
-                        _candidate = null;
-                        _unload();
-                      },
-                icon: const Icon(Icons.layers_outlined),
+                    : IconButton.filled(
+                        key: const Key('unfold-unload'),
+                        tooltip: 'Unload',
+                        style: IconButton.styleFrom(
+                          backgroundColor: const Color(0xff9ccbb4),
+                          foregroundColor: unfoldBackground,
+                          minimumSize: const Size(54, 48),
+                        ),
+                        onPressed: _busy
+                            ? null
+                            : () {
+                                _candidate = null;
+                                _unload();
+                              },
+                        icon: const Icon(Icons.layers_outlined),
+                      ),
               ),
             ),
           if (_flat && selected != null)
@@ -1657,8 +2005,8 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                   session.mirror();
                 }),
                 _button(
-                  'Return',
-                  Icons.publish,
+                  'Return to 3D',
+                  Icons.delete_outline,
                   _returnSelected,
                   key: const Key('unfold-return'),
                 ),
