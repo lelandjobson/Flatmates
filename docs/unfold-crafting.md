@@ -6,11 +6,22 @@ mixed crafting views keep their own code and state.
 
 ## Models and play
 
-Chair is the default craft. Pillow, Table, Chair, and Bed use the current room-builder furniture parts and
-dimensions. Table is the room builder's Desk. Coordinates are scaled by 100 into
-craft units. Each named furniture part is an independent closed paper shell;
+The default craft is **fused_chair**. **fused_table** and **fused_bed** are also
+available as connected versions of their original furniture.
+Pillow, Table, Chair, and Bed remain available and use the same room-builder
+furniture dimensions. Table is the room builder's Desk. Coordinates are scaled by 100 into
+craft units. For the original crafts, each named furniture part is an independent closed paper shell;
 contact surfaces remain part of that shell. Touching different furniture parts
 does not create a fold connection.
+
+Each fused craft unions its furniture’s axis-aligned boxes at their exact
+boundary coordinates. Interior contact patches disappear; exposed coplanar patches merge
+into convex rectangles. Edges are split at neighboring corners so the leg, seat,
+and back surfaces form one watertight shell with matching hinge edges. The outer
+shape is unchanged. Overlapping solids, including the bed’s headboard/mattress
+intersection, count only once in the fused volume. Selection, pins, peeling, unloading, and returns
+can cross the former part boundaries. The original Chair, Table, and Bed retain
+their separate part shells.
 
 Toolbar and piece actions use icons with tooltips and accessible names. The 3D
 view starts in perspective with Room Builder’s white square reticle. Orbit until
@@ -35,21 +46,37 @@ vertex means lie on the faces. The local orbit is faster (0.022 radians per
 logical pixel by default, versus 0.009 for the whole model).
 
 By default, the reticle ray tests only loaded faces sharing an edge with the
-current face, including previously selected neighbors. The nearest candidate
+current face, plus the pinned return face when there is one. Peeled faces are excluded. The nearest candidate
 receives an orange fill and animated yellow outline. All other geometry is
 ignored by this ray, so contextual faces cannot block a candidate behind them.
 Empty space and rays missing every candidate do not commit.
 Dev Tools can switch targeting to Face normals: the outward normal best aligned
 with inverse camera-forward wins, with a small hysteresis near a bisector.
-Both algorithms retain the same connected-face rules and release gesture.
+Both algorithms retain the same connected-face rules and release gesture. Two-finger
+panning always uses the reticle, including when orbit targeting uses normals.
 Hover never moves the confirmed face cursor or its 2D outline.
 Release to commit the highlighted neighbor, then continue orbiting the next
 neighborhood. The target and framing ease over 320 ms without changing the
-player's yaw or elevation. Orbiting to a previously selected neighbor or tapping
-any selected face revisits it without increasing the count, changing points or
-rewriting fold connections. The white preview cursor follows the revisit. A rapid double tap on the same
-selected face (220 ms / 24 px) unloads the whole chain, just like the green button.
-Two-finger gestures and pointer cancellation cannot commit an orbit candidate.
+player's yaw or elevation. Two-finger pan/zoom also highlights candidates and
+commits on the final finger's release; lifting the first finger does not commit.
+Pointer cancellation never commits. A rapid double tap on the same selected face
+(220 ms / 24 px) unloads the whole chain, just like the green button.
+
+As the cursor advances, earlier faces rotate around the walked hinges over
+280 ms with an ease-out curve. Each fold opens 88% of the way, leaving a soft curl.
+The current face stays on the object; older faces fade progressively toward 8%
+opacity and cannot be revisited. The renderer moves rigid face transforms without
+re-uploading furniture geometry. Interrupted animations continue from their visible
+pose, and unload fades from that pose instead of resetting it to the object.
+
+The corner pin icon provides one reusable pin. Pinning holds the current face on
+the object, so subsequent faces peel relative to that anchor. The pin has a mint
+outline and center mark. It remains selectable by reticle or direct tap even from
+a nonadjacent branch; revisiting it updates the white 2D cursor without changing
+the count or fold connections. Press the filled pin icon to release it, then pin
+the current face to move the anchor. Pins clear on unload, selection clearing, and undo.
+There is no persistent pin inventory. Candidate acquisition clicks lightly,
+confirmed steps add a light impact, and pin/unload actions use a medium impact.
 
 The large centered counter is hidden at zero, appears as 1 on the first
 selection, and fades away after unload. The idle background is dark blue;
@@ -61,7 +88,9 @@ The background eases through green, lime, yellow and red at the face cap.
 Selection clicks and unload impacts use native haptics.
 
 A dead end (no unselected, loaded adjacent face) or reaching the face cap unloads
-automatically after the 200 ms count animation.
+automatically after the 200 ms count animation. A pin with an unexplored loaded
+neighbor keeps a dead-end branch open so the player can return and continue.
+Reaching the face cap still unloads immediately after the count animation.
 
 Volumetric combos are disabled by default and can be enabled in Dev Tools.
 When enabled, completing a closed shell (such as one
@@ -106,7 +135,8 @@ background single tap waits 220 ms before selecting the reticle face so a
 double tap can switch views without accidentally starting a selection. Use the header's view icon to switch to 2D. The selection cap remains 16.
 
 Only the current (most recently visited) selected face uses a white material;
-earlier selected faces are lavender-purple. All selected faces stay opaque. Current neighbors stay
+earlier selected faces are lavender-purple and fade as they peel. The current and
+pinned faces stay opaque. Current neighbors stay
 fully visible; the remaining context uses the greater graph proximity to the
 current face or the starting face. Nearby disconnected parts also remain faintly
 visible for orientation (up to 35% opacity, tapering over 55% of the model
@@ -243,7 +273,8 @@ settings independently of craft progress:
   a projection-type jump. The 50–1000 mm lens and camera distance interpolate
   together over 360 ms, preserving target-plane framing.
 - Focus graph range: 2–12 hops, default 5, measured from both the current and
-  starting face; selected faces and immediate neighbors remain fully visible.
+  starting face; current/pinned faces and immediate neighbors remain fully visible.
+  Peeled selections fade independently of context.
 - First-face fit zoom: 0.25×–1.50×, default 0.80×. 1.00× is full fit; higher
   values crop in. Changing it reframes the current selection smoothly and persists.
 - Face targeting: Reticle (default) or Face normals, persisted between visits.
@@ -301,7 +332,7 @@ Cut accounting follows the Boost.Geometry cartesian segment distinction between
 collinearity and crossings, then unions projected intervals. Crossings alone do
 not merge two straight cuts. No Boost dependency is added.
 
-Every visit starts with a fresh Chair and the saved Dev Tools settings. Layouts,
+Every visit starts with a fresh fused_chair and the saved Dev Tools settings. Layouts,
 transforms, stacks, snap toggles, best cost, and undo history are held only in memory.
 Only `unfold-crafting/settings.json` is loaded and saved; older craft saves are
 ignored. Switching
@@ -314,7 +345,7 @@ are not modified.
 Run:
 
 ```sh
-flutter test test/unfold_crafting_test.dart test/unfold_crafting_view_test.dart test/unfold_rendering_test.dart test/unfold_snapping_test.dart test/unfold_volumes_test.dart
+flutter test test/unfold_crafting_test.dart test/unfold_crafting_view_test.dart test/unfold_rendering_test.dart test/unfold_snapping_test.dart test/unfold_volumes_test.dart test/unfold_peel_test.dart test/unfold_fused_chair_test.dart
 flutter test integration_test/unfold_gpu_test.dart -d macos
 ```
 
@@ -327,7 +358,7 @@ projections, depth-aware picking, spring camera limits, rapid quarter-turns,
 multi-edge locks at arbitrary rotations, and portrait/landscape controls. Coverage
 also includes pure preview staging, centroid-based breakaway motion,
 200 ms spins and scissor nudges, preserving the larger side after cutting,
-revisiting selected faces without duplicate counts, dead-end/cap automatic unloading, isolated-facet sequencing,
+pinned returns without duplicate counts, rigid hinged peeling, pan selection, dead-end/cap automatic unloading, isolated-facet sequencing,
 joined-pattern points, animated counts, current-only previews and staggered reveals,
 closed-shell congruence, nonselecting batch departures, camera/context restoration, and independent fade/push-away/unfold animation components.
 The native integration test checks real Flutter Scene rendering, mesh submission-order

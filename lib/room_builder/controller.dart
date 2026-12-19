@@ -28,8 +28,11 @@ part 'move_controller.dart';
 part 'friend_crafting_controller.dart';
 
 class RoomBuilderController extends ChangeNotifier {
-  RoomBuilderController({math.Random? random, this.roomSide = defaultRoomSide})
-    : assert(roomSide > 0 && roomSide < double.infinity) {
+  RoomBuilderController({
+    math.Random? random,
+    double roomSide = defaultRoomSide,
+  }) : _roomSide = roomSide,
+       assert(roomSide > 0 && roomSide < double.infinity) {
     final rng = random ?? math.Random();
     preset = {for (final item in RoomItem.values) item: 5 + rng.nextInt(6)};
     stock = Map.of(preset);
@@ -64,7 +67,8 @@ class RoomBuilderController extends ChangeNotifier {
     super.dispose();
   }
 
-  final double roomSide;
+  double _roomSide;
+  double get roomSide => _roomSide;
   late Map<RoomItem, int> preset, stock;
   final Map<String, RoomEntity> entities = {};
   final List<FaceMark> marks = [];
@@ -1345,4 +1349,22 @@ class RoomBuilderController extends ChangeNotifier {
     return c;
   }
   String encode() => jsonEncode(toJson());
+
+  /// Adopt a separately decoded, validated save while retaining view listeners
+  /// and session-only Dev Tools tuning. No mutable scene data is shared.
+  void restoreSavedWorld(RoomBuilderController saved) {
+    if (productionBusy) {
+      throw StateError('Finish the current production step first.');
+    }
+    final snapshot = saved.toJson();
+    _roomSide = saved.roomSide;
+    preset = Map.of(saved.preset);
+    _restoreWorld(snapshot);
+    drafts
+      ..clear()
+      ..addAll(saved.drafts.map((key, value) => MapEntry(key, value.clone())));
+    _undo.clear();
+    _redo.clear();
+    notifyListeners();
+  }
 }

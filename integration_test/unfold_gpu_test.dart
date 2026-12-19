@@ -32,7 +32,7 @@ void main() {
         ),
       );
       await tester.pump();
-      final view = tester.widget<GpuSceneView>(find.byType(GpuSceneView));
+      var view = tester.widget<GpuSceneView>(find.byType(GpuSceneView));
       for (
         var i = 0;
         i < 150 &&
@@ -53,7 +53,7 @@ void main() {
             .session
             .model
             .craft,
-        UnfoldCraft.chair,
+        UnfoldCraft.fusedChair,
       );
       Future<void> settleGpu({int frames = 6}) async {
         // Automation can leave the desktop window unfocused. Exercise frames
@@ -93,6 +93,50 @@ void main() {
         return result!;
       }
 
+      for (final craft in [
+        UnfoldCraft.fusedChair,
+        UnfoldCraft.fusedTable,
+        UnfoldCraft.fusedBed,
+      ]) {
+        tester
+            .widget<DropdownButton<UnfoldCraft>>(
+              find.byKey(const Key('unfold-craft')),
+            )
+            .onChanged!(craft);
+        await tester.pump();
+        final name = craft.label.replaceAll('_', '-');
+        await capture(name);
+        final fused = tester.widget<UnfoldModelView>(
+          find.byType(UnfoldModelView),
+        );
+        expect(
+          fused.session.graph
+              .distances(fused.session.model.faces.first.id)
+              .length,
+          fused.session.model.faces.length,
+        );
+        final root = fused.session.model.faces.first.id;
+        fused.session.visitFace(root);
+        fused.session.visitFace(fused.session.unselectedAdjacentFaces.first);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        await capture('$name-peeling');
+        await tester.tap(find.byKey(const Key('unfold-unload')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(fused.session.unloaded.length, 2);
+        fused.session.returnFaces(Set.of(fused.session.unloaded));
+        await tester.pump();
+        await capture('$name-returned');
+        expect(fused.session.unloaded, isEmpty);
+      }
+      tester
+          .widget<DropdownButton<UnfoldCraft>>(
+            find.byKey(const Key('unfold-craft')),
+          )
+          .onChanged!(UnfoldCraft.chair);
+      await tester.pump();
+      view = tester.widget<GpuSceneView>(find.byType(GpuSceneView));
       final original = await capture('chair');
       final uploads = view.controller.stats.value.geometryUploads;
       view.scene.setMeshes(view.scene.meshes.reversed);
@@ -253,10 +297,32 @@ void main() {
         view.scene.meshes.firstWhere((m) => m.id == neighbor.id).material.color,
         Colors.white,
       );
-      expect(model.session.visitFace(firstTarget!), isTrue);
+      expect(model.session.visitFace(firstTarget!), isFalse);
+      final peeledMesh = view.scene.meshes.firstWhere(
+        (m) => m.id == firstTarget,
+      );
+      expect(peeledMesh.material.opacity, lessThan(.5));
+      expect(
+        (peeledMesh.transformMatrix.transformed3(
+                  model.session.model.byId[firstTarget]!.center,
+                ) -
+                model.session.model.byId[firstTarget]!.center)
+            .length,
+        greaterThan(.1),
+      );
+      await capture('chair-peeled');
+      await tester.tap(find.byKey(const Key('unfold-pin')));
+      await tester.pump();
+      expect(model.session.pinnedFace, neighbor.id);
+      final third = model.session.unselectedAdjacentFaces.first;
+      model.session.visitFace(third);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await capture('chair-pinned-peel');
+      expect(model.session.visitFace(neighbor.id), isTrue);
       await capture('chair-reticle-revisited');
       expect(
-        view.scene.meshes.firstWhere((m) => m.id == firstTarget).material.color,
+        view.scene.meshes.firstWhere((m) => m.id == neighbor.id).material.color,
         Colors.white,
       );
       await tester.tap(find.byKey(const Key('unfold-dev-tools')));
@@ -274,7 +340,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await capture('chair-reticle-unloaded');
-      expect(model.session.unloaded.length, 2);
+      expect(model.session.unloaded.length, 3);
       // Real GPU combo: frame all four table legs, fade the top, and depart
       // without changing the selection cursor or camera between matching legs.
       tester

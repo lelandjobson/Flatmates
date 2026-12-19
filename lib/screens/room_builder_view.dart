@@ -3,6 +3,7 @@ import '../room_builder/blob_shadows.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import '../room_builder/friends.dart';
 import '../room_builder/demos.dart';
+import '../room_builder/saved_worlds_tab.dart';
 import '../room_builder/friend_simulation.dart';
 import '../room_builder/friend_sound.dart';
 import '../room_builder/selection.dart';
@@ -587,6 +588,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   RoomBuilderStore? store;
+  RoomBuilderStore? _worldLibrary;
+  Future<RoomBuilderStore> _savedWorldStore() async =>
+      store ?? (_worldLibrary ??= await RoomBuilderStore.open());
   OverlayEntry? devToolsEntry;
   final devToolsButtonKey = GlobalKey();
   StreamSubscription<OperationEvent>? operationSubscription;
@@ -1284,13 +1288,27 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           ),
           height: math.min(
             460,
-            math.max(1, size.height - top - padding.bottom - 8),
+            math.max(
+              1,
+              size.height -
+                  top -
+                  math.max(
+                    padding.bottom,
+                    MediaQuery.viewInsetsOf(context).bottom,
+                  ) -
+                  8,
+            ),
           ),
           child: RoomBuilderDevTools(
             world: world,
             renderer: renderer,
             onClose: _closeDevTools,
             onClear: _clearWorld,
+            savedWorlds: RoomSavedWorldsTab(
+              world: world,
+              store: _savedWorldStore,
+              onLoad: _loadSavedWorld,
+            ),
             demo: widget.demo,
             onLoadDemo: _loadDemo,
             onReturnToWorld: widget.demo == null
@@ -1305,6 +1323,50 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     );
     Overlay.of(context).insert(devToolsEntry!);
     setState(() {});
+  }
+
+  void _loadSavedWorld(RoomBuilderController saved) {
+    if (world.productionBusy) throw StateError('Production is still running.');
+    _cancelMove(refresh: false);
+    _leaveFocus();
+    selection.select(null);
+    selection.hover(null);
+    _trackedTarget = null;
+    schedulePick = null;
+    _hoverAt = null;
+    panShake.reset();
+    _shakeTarget = null;
+    preview = null;
+    _dotStroke = null;
+    visibility.clear();
+    cutAnimations.retain({});
+    for (final animation in [
+      ...creationAnimations.values,
+      ...friendReveals.values,
+    ]) {
+      animation.dispose();
+    }
+    creationAnimations.clear();
+    friendReveals.clear();
+    previewFade.clear();
+    // IDs may be reused by a different world with different friend identities.
+    friendSimulation.actors.clear();
+    friendSimulation.movedSinceSave = false;
+    _friendTime = null;
+    world.restoreSavedWorld(saved);
+    Rect? bounds;
+    for (final room in world.rooms) {
+      final rect = room.object.region.bounds;
+      bounds = bounds?.expandToInclude(rect) ?? rect;
+    }
+    final center =
+        bounds?.center ?? Offset(world.roomSide / 2, world.roomSide / 2);
+    navigation.restorePose(
+      lookAt: Vector3(center.dx, 0, -center.dy),
+      distance: math.max(4.8, (bounds?.longestSide ?? 0) * 1.4).clamp(.6, 30),
+      yaw: MapLookCameraController.defaultYaw,
+    );
+    devToolsEntry?.markNeedsBuild();
   }
 
   void _setMode(_Mode? next) {

@@ -56,12 +56,14 @@ class RoomPreviewFade {
     return [for (final ghost in _entries.values) ...ghost.meshes];
   }
 
-  void dispose() {
+  void clear() {
     for (final ghost in _entries.values) {
       ghost.animation.dispose();
     }
     _entries.clear();
   }
+
+  void dispose() => clear();
 }
 
 class _Ghost {

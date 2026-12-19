@@ -47,12 +47,31 @@ class UnfoldSession extends ChangeNotifier {
       selectedFaces.contains(_currentFace) ? _currentFace : null;
   String? get lastAddedFace => selectedFaces.lastOrNull;
   String? get cursorFace => currentFace ?? lastAddedFace;
+  String? _pinnedFace;
+  String? get pinnedFace =>
+      selectedFaces.contains(_pinnedFace) ? _pinnedFace : null;
+
+  /// One reusable pin. Release it before moving it to another current face.
+  void togglePin() {
+    if (currentFace == null) return;
+    _pinnedFace = pinnedFace == null ? currentFace : null;
+    notifyListeners();
+  }
+
+  bool isPeeled(String id) =>
+      currentFace != null &&
+      selectedFaces.contains(id) &&
+      id != currentFace &&
+      id != pinnedFace;
   final selectionParents = <String, String>{};
   bool visitFace(String id) {
     if (!model.byId.containsKey(id) || unloaded.contains(id)) {
       return false;
     }
     final current = currentFace;
+    if (selectedFaces.contains(id) && id != current && id != pinnedFace) {
+      return false;
+    }
     if (current != null &&
         !selectedFaces.contains(id) &&
         !graph.neighbors[current]!.containsKey(id)) {
@@ -67,6 +86,7 @@ class UnfoldSession extends ChangeNotifier {
     if (current == null) {
       selectedFaces.clear();
       _currentFace = null;
+      _pinnedFace = null;
       selectionParents.clear();
     }
     if (selectedFaces.add(id) && current != null) {
@@ -89,7 +109,7 @@ class UnfoldSession extends ChangeNotifier {
     };
   }
 
-  /// Adjacent selected faces remain navigable without consuming another slot.
+  /// Peeled faces are spent; the pin is the sole return point, even across a branch.
   Set<String> get candidateFaces {
     final current = currentFace;
     if (current == null) return {};
@@ -97,16 +117,21 @@ class UnfoldSession extends ChangeNotifier {
     return {
       for (final id in graph.neighbors[current]!.keys)
         if (!removed.contains(id) &&
-            (selectedFaces.contains(id) ||
-                selectedFaces.length < settings.maxFaces))
+            !selectedFaces.contains(id) &&
+            selectedFaces.length < settings.maxFaces)
           id,
+      if (pinnedFace != null && pinnedFace != current) pinnedFace!,
     };
   }
 
   bool get shouldAutoUnload =>
       currentFace != null &&
       (selectedFaces.length >= settings.maxFaces ||
-          unselectedAdjacentFaces.isEmpty);
+          (unselectedAdjacentFaces.isEmpty &&
+              (pinnedFace == null ||
+                  graph.neighbors[pinnedFace]!.keys.every(
+                    (id) => unloaded.contains(id) || selectedFaces.contains(id),
+                  ))));
 
   List<String> get isolatedFaces {
     final removed = unloaded;
@@ -219,6 +244,11 @@ class UnfoldSession extends ChangeNotifier {
     final neighborhood = navigationFaces.map((f) => f.id).toSet();
     final radius = math.max(.001, (model.max - model.min).length * .55);
     double opacity(SourceFace face) {
+      if (isPeeled(face.id)) {
+        final age =
+            selectedFaces.length - selectedFaces.toList().indexOf(face.id) - 1;
+        return math.max(.08, .42 * math.pow(.62, math.max(0, age - 1)));
+      }
       if (selectedFaces.contains(face.id) || neighborhood.contains(face.id)) {
         return 1;
       }
@@ -267,9 +297,11 @@ class UnfoldSession extends ChangeNotifier {
     if (id == null) {
       selectedFaces.clear();
       _currentFace = null;
+      _pinnedFace = null;
       selectionParents.clear();
     } else if (selectedFaces.contains(id)) {
       selectedFaces.remove(id);
+      if (_pinnedFace == id) _pinnedFace = null;
     } else if (model.byId.containsKey(id) && !unloaded.contains(id)) {
       if (selectedFaces.length < settings.maxFaces) {
         selectedFaces.add(id);
@@ -308,6 +340,7 @@ class UnfoldSession extends ChangeNotifier {
           !selectedFaces.contains(child) || !selectedFaces.contains(parent),
     );
     if (walking && currentFace == null) _currentFace = selectedFaces.lastOrNull;
+    _pinnedFace = pinnedFace;
     error = null;
     notifyListeners();
   }
@@ -353,6 +386,7 @@ class UnfoldSession extends ChangeNotifier {
     _nextId += added.length;
     selectedFaces.clear();
     _currentFace = null;
+    _pinnedFace = null;
     selectionParents.clear();
     selectedPiece = added.last.id;
     _changed();
@@ -829,6 +863,7 @@ class UnfoldSession extends ChangeNotifier {
   void _clearSelection() {
     selectedFaces.clear();
     _currentFace = null;
+    _pinnedFace = null;
     selectionParents.clear();
     selectedPiece = null;
   }

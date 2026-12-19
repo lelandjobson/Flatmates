@@ -21,6 +21,7 @@ import '../unfold_crafting/session.dart';
 import '../unfold_crafting/settings.dart';
 import '../unfold_crafting/selection_hud.dart';
 import '../unfold_crafting/breakaway.dart';
+import '../unfold_crafting/peel.dart';
 import '../unfold_crafting/store.dart';
 
 class UnfoldCraftingView extends StatefulWidget {
@@ -45,7 +46,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
   final _models = <UnfoldCraft, ModelCamera>{};
   final _sheets = <UnfoldCraft, SheetCamera>{};
   final _callbacks = <UnfoldSession, VoidCallback>{};
-  UnfoldCraft _craft = UnfoldCraft.chair;
+  UnfoldCraft _craft = UnfoldCraft.fusedChair;
   UnfoldSession get session => _sessions[_craft]!;
   ModelCamera get camera => _models[_craft]!;
   SheetCamera get sheet => _sheets[_craft]!;
@@ -80,6 +81,13 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
   bool _navigateDrag = false;
   final _orbitPointers = <int>{};
   bool _orbitSelectionBlocked = false;
+  bool _orbitHadMultiple = false;
+  late final AnimationController _peelAnimation;
+  PeelMotion? _peelMotion;
+  String _peelKey = '';
+  PeelFrame get _peelFrame =>
+      _peelMotion?.frame(Curves.easeOutCubic.transform(_peelAnimation.value)) ??
+      const PeelFrame();
   late final AnimationController _contextFade;
   Map<String, double> _contextFrom = {}, _contextTo = {};
   Size _size = Size.zero;
@@ -121,6 +129,11 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
     super.initState();
     _settings = widget.session?.settings ?? UnfoldSettings();
     _appliedFirstFaceZoom = _settings.firstFaceZoom;
+    _peelAnimation = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+      value: 1,
+    );
     _reveal = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 200),
@@ -197,6 +210,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
     }
     if (widget.session != null) _craft = widget.session!.model.craft;
     _updateContext(animate: false);
+    _updatePeel(animate: false);
     _updatePlacementFeedback();
     _preview = session.preview();
     _previewPieces = session.previewPlacement(_preview);
@@ -236,6 +250,35 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
         Curves.easeOutCubic.transform(_contextFade.value),
       )!,
   };
+
+  void _updatePeel({bool animate = true}) {
+    final key =
+        '${_craft.name}:${session.currentFace}:${session.pinnedFace}:${session.selectionParents}';
+    if (key == _peelKey) return;
+    _peelKey = key;
+    final before = animate ? _peelFrame : const PeelFrame();
+    _peelMotion = PeelMotion(session, before);
+    if (animate &&
+        _settings.animationMs > 0 &&
+        !MediaQuery.disableAnimationsOf(context)) {
+      _peelAnimation.forward(from: 0);
+    } else {
+      _peelAnimation.value = 1;
+    }
+  }
+
+  void _updateCandidate() {
+    final next = camera.targetNeighbor(
+      session,
+      _size,
+      previous: _candidate,
+      useReticle: _multi,
+    );
+    if (next == _candidate) return;
+    _candidate = next;
+    _hoverMotion.forward(from: 0);
+    if (next != null) HapticFeedback.selectionClick();
+  }
 
   void _updateContext({bool animate = true}) {
     final batch = _batchFaces;
@@ -498,11 +541,17 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
       _candidate = null;
       _focusNeighborhood(fitFace: first);
       HapticFeedback.selectionClick();
+      if (!first) HapticFeedback.lightImpact();
     }
   }
 
   void _tapModel(Offset point) {
-    final hit = camera.hit(session, _size, point);
+    final hit = camera.hit(
+      session,
+      _size,
+      point,
+      faceVertices: _peelFrame.vertices(session.model),
+    );
     if (hit == null) {
       _faceTapTimer?.cancel();
       if (_backgroundTapTimer?.isActive == true &&
@@ -608,6 +657,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
   void _changed(UnfoldSession s) {
     if (!mounted) return;
     if (identical(s, session)) {
+      _updatePeel();
       _updateContext();
       if (s.currentFace == null ||
           (_candidate != null && !s.candidateFaces.contains(_candidate))) {
@@ -654,6 +704,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
     }
     _faceTapTimer?.cancel();
     _reveal.dispose();
+    _peelAnimation.dispose();
     _contextFade.dispose();
     _orbitMotion.dispose();
     _lensMotion.dispose();
@@ -728,6 +779,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
       _moving = null;
     });
     _updateContext(animate: false);
+    _updatePeel(animate: false);
     _updatePlacementFeedback();
     if (session.pieces.isNotEmpty && sheet.pan == Offset.zero) {
       sheet.fit(session.pieces, _size);
@@ -965,6 +1017,9 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
   }
 
   TickerFuture? _commitUnload({Set<String>? ids, List<UnfoldPattern>? layout}) {
+    final departingPose = _peelFrame;
+    final departingVertices = departingPose.vertices(session.model);
+    final departingOpacities = _displayContext;
     _cancelAuto();
     _faceTapTimer?.cancel();
     _candidate = null;
@@ -998,6 +1053,9 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
             camera.up,
             unfold: _settings.breakawayUnfold,
             pushAway: _settings.breakawayPush,
+            initialVertices: departingVertices,
+            initialPose: departingPose,
+            initialOpacities: departingOpacities,
           ),
       ];
     });
@@ -1203,7 +1261,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
     _last = details.localFocalPoint;
     _dragStart = _down ?? details.localFocalPoint;
     _startZoom = _flat ? sheet.scale : camera.zoom;
-    _multi = details.pointerCount > 1;
+    _multi = details.pointerCount > 1 || (!_flat && _orbitHadMultiple);
     if (!_flat && !_multi && !_orbitSelectionBlocked) _last = _dragStart;
     _panPointers = details.pointerCount;
     _modelPanAnchor = null;
@@ -1216,10 +1274,9 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
           details.localFocalPoint,
         );
       }
-      if (_multi) _orbitMotion.stop();
-      _navigateDrag =
-          !_multi && !_orbitSelectionBlocked && session.currentFace != null;
-      _candidate = null;
+      _orbitMotion.stop();
+      _navigateDrag = !_orbitSelectionBlocked && session.currentFace != null;
+      if (!_navigateDrag) _candidate = null;
     }
     if (_flat && !_multi && !_scissors) {
       _closeRotation();
@@ -1237,8 +1294,6 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
     final point = details.localFocalPoint, delta = point - _last!;
     if (details.pointerCount > 1 && !_multi) {
       _multi = true;
-      _navigateDrag = false;
-      _candidate = null;
       _orbitMotion.stop();
       if (_moving != null) {
         session.cancelEdit();
@@ -1316,33 +1371,21 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
         final direction = _settings.invertOrbit ? -1 : 1;
         camera.yaw -= delta.dx * speed * direction;
         camera.elevation -= delta.dy * speed * direction;
-        if (_navigateDrag) {
-          final next = camera.targetNeighbor(
-            session,
-            _size,
-            previous: _candidate,
-          );
-          if (next != _candidate) {
-            _candidate = next;
-            _hoverMotion.forward(from: 0);
-          }
-        }
       }
+      if (!_flat && _navigateDrag && !rebasePan) _updateCandidate();
     });
     _last = point;
   }
 
   void _scaleEnd(ScaleEndDetails details) {
     if (_busy) return;
+    if (!_flat && details.pointerCount > 0) return;
     final cameraGesture = _flat && _moving == null;
     if (!_flat &&
         _navigateDrag &&
-        !_multi &&
         !_orbitSelectionBlocked &&
         details.pointerCount == 0) {
-      final next = _candidate;
-      _candidate = null;
-      _confirmFace(next);
+      _finishNavigation();
     }
     _navigateDrag = false;
     if (_moving != null) {
@@ -1382,6 +1425,16 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
     });
     if (cameraGesture) _settleSheet();
     _queueAuto();
+  }
+
+  void _finishNavigation() {
+    if (!_navigateDrag || _orbitSelectionBlocked) return;
+    final next = _candidate;
+    setState(() {
+      _navigateDrag = false;
+      _candidate = null;
+    });
+    _confirmFace(next);
   }
 
   void _scroll(PointerScrollEvent event) {
@@ -1715,14 +1768,20 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                           _down = e.localPosition;
                           if (_orbitPointers.isEmpty) {
                             _orbitSelectionBlocked = false;
+                            _orbitHadMultiple = false;
                           }
                           _orbitPointers.add(e.pointer);
                           if (_orbitPointers.length > 1) {
-                            _orbitSelectionBlocked = true;
+                            _orbitHadMultiple = true;
                           }
                         },
                         onPointerUp: (e) {
                           _orbitPointers.remove(e.pointer);
+                          // Scale recognizers can end at the first finger-up
+                          // and never restart if the remaining finger stays put.
+                          if (_orbitPointers.isEmpty && !_flat && !_busy) {
+                            _finishNavigation();
+                          }
                           _queueAuto();
                         },
                         onPointerCancel: (e) {
@@ -1768,6 +1827,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                               _orbitMotion,
                               _lensMotion,
                               _hoverMotion,
+                              _peelAnimation,
                               _contextFade,
                               _reveal,
                             ]),
@@ -1791,6 +1851,7 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                                             session: session,
                                             camera: camera,
                                             faceOpacities: _displayContext,
+                                            peelFrame: _peelFrame,
                                             hoveredFace: _flat || _batchActive
                                                 ? null
                                                 : _candidate ??
@@ -1898,6 +1959,9 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                                           Curves.easeOutCubic.transform(
                                             _hoverMotion.value,
                                           ),
+                                          faceVertices: _peelFrame.vertices(
+                                            session.model,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -1936,6 +2000,28 @@ class _UnfoldCraftingViewState extends State<UnfoldCraftingView>
                             );
                           },
                           onDismiss: () => setState(_closeRotation),
+                        ),
+                      if (!_flat &&
+                          session.currentFace != null &&
+                          !_batchActive)
+                        Positioned(
+                          top: 8,
+                          right: 8,
+                          child: IconButton.filledTonal(
+                            key: const Key('unfold-pin'),
+                            tooltip: session.pinnedFace == null
+                                ? 'Pin face'
+                                : 'Release pin',
+                            isSelected: session.pinnedFace != null,
+                            onPressed: _busy
+                                ? null
+                                : () {
+                                    session.togglePin();
+                                    HapticFeedback.mediumImpact();
+                                  },
+                            icon: const Icon(Icons.push_pin_outlined),
+                            selectedIcon: const Icon(Icons.push_pin),
+                          ),
                         ),
                       if (session.completed && !_flight.isAnimating)
                         const Positioned(

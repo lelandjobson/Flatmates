@@ -13,11 +13,12 @@ import 'package:flatmates/unfold_crafting/store.dart';
 
 void main() {
   test(
-    'revisiting selected faces moves the cursor without changing the fold walk',
+    'one pin allows revisiting while peeled faces cannot be selected again',
     () {
       final s = UnfoldSession(UnfoldCraft.pillow);
       final first = s.model.faces.first.id;
       s.visitFace(first);
+      s.togglePin();
       final second = s.graph.neighbors[first]!.keys.first;
       s.visitFace(second);
       final third = s.graph.neighbors[second]!.keys.firstWhere(
@@ -27,6 +28,7 @@ void main() {
       final parents = Map.of(s.selectionParents),
           selected = Set.of(s.selectedFaces);
       final preview = s.preview();
+      expect(s.visitFace(second), isFalse);
       expect(s.visitFace(first), isTrue);
       expect(s.cursorFace, first);
       expect(s.lastAddedFace, third);
@@ -39,6 +41,7 @@ void main() {
       s.unload();
       expect(s.visitFace(first), isFalse);
       expect(s.cursorFace, isNull);
+      expect(s.pinnedFace, isNull);
     },
   );
 
@@ -90,6 +93,7 @@ void main() {
       final s = UnfoldSession(UnfoldCraft.chair);
       final first = s.model.faces.first.id;
       expect(s.visitFace(first), isTrue);
+      s.togglePin();
       final next = s.graph.neighbors[first]!.keys.first;
       expect(s.visitFace(next), isTrue);
       expect(s.selectionParents[next], first);
@@ -155,7 +159,7 @@ void main() {
       for (var i = 1; i < 7; i++) {
         s.visitFace('strip/$i');
       }
-      expect(s.faceOpacities['strip/0'], 1);
+      expect(s.faceOpacities['strip/0'], lessThan(.1));
       expect(s.faceOpacities['island/0'], .35);
       s.settings.contextOpacity = 0;
       expect(s.faceOpacities['island/0'], 0);

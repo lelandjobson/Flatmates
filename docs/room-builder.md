@@ -204,6 +204,17 @@ face frame without modifying the camera or world coordinates. Saves are isolated
 versioned, queued and atomically renamed; an unreadable save blocks editing so
 it cannot be overwritten by a fresh world.
 
+Devtools has a separate **Saved worlds** tab. **Save new** captures the complete
+current world under a unique name; **Update save** explicitly replaces the
+selected entry. The **Load world** dropdown lists saved worlds newest first and
+loads the selected snapshot. Named saves live in `room-builder/saved-worlds/`
+and remain independent of `world.json` autosave. Rooms, furniture and attachments,
+wall edits, friends and positions, home assignments, schedules, inventory,
+production progress, day/phase and blueprint drafts use the existing world
+serialization. Camera focus, selection, animations and undo/redo history reset
+when loading; session Dev Tools tuning is retained. Failed or unreadable loads
+leave the active world intact. Expanded demo inventories also round-trip.
+
 PipelineNodeEditor accepts optional `embedded` chrome and `onChanged` callbacks.
 The embedded editor fixes the blueprint and hides routing controls, while its
 standalone behavior remains unchanged. Four additional simple blueprints cover

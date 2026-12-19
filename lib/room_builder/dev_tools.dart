@@ -18,6 +18,7 @@ class RoomBuilderDevTools extends StatelessWidget {
     this.onLoadDemo,
     this.onReturnToWorld,
     this.demo,
+    this.savedWorlds,
   });
   final RoomBuilderController world;
   final SceneRendererController? renderer;
@@ -25,6 +26,7 @@ class RoomBuilderDevTools extends StatelessWidget {
   final ValueChanged<RoomDemo>? onLoadDemo;
   final VoidCallback? onReturnToWorld;
   final RoomDemo? demo;
+  final Widget? savedWorlds;
 
   Widget _stat(String label, String value) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
@@ -388,7 +390,7 @@ class RoomBuilderDevTools extends StatelessWidget {
             width: constraints.maxWidth / .75,
             height: constraints.maxHeight / .75,
             child: DefaultTabController(
-              length: renderer == null ? 2 : 5,
+              length: renderer == null ? 3 : 6,
               child: Column(
                 children: [
                   Row(
@@ -419,6 +421,7 @@ class RoomBuilderDevTools extends StatelessWidget {
                         const Tab(text: 'Renderer'),
                       ],
                       const Tab(text: 'Inventory'),
+                      const Tab(text: 'Saved worlds'),
                     ],
                   ),
                   Expanded(
@@ -806,6 +809,7 @@ class RoomBuilderDevTools extends StatelessWidget {
                                 ),
                               ),
                           ]),
+                          savedWorlds ?? const SizedBox.shrink(),
                         ],
                       ),
                     ),

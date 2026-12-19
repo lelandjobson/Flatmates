@@ -174,8 +174,14 @@ class ModelCamera {
         scale(model, size);
   }
 
-  String? targetNeighbor(UnfoldSession session, Size size, {String? previous}) {
-    if (session.settings.faceTargeting == FaceTargeting.normals) {
+  String? targetNeighbor(
+    UnfoldSession session,
+    Size size, {
+    String? previous,
+    bool useReticle = false,
+  }) {
+    if (!useReticle &&
+        session.settings.faceTargeting == FaceTargeting.normals) {
       return facingNeighbor(session, previous: previous);
     }
     final current = session.currentFace;
@@ -240,6 +246,7 @@ class ModelCamera {
     Size size,
     Offset p, {
     Set<String>? candidates,
+    Map<String, List<Vector3>>? faceVertices,
   }) {
     if (size.isEmpty) return null;
     final ray = sceneCamera(session.model, size).unprojectRay(p, size);
@@ -249,25 +256,26 @@ class ModelCamera {
     var nearest = double.infinity;
     final removed = session.unloaded;
     for (final face in session.model.faces) {
+      if (faceVertices == null && session.isPeeled(face.id)) continue;
       if (candidates != null && !candidates.contains(face.id)) continue;
       if (removed.contains(face.id) || (opacities[face.id] ?? 1) <= .01) {
         continue;
       }
-      final normal = face.normal;
+      final vertices = faceVertices?[face.id] ?? face.vertices;
+      final normal = (vertices[1] - vertices[0])
+          .cross(vertices[2] - vertices[0])
+          .normalized();
       final denominator = normal.dot(ray.direction);
       if (denominator.abs() < 1e-8) continue;
-      final origin = face.vertices.first;
+      final origin = vertices.first;
       final depth = normal.dot(origin - ray.origin) / denominator;
       if (depth < 0 || depth >= nearest) continue;
       // Test in the face's own plane, so near-plane clipping cannot create
       // false screen polygons when zooming close to or inside the model.
-      final u = (face.vertices[1] - origin).normalized(), v = normal.cross(u);
+      final u = (vertices[1] - origin).normalized(), v = normal.cross(u);
       Offset local(Vector3 point) =>
           Offset((point - origin).dot(u), (point - origin).dot(v));
-      if (!inRing(
-        local(ray.pointAt(depth)),
-        face.vertices.map(local).toList(),
-      )) {
+      if (!inRing(local(ray.pointAt(depth)), vertices.map(local).toList())) {
         continue;
       }
       nearest = depth;

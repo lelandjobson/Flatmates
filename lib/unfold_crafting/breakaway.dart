@@ -2,6 +2,7 @@ import 'package:flutter/animation.dart';
 import 'package:vector_math/vector_math_64.dart';
 
 import 'model.dart';
+import 'peel.dart';
 
 /// A departing connected pattern, independent of the sheet camera/placement.
 class BreakawayPiece {
@@ -12,6 +13,9 @@ class BreakawayPiece {
     Vector3 up, {
     this.unfold = false,
     this.pushAway = false,
+    this.initialVertices = const {},
+    this.initialOpacities = const {},
+    this.initialPose = const PeelFrame(),
   }) : right = right.clone(),
        up = up.clone() {
     final vertices = pattern.faces
@@ -29,6 +33,9 @@ class BreakawayPiece {
   final UnfoldPattern pattern;
   final Vector3 right, up;
   final bool unfold, pushAway;
+  final Map<String, List<Vector3>> initialVertices;
+  final Map<String, double> initialOpacities;
+  final PeelFrame initialPose;
   late final Vector3 center, direction;
 
   double distance(double progress) {
@@ -42,7 +49,7 @@ class BreakawayPiece {
       1 - Curves.easeInOut.transform(progress.clamp(0.0, 1.0));
 
   List<Vector3> vertices(FlatFace face, double progress) {
-    final original = model.byId[face.id]!.vertices;
+    final original = initialVertices[face.id] ?? model.byId[face.id]!.vertices;
     final amount = unfold
         ? Curves.easeInOutCubic.transform(
             ((progress - .22) / .65).clamp(0.0, 1.0),

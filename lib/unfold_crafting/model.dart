@@ -6,16 +6,21 @@ import 'package:vector_math/vector_math_64.dart';
 import '../room_builder/furniture_parts.dart';
 import '../room_builder/model.dart';
 import 'geometry.dart';
+import 'fused_geometry.dart';
 
 enum UnfoldCraft {
   pillow('Pillow', RoomItem.pillow),
   table('Table', RoomItem.desk),
+  fusedTable('fused_table', RoomItem.desk, fused: true),
   chair('Chair', RoomItem.chair),
-  bed('Bed', RoomItem.bed);
+  fusedChair('fused_chair', RoomItem.chair, fused: true),
+  bed('Bed', RoomItem.bed),
+  fusedBed('fused_bed', RoomItem.bed, fused: true);
 
-  const UnfoldCraft(this.label, this.item);
+  const UnfoldCraft(this.label, this.item, {this.fused = false});
   final String label;
   final RoomItem item;
+  final bool fused;
 }
 
 class SourceFace {
@@ -30,7 +35,7 @@ class SourceFace {
 }
 
 /// Uses the game's furniture dimensions and named parts, without mutating them.
-/// Each part is a separate closed paper shell, including its contact faces.
+/// Original crafts keep separate parts; fused crafts use their exterior union.
 class UnfoldModel {
   UnfoldModel(this.craft, this.faces);
   final UnfoldCraft craft;
@@ -58,6 +63,7 @@ class UnfoldModel {
       ),
     );
     final faces = <SourceFace>[];
+    final boxes = <CraftBox>[];
     for (final part in furnitureParts(entity)) {
       final ring = part.region.outer;
       final bottom = [
@@ -67,6 +73,21 @@ class UnfoldModel {
         for (final p in ring)
           Vector3(p.dx * 100, p.dy * 100, (part.base + part.height) * 100),
       ];
+      if (craft.fused) {
+        boxes.add((
+          min: Vector3(
+            bottom.map((v) => v.x).reduce(math.min),
+            bottom.map((v) => v.y).reduce(math.min),
+            bottom.first.z,
+          ),
+          max: Vector3(
+            top.map((v) => v.x).reduce(math.max),
+            top.map((v) => v.y).reduce(math.max),
+            top.first.z,
+          ),
+        ));
+        continue;
+      }
       void add(String name, List<Vector3> points) =>
           faces.add(SourceFace('${part.id}/$name', part.id, points));
       add('top', top);
@@ -75,6 +96,13 @@ class UnfoldModel {
         final j = (i + 1) % ring.length;
         add('side-$i', [bottom[i], bottom[j], top[j], top[i]]);
       }
+    }
+    if (craft.fused) {
+      final shell = fuseBoxSurfaces(boxes);
+      return UnfoldModel(craft, [
+        for (var i = 0; i < shell.length; i++)
+          SourceFace('${craft.label}/$i', craft.label, shell[i]),
+      ]);
     }
     return UnfoldModel(craft, faces);
   }

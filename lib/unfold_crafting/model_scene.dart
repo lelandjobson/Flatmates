@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:vector_math/vector_math_64.dart' show Vector3;
+import 'package:vector_math/vector_math_64.dart' show Vector3, Matrix4;
 
 import '../geometry/geometry.dart';
 import '../rendering/gpu/gpu_scene_view.dart';
@@ -12,6 +12,27 @@ import 'painter.dart';
 import 'session.dart';
 import 'settings.dart';
 import 'breakaway.dart';
+import 'peel.dart';
+
+class _PeelMesh extends Mesh {
+  _PeelMesh({
+    required super.id,
+    required super.name,
+    required super.geometry,
+    required super.material,
+    super.creaseEdges,
+    super.edgeCategory,
+  });
+  PeelTransform? peel;
+  @override
+  Matrix4 get transformMatrix {
+    final pose = peel;
+    return pose == null
+        ? super.transformMatrix
+        : super.transformMatrix *
+              Matrix4.compose(pose.translation, pose.rotation, Vector3.all(1));
+  }
+}
 
 typedef UnfoldSceneBuilder =
     Widget Function(Scene scene, SceneRendererController renderer);
@@ -28,7 +49,7 @@ class UnfoldModelScene {
       ),
     ]);
     for (final face in model.faces) {
-      faces[face.id] = Mesh(
+      faces[face.id] = _PeelMesh(
         id: face.id,
         name: face.id,
         geometry: Geometry(
@@ -91,8 +112,8 @@ class UnfoldModelScene {
   }
   final UnfoldModel model;
   final source = Scene(globalIllumination: .4);
-  final faces = <String, Mesh>{},
-      ghosts = <String, Mesh>{},
+  final faces = <String, _PeelMesh>{};
+  final ghosts = <String, Mesh>{},
       ghostEdges = <String, Mesh>{},
       folds = <String, Mesh>{};
   final _solidEdges = <String, Geometry>{}, _dashedEdges = <String, Geometry>{};
@@ -167,6 +188,7 @@ class UnfoldModelScene {
     List<BreakawayPiece> breakaways = const [],
     double breakawayProgress = 0,
     Map<String, double>? faceOpacities,
+    PeelFrame peelFrame = const PeelFrame(),
     String? hoveredFace,
     double hoverAmount = 1,
   }) {
@@ -183,6 +205,7 @@ class UnfoldModelScene {
           : baseMaterial.color;
       entry.value
         ..geometry = _faceGeometry[entry.key]!
+        ..peel = showComplete ? null : peelFrame.transforms[entry.key]
         ..position.setZero()
         ..visible =
             !hidden.contains(entry.key) &&
@@ -201,6 +224,7 @@ class UnfoldModelScene {
       for (final face in piece.pattern.faces) {
         faces[face.id]!
           ..visible = breakawayProgress < 1
+          ..peel = piece.unfold ? null : piece.initialPose.transforms[face.id]
           ..position.setFrom(
             piece.unfold
                 ? Vector3.zero()
@@ -217,7 +241,9 @@ class UnfoldModelScene {
               : _faceGeometry[face.id]!
           ..material = MaterialModel(
             color: baseMaterial.color,
-            opacity: piece.opacity(breakawayProgress),
+            opacity:
+                piece.opacity(breakawayProgress) *
+                (piece.initialOpacities[face.id] ?? 1),
             doubleSided: true,
             strokeEdges: false,
           );
@@ -346,6 +372,7 @@ class UnfoldModelView extends StatefulWidget {
     this.breakawayProgress = 0,
     this.sceneBuilder,
     this.faceOpacities,
+    this.peelFrame = const PeelFrame(),
     this.hoveredFace,
     this.hoverAmount = 1,
   });
@@ -357,6 +384,9 @@ class UnfoldModelView extends StatefulWidget {
   final List<BreakawayPiece> breakaways;
   final double breakawayProgress;
   final Map<String, double>? faceOpacities;
+  final PeelFrame peelFrame;
+  Map<String, List<Vector3>> get faceVertices =>
+      peelFrame.vertices(session.model);
   final String? hoveredFace;
   final double hoverAmount;
 
@@ -404,6 +434,7 @@ class _UnfoldModelViewState extends State<UnfoldModelView> {
         breakaways: widget.breakaways,
         breakawayProgress: widget.breakawayProgress,
         faceOpacities: widget.faceOpacities,
+        peelFrame: widget.peelFrame,
         hoveredFace: widget.hoveredFace,
         hoverAmount: widget.hoverAmount,
       );

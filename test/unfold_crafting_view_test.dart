@@ -157,16 +157,18 @@ void main() {
   });
 
   testWidgets(
-    'backtracking cancels a dead-end unload but selected neighbors alone do not prevent it',
+    'a pinned branch holds a dead end open until its remaining neighbors are used',
     (tester) async {
       final s = strip();
       await open(tester, s);
       s.visitFace('1');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('unfold-pin')));
       s.visitFace('0');
       await tester.pump();
       expect(s.candidateFaces, {'1'});
       expect(s.unselectedAdjacentFaces, isEmpty);
-      expect(s.shouldAutoUnload, isTrue);
+      expect(s.shouldAutoUnload, isFalse);
       await tester.pump(const Duration(milliseconds: 100));
       final parents = Map.of(s.selectionParents);
       final points = s.pendingPoints;
@@ -830,13 +832,14 @@ void main() {
   );
 
   testWidgets(
-    'tapping a previously selected face moves the cursor without increasing the count',
+    'tapping the pinned face moves the cursor without increasing the count',
     (tester) async {
       final s = UnfoldSession(UnfoldCraft.pillow);
       await open(tester, s);
       final cam = modelView(tester).camera;
       final first = s.model.faces.first;
       s.visitFace(first.id);
+      s.togglePin();
       final last = s.graph.neighbors[first.id]!.keys.first;
       s.visitFace(last);
       await tester.pumpAndSettle();
@@ -1024,7 +1027,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('reopening starts a fresh chair with default settings', (
+  testWidgets('reopening starts a fresh fused chair with default settings', (
     tester,
   ) async {
     Widget freshView() => MaterialApp(
@@ -1047,7 +1050,7 @@ void main() {
     await tester.pumpAndSettle();
     final fresh = modelView(tester).session;
     expect(fresh, isNot(same(previous)));
-    expect(fresh.model.craft, UnfoldCraft.chair);
+    expect(fresh.model.craft, UnfoldCraft.fusedChair);
     expect(fresh.pieces, isEmpty);
     expect(fresh.selectedFaces, isEmpty);
     expect(fresh.canUndo, isFalse);
@@ -1058,7 +1061,7 @@ void main() {
   });
 
   testWidgets(
-    'Chair is the default and keeps its GPU scene when focus changes',
+    'Fused chair is the default and keeps its GPU scene when focus changes',
     (tester) async {
       final sources = <Object>{};
       await tester.pumpWidget(
@@ -1074,7 +1077,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(modelView(tester).session.model.craft, UnfoldCraft.chair);
+      expect(modelView(tester).session.model.craft, UnfoldCraft.fusedChair);
       await toggleView(tester);
       await toggleView(tester);
       expect(sources.length, 1);
@@ -1180,6 +1183,65 @@ void main() {
     );
   }
 
+  for (final inverted in [true, false]) {
+    testWidgets(
+      'panning selects the reticle face on final release ($inverted)',
+      (tester) async {
+        final s = strip(count: 5)..settings.invertPan = inverted;
+        // Even when orbit uses normals, panning must target the reticle.
+        s.settings.faceTargeting = FaceTargeting.normals;
+        await open(tester, s);
+        s.visitFace('1');
+        await tester.pumpAndSettle();
+        final c = modelView(tester).camera;
+        c
+          ..yaw = math.pi
+          ..elevation = 0
+          ..focus = s.model.byId['1']!.center
+          ..zoom = 1
+          ..pan = Offset.zero;
+        final rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+        final a = await tester.startGesture(
+          rect.center + const Offset(-45, 80),
+          pointer: 1,
+        );
+        final b = await tester.startGesture(
+          rect.center + const Offset(45, 80),
+          pointer: 2,
+        );
+        await a.moveBy(const Offset(0, 25));
+        await b.moveBy(const Offset(0, 25));
+        await tester.pump();
+        final shift =
+            (c.project(s.model.byId['2']!.center, s.model, rect.size) -
+                rect.size.center(Offset.zero)) *
+            (inverted ? 1 : -1);
+        await a.moveBy(shift);
+        await b.moveBy(shift);
+        await tester.pump();
+        final reticle =
+            tester
+                    .widget<CustomPaint>(
+                      find.byKey(const Key('unfold-reticle')),
+                    )
+                    .painter!
+                as ReticlePainter;
+        expect(reticle.candidate, '2');
+        expect(s.currentFace, '1');
+        await a.up();
+        await tester.pump();
+        expect(s.currentFace, '1');
+        await b.up();
+        await tester.pumpAndSettle();
+        expect(s.currentFace, '2');
+        expect(s.selectedFaces, {'1', '2'});
+        expect(c.yaw, math.pi);
+        expect(c.elevation, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('local orbit highlights by normals and commits only on release', (
     tester,
   ) async {
@@ -1240,81 +1302,82 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'pinch and pointer cancellation never commit an orbit candidate',
-    (tester) async {
-      for (final cancel in [false, true]) {
-        await tester.pumpWidget(const SizedBox.shrink());
-        final s = UnfoldSession(UnfoldCraft.pillow)
-          ..settings.faceTargeting = FaceTargeting.normals;
-        await open(tester, s);
-        var rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
-        await tester.tapAt(rect.center);
-        await tester.pumpAndSettle();
-        final current = s.currentFace!;
-        final cam = modelView(tester).camera;
-        final next = s.navigationFaces.firstWhere(
-          (f) => f.id != current && f.normal.z.abs() < .5,
-        );
-        final turn =
-            (math.atan2(next.normal.x, next.normal.y) - cam.yaw + math.pi) %
-                (2 * math.pi) -
-            math.pi;
-        rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
-        final first = await tester.startGesture(rect.center, pointer: 1);
-        await first.moveBy(
-          Offset(turn, -cam.elevation) / s.settings.orbitSensitivity,
+  testWidgets('pointer cancellation never commits an orbit candidate', (
+    tester,
+  ) async {
+    for (final pan in [false, true]) {
+      await tester.pumpWidget(const SizedBox.shrink());
+      final s = UnfoldSession(UnfoldCraft.pillow)
+        ..settings.faceTargeting = FaceTargeting.normals;
+      await open(tester, s);
+      var rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+      await tester.tapAt(rect.center);
+      await tester.pumpAndSettle();
+      final current = s.currentFace!;
+      final cam = modelView(tester).camera;
+      final next = s.navigationFaces.firstWhere(
+        (f) => f.id != current && f.normal.z.abs() < .5,
+      );
+      final turn =
+          (math.atan2(next.normal.x, next.normal.y) - cam.yaw + math.pi) %
+              (2 * math.pi) -
+          math.pi;
+      rect = tester.getRect(find.byKey(const Key('unfold-workspace')));
+      final first = await tester.startGesture(rect.center, pointer: 1);
+      await first.moveBy(
+        Offset(turn, -cam.elevation) / s.settings.orbitSensitivity,
+      );
+      await tester.pump();
+      expect(cam.facingNeighbor(s), next.id);
+      if (!pan) {
+        await first.cancel();
+      } else {
+        final second = await tester.startGesture(
+          rect.center + const Offset(40, 0),
+          pointer: 2,
         );
         await tester.pump();
-        expect(cam.facingNeighbor(s), next.id);
-        if (cancel) {
-          await first.cancel();
-        } else {
-          final second = await tester.startGesture(
-            rect.center + const Offset(40, 0),
-            pointer: 2,
-          );
-          await tester.pump();
-          expect(s.selectedFaces, {current});
-          await second.moveBy(const Offset(20, 10));
-          await second.up();
-          await first.up();
-        }
-        await tester.pumpAndSettle();
         expect(s.selectedFaces, {current});
-        expect(s.currentFace, current);
-        expect(tester.takeException(), isNull);
+        await second.moveBy(const Offset(20, 10));
+        await second.cancel();
+        await first.up();
       }
-    },
-  );
+      await tester.pumpAndSettle();
+      expect(s.selectedFaces, {current});
+      expect(s.currentFace, current);
+      expect(tester.takeException(), isNull);
+    }
+  });
 
-  testWidgets(
-    'new adjacent faces fade to full opacity while prior selections stay opaque',
-    (tester) async {
-      final s = UnfoldSession(UnfoldCraft.chair);
-      await open(tester, s);
-      final first = s.model.faces.first;
-      s.visitFace(first.id);
-      await tester.pumpAndSettle();
-      final opposite = s.model.faces.firstWhere(
-        (f) =>
-            f.part == first.part &&
-            f.id != first.id &&
-            !s.graph.neighbors[first.id]!.containsKey(f.id),
-      );
-      final before = modelView(tester).faceOpacities![opposite.id]!;
-      expect(before, lessThan(1));
-      s.visitFace(s.graph.neighbors[first.id]!.keys.first);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 80));
-      final middle = modelView(tester).faceOpacities![opposite.id]!;
-      expect(middle, greaterThan(before));
-      expect(middle, lessThan(1));
-      expect(modelView(tester).faceOpacities![first.id], 1);
-      await tester.pumpAndSettle();
-      expect(modelView(tester).faceOpacities![opposite.id], 1);
-    },
-  );
+  testWidgets('new adjacent faces fade in while peeled selections fade out', (
+    tester,
+  ) async {
+    final s = UnfoldSession(UnfoldCraft.chair);
+    await open(tester, s);
+    final first = s.model.faces.first;
+    s.visitFace(first.id);
+    await tester.pumpAndSettle();
+    final opposite = s.model.faces.firstWhere(
+      (f) =>
+          f.part == first.part &&
+          f.id != first.id &&
+          !s.graph.neighbors[first.id]!.containsKey(f.id),
+    );
+    final before = modelView(tester).faceOpacities![opposite.id]!;
+    expect(before, lessThan(1));
+    s.visitFace(s.graph.neighbors[first.id]!.keys.first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final middle = modelView(tester).faceOpacities![opposite.id]!;
+    expect(middle, greaterThan(before));
+    expect(middle, lessThan(1));
+    expect(
+      modelView(tester).faceOpacities![first.id],
+      inExclusiveRange(.42, 1),
+    );
+    await tester.pumpAndSettle();
+    expect(modelView(tester).faceOpacities![opposite.id], 1);
+  });
 
   testWidgets('selection orbit crosses both poles without a 180 degree limit', (
     tester,

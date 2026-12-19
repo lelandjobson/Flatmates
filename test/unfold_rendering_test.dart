@@ -21,6 +21,7 @@ void main() {
       const size = Size(400, 600);
       final first = s.model.faces.first;
       s.visitFace(first.id);
+      s.togglePin();
       final neighbor = s.navigationFaces.firstWhere((f) => f.id != first.id);
       void aim(SourceFace face) {
         c
@@ -47,11 +48,13 @@ void main() {
       expect(c.targetNeighbor(s, size), isNull);
       s.visitFace(neighbor.id);
       s.visitFace(opposite.id);
+      expect(s.candidateFaces, contains(first.id));
+      aim(first);
+      expect(c.targetNeighbor(s, size), first.id);
       expect(s.visitFace(first.id), isTrue);
-      expect(s.candidateFaces, contains(neighbor.id));
+      expect(s.candidateFaces, isNot(contains(neighbor.id)));
       expect(s.unselectedAdjacentFaces, isNot(contains(neighbor.id)));
-      aim(neighbor);
-      expect(c.targetNeighbor(s, size), neighbor.id);
+      expect(s.visitFace(neighbor.id), isFalse);
       s.unload();
       expect(c.targetNeighbor(s, size), isNull);
     },
@@ -236,11 +239,12 @@ void main() {
   );
 
   test(
-    'the white preview outline follows revisits without adding another face',
+    'the white preview outline follows the pinned return without adding a face',
     () {
       final s = UnfoldSession(UnfoldCraft.pillow), c = ModelCamera();
       final first = s.model.faces.first.id;
       s.visitFace(first);
+      s.togglePin();
       final second = s.graph.neighbors[first]!.keys.first;
       s.visitFace(second);
       final pieces = s.previewPlacement(s.preview());
@@ -262,7 +266,7 @@ void main() {
         );
       }
 
-      for (final active in [second, first, second]) {
+      for (final active in [second, first]) {
         expect(s.visitFace(active), isTrue);
         final other = active == first ? second : first;
         scene.sync(s, c, const Size(400, 400));
@@ -315,7 +319,7 @@ void main() {
         ..elevation = math.asin(next.normal.z);
       s.visitFace(next.id);
       expect(c.facingNeighbor(s), isNull);
-      expect(s.navigationFaces.any((f) => f.id == root.id), isTrue);
+      expect(s.navigationFaces.any((f) => f.id == root.id), isFalse);
       s.unload();
       expect(c.facingNeighbor(s), isNull);
     },
