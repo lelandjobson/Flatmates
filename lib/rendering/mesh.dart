@@ -67,8 +67,9 @@ class Mesh extends Transformable {
   /// Preview geometry can receive lighting without casting into the world.
   bool castsShadow;
 
-  /// Presentation-only white selection glow, independent of material/opacity.
+  /// Presentation-only selection highlight, independent of material/opacity.
   double selectionGlow = 0;
+  Color selectionColor = const Color(0xffffffff);
 
   BlobShadow? blobShadow;
 

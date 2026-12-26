@@ -8,6 +8,7 @@ import 'controller.dart';
 import 'friend_navigation.dart' show friendRadius;
 import 'friend_simulation.dart';
 import 'model.dart';
+import 'presentation.dart' show roomSurfaceDepth, roomBlobSurfaceGap;
 
 /// Receiver geometry is cached by surface identity. Moving actors only change
 /// ellipse uniforms; a floor crossing adds/removes the affected receiver draws.
@@ -41,7 +42,8 @@ class RoomBlobShadows {
       surface.frame,
       region,
       0,
-      base: surface.key == 'floor' ? .012 : .002,
+      base:
+          (surface.key == 'floor' ? roomSurfaceDepth : 0) + roomBlobSurfaceGap,
     );
   }
 
@@ -85,6 +87,7 @@ class RoomBlobShadows {
               id: key,
               name: 'Blob shadow',
               geometry: geometry,
+              groundPlane: receiver.key == 'floor',
               gpuUnlit: true,
               castsShadow: false,
               material: const MaterialModel(

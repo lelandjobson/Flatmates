@@ -40,10 +40,11 @@ List<Offset> faceDots(RoomSurface surface, double spacing) {
       add(Offset(x, y));
     }
   }
-  for (final vertex in surface.frame.region.outer) {
+  for (final vertex
+      in surface.regions.expand((r) => r.rings).expand((ring) => ring)) {
     add(vertex);
   }
-  for (final (a, b) in edges(surface.frame.region.outer)) {
+  for (final (a, b) in surface.regions.expand((r) => r.rings).expand(edges)) {
     for (final x in xs) {
       final p = crossing(a, b, Offset(x, bounds.top), Offset(x, bounds.bottom));
       if (p != null) add(p);

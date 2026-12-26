@@ -38,6 +38,7 @@ extension RoomMoving on RoomBuilderController {
     Offset point, {
     RoomSurface? support,
     bool snap = true,
+    int? quarterTurns,
   }) {
     final original = entities[id];
     if (original == null || !canPickUp(id)) {
@@ -48,7 +49,7 @@ extension RoomMoving on RoomBuilderController {
       original.item,
       point,
       support: support,
-      quarterTurns: original.quarterTurns,
+      quarterTurns: quarterTurns ?? original.quarterTurns,
       alignment: original.alignment,
       snap: snap,
       ignoredEntities: group,
@@ -65,7 +66,7 @@ extension RoomMoving on RoomBuilderController {
       next.frame,
       support: next.support,
       face: next.face,
-      quarterTurns: original.quarterTurns,
+      quarterTurns: next.quarterTurns,
       alignment: original.alignment,
     );
     if (!proposal.valid) return RoomPlacement(moved, proposal.issue);
@@ -121,13 +122,30 @@ extension RoomMoving on RoomBuilderController {
     return {
       original.id: moved,
       for (final id in dependents(original.id).where((id) => id != original.id))
-        id: _translatedEntity(entities[id]!, delta),
+        id: _translatedEntity(
+          entities[id]!,
+          delta,
+          pivot: original.frame.point(original.object.region.bounds.center),
+          turns: (moved.quarterTurns - original.quarterTurns) % 4,
+        ),
     };
   }
 
-  RoomEntity _translatedEntity(RoomEntity e, Vector3 delta) => RoomEntity(
+  RoomEntity _translatedEntity(
+    RoomEntity e,
+    Vector3 delta, {
+    Vector3? pivot,
+    int turns = 0,
+  }) => RoomEntity(
     e.item,
-    e.object,
+    turns == 0
+        ? e.object
+        : e.object.copyWith(
+            region: mapRegion(
+              e.object.region,
+              (p) => rotatePlacementPoint(p, e.frame.local(pivot!), turns),
+            ),
+          ),
     CraftPlane.fromJson(
       e.frame.toJson()
         ..['origin'] = [
@@ -138,9 +156,30 @@ extension RoomMoving on RoomBuilderController {
     ),
     support: e.support,
     face: e.face,
-    quarterTurns: e.quarterTurns,
+    quarterTurns: (e.quarterTurns + turns) % 4,
     alignment: e.alignment,
   );
+
+  String? rotateFurniture(String id) {
+    final entity = entities[id];
+    if (productionBusy) return 'Wait for crafting to finish';
+    if (entity == null ||
+        !entity.item.placementActions.contains(PlacementAction.rotate)) {
+      return 'Choose furniture to rotate';
+    }
+    return moveFurniture(
+      id,
+      previewMove(
+        id,
+        entity.object.region.bounds.center,
+        support: entity.support == null
+            ? null
+            : surface(entity.support!, entity.face!),
+        snap: false,
+        quarterTurns: (entity.quarterTurns + 1) % 4,
+      ),
+    );
+  }
 
   String? moveFurniture(String id, RoomPlacement proposal) {
     final original = entities[id], next = proposal.entity;
@@ -155,6 +194,7 @@ extension RoomMoving on RoomBuilderController {
       next.object.region.bounds.center,
       support: next.support == null ? null : surface(next.support!, next.face!),
       snap: false,
+      quarterTurns: next.quarterTurns,
     );
     if (!fresh.valid) {
       return _reject(OperationOpcode.placementRejected, fresh.issue!);
@@ -165,11 +205,51 @@ extension RoomMoving on RoomBuilderController {
     );
     final newCenter = moved.frame.point(moved.object.region.bounds.center);
     if ((oldCenter - newCenter).length < geometryEpsilon &&
-        original.support == moved.support) {
+        original.support == moved.support &&
+        original.quarterTurns == moved.quarterTurns) {
       return null;
     }
     final group = _movedGroup(original, moved);
-    _change(() => entities.addAll(group));
+    final turns = (moved.quarterTurns - original.quarterTurns) % 4;
+    _change(() {
+      if (turns != 0) {
+        List<double> rotateVector(Vector3 v) {
+          final xy = rotatePlacementPoint(Offset(v.x, v.y), Offset.zero, turns);
+          return [xy.dx, xy.dy, v.z];
+        }
+
+        for (var i = 0; i < marks.length; i++) {
+          final mark = marks[i];
+          final owner = entities[mark.room];
+          if (!group.containsKey(mark.room) || owner == null) continue;
+          marks[i] = FaceMark(
+            mark.id,
+            mark.room,
+            mark.face,
+            mark.meshFrame != null
+                ? mark.points
+                : [
+                    for (final p in mark.points)
+                      rotatePlacementPoint(
+                        p,
+                        owner.object.region.bounds.center,
+                        turns,
+                      ),
+                  ],
+            cut: mark.cut,
+            meshFrame: mark.meshFrame == null
+                ? null
+                : CraftPlane.fromJson(
+                    mark.meshFrame!.toJson()
+                      ..['origin'] = rotateVector(mark.meshFrame!.origin)
+                      ..['u'] = rotateVector(mark.meshFrame!.u)
+                      ..['v'] = rotateVector(mark.meshFrame!.v),
+                  ),
+          );
+        }
+      }
+      entities.addAll(group);
+    });
     return null;
   }
 }

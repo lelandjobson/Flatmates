@@ -1,3 +1,4 @@
+import 'editing_helpers.dart';
 import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -98,7 +99,7 @@ void main() {
         world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
         await tester.pumpWidget(app(world));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Edit controls'));
+        await selectCutTool(tester);
         await tester.pumpAndSettle();
         final view = find.byKey(const Key('room-world'));
         final camera = tester
@@ -110,7 +111,7 @@ void main() {
         camera.setPosition(center + wall.frame.normal * 2);
         camera.setTarget(center);
         camera.setUp(Vector3(0, 1, 0));
-        camera.orthographicScale = .75;
+        camera.orthographicScale = 1.25;
         Offset at(Offset p) =>
             tester.getTopLeft(view) +
             camera.projectToScreen(
@@ -122,7 +123,7 @@ void main() {
         await tester.tapAt(tester.getCenter(view));
         await tester.pumpAndSettle();
         if (cutting) {
-          await tester.tap(find.byTooltip('scissors'));
+          await selectCutTool(tester);
           await tester.pumpAndSettle();
         }
         final corners = [

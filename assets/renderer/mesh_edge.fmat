@@ -8,6 +8,7 @@ material {
     { type: float, name: coverage, default: 1 },
     { type: float, name: saturation, default: 1 },
     { type: float, name: selection_glow, default: 0 },
+    { type: vec4, name: selection_color, hint: source_color, default: [1, 1, 1, 1] },
     // Pattern enum, logical width, physical pixels per logical pixel, reserved.
     { type: vec4, name: line_style, default: [0, 1, 1, 0] },
   ],
@@ -46,7 +47,7 @@ fragment {
     float threshold = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
     if (material_params.coverage <= threshold) discard;
     if (!InLinePattern(GetUV0(), material_params.line_style)) discard;
-    material.base_color = vec4(mix(material_params.tint.rgb, vec3(1.0), material_params.selection_glow), 1.0);
+    material.base_color = vec4(mix(material_params.tint.rgb, material_params.selection_color.rgb, material_params.selection_glow), 1.0);
     vec3 display = EdgeSRGB(material.base_color.rgb);
     float gray = dot(display, vec3(0.2126, 0.7152, 0.0722));
     material.base_color.rgb = SRGBToLinear(mix(vec3(gray), display, material_params.saturation));

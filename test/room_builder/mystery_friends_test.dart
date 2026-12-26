@@ -1,3 +1,4 @@
+import 'editing_helpers.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -104,7 +105,9 @@ void main() {
           actor.body.material.color,
           world.friends['friend-1']!.template.color,
         );
-        expect(tester.widget<Text>(thought).data, isNot('?'));
+        expect(thought, findsNothing);
+        expect(find.byIcon(Icons.home_outlined), findsWidgets);
+        expect(world.alerts.single.friendId, 'friend-1');
         expect(
           find.byKey(const ValueKey('friend-pop-friend-1')),
           reduced ? findsNothing : findsOneWidget,
@@ -114,7 +117,7 @@ void main() {
           await screenshot(tester, 'mystery-friend-reveal');
           // Enter architectural focus before the reveal finishes. Its animation
           // must keep the non-focused friend at the background opacity.
-          await tester.tap(find.byTooltip('Edit controls'));
+          await selectCutTool(tester);
           await tester.pump();
           final center = tester.getCenter(find.byKey(const Key('room-world')));
           await tester.tapAt(center);
@@ -124,9 +127,7 @@ void main() {
           expect(actor.body.material.opacity, .15);
           expect(actor.eyes.material.opacity, .15);
           await tester.pumpAndSettle();
-          await tester.tapAt(center);
-          await tester.pump(const Duration(milliseconds: 60));
-          await tester.tapAt(center);
+          await tester.tap(find.byKey(const Key('exit-isolation')));
           await tester.pumpAndSettle();
           expect(actor.body.visible, true);
           expect(actor.eyes.visible, true);

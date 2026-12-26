@@ -5,7 +5,7 @@ import '../rendering/mesh.dart';
 import '../geometry/geometry.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'model.dart';
-import 'presentation.dart' show roomBackground, roomAccent;
+import 'ui_theme.dart';
 
 /// Screen-space action buttons sit beside the depth-tested world footprint.
 class RoomPlacementOverlay extends StatelessWidget {
@@ -15,11 +15,13 @@ class RoomPlacementOverlay extends StatelessWidget {
     required this.camera,
     required this.viewport,
     required this.onAction,
+    required this.style,
   });
   final RoomPlacement placement;
   final Camera camera;
   final Size viewport;
   final ValueChanged<PlacementAction> onAction;
+  final RoomPanelStyle style;
 
   @override
   Widget build(BuildContext context) {
@@ -58,17 +60,21 @@ class RoomPlacementOverlay extends StatelessWidget {
                   SizedBox.square(
                     dimension: buttonSize,
                     child: Material(
-                      color: roomBackground.withValues(alpha: .94),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                      elevation: style.shadow * 8,
+                      shadowColor: Colors.black.withValues(alpha: .5),
+                      color: style.color.withValues(alpha: style.opacity),
+                      shape: CircleBorder(
                         side: BorderSide(
-                          color: roomAccent.withValues(alpha: .55),
+                          color: Colors.white.withValues(
+                            alpha: .24 * style.bevel,
+                          ),
                         ),
                       ),
                       child: IconButton(
                         key: ValueKey('placement-${action.name}'),
                         tooltip: action.label,
-                        color: roomAccent,
+                        color: style.foreground,
+                        padding: EdgeInsets.all(style.padding),
                         icon: Icon(action.icon, size: 24),
                         onPressed: () => onAction(action),
                       ),

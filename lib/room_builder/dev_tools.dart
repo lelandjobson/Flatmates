@@ -5,6 +5,7 @@ import 'controller.dart';
 import 'cut_effect.dart';
 import 'model.dart';
 import 'demos.dart';
+import 'ui_theme.dart';
 import '../protoplane/stroke_color_picker.dart';
 
 /// Shares Protoplane's 75% control scale, material shell and scrollable tabs.
@@ -19,6 +20,7 @@ class RoomBuilderDevTools extends StatelessWidget {
     this.onReturnToWorld,
     this.demo,
     this.savedWorlds,
+    this.craftSettings,
   });
   final RoomBuilderController world;
   final SceneRendererController? renderer;
@@ -26,7 +28,7 @@ class RoomBuilderDevTools extends StatelessWidget {
   final ValueChanged<RoomDemo>? onLoadDemo;
   final VoidCallback? onReturnToWorld;
   final RoomDemo? demo;
-  final Widget? savedWorlds;
+  final Widget? savedWorlds, craftSettings;
 
   Widget _stat(String label, String value) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
@@ -390,7 +392,8 @@ class RoomBuilderDevTools extends StatelessWidget {
             width: constraints.maxWidth / .75,
             height: constraints.maxHeight / .75,
             child: DefaultTabController(
-              length: renderer == null ? 3 : 6,
+              length:
+                  (renderer == null ? 4 : 7) + (craftSettings == null ? 0 : 1),
               child: Column(
                 children: [
                   Row(
@@ -421,6 +424,8 @@ class RoomBuilderDevTools extends StatelessWidget {
                         const Tab(text: 'Renderer'),
                       ],
                       const Tab(text: 'Inventory'),
+                      if (craftSettings != null) const Tab(text: 'Crafting'),
+                      const Tab(text: 'UI theme'),
                       const Tab(text: 'Saved worlds'),
                     ],
                   ),
@@ -497,6 +502,17 @@ class RoomBuilderDevTools extends StatelessWidget {
                                   onChanged: (v) =>
                                       world.roomSnapTolerance.value = v,
                                 ),
+                              ),
+                            ),
+                            ValueListenableBuilder<bool>(
+                              valueListenable: world.showFriendWaypoints,
+                              builder: (context, value, _) => SwitchListTile(
+                                key: const Key('show-friend-waypoints'),
+                                dense: true,
+                                title: const Text('Friend waypoints'),
+                                value: value,
+                                onChanged: (v) =>
+                                    world.showFriendWaypoints.value = v,
                               ),
                             ),
                             ValueListenableBuilder<bool>(
@@ -809,6 +825,8 @@ class RoomBuilderDevTools extends StatelessWidget {
                                 ),
                               ),
                           ]),
+                          ?craftSettings,
+                          RoomUiThemeControls(theme: world.uiTheme),
                           savedWorlds ?? const SizedBox.shrink(),
                         ],
                       ),

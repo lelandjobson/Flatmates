@@ -1,3 +1,4 @@
+import 'residency_helpers.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,7 @@ RoomBuilderController scheduleWorld() {
   addTearDown(w.dispose);
   expect(w.place(w.preview(RoomItem.square, const Offset(.75, .75))), isNull);
   expect(w.moveFriend('friend-1', const Offset(.25, .25)), isNull);
+  assignFixtureResidencies(w);
   return w;
 }
 
@@ -273,7 +275,7 @@ void main() {
       final store = RoomBuilderStore(dir),
           loaded = await RoomBuilderStore(dir).load();
       addTearDown(loaded.dispose);
-      expect(loaded.toJson()['version'], 6);
+      expect(loaded.toJson()['version'], 7);
       expect(loaded.toJson().containsKey('workshop'), isFalse);
       expect(loaded.crafting.account.money, 137);
       expect(loaded.stock[RoomItem.pillow], w.stock[RoomItem.pillow]! + 2);

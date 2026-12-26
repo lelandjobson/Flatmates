@@ -1,8 +1,11 @@
+import 'editing_helpers.dart';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
+import 'package:flatmates/room_builder/selection.dart';
 import 'package:flatmates/room_builder/dev_tools.dart';
 import 'package:flatmates/room_builder/wall_visibility.dart';
 import 'package:flatmates/screens/room_builder_view.dart';
@@ -182,9 +185,9 @@ void main() {
         }
         await tester.pumpWidget(app(world));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Edit controls'));
+        selectRoomEditTool(tester, RoomEditTool.scissors);
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('trash'));
+        selectRoomEditTool(tester, RoomEditTool.trash);
         await tester.pumpAndSettle();
         final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
         final navigation = state.navigation as MapLookCameraController;
@@ -264,7 +267,71 @@ void main() {
     );
   }
 
-  testWidgets('Build fades walls with zoom while Trash accepts edit shakes', (
+  testWidgets(
+    'Build and Select fade walls with zoom; Trash accepts edit shakes',
+    (tester) async {
+      final world = RoomBuilderController();
+      addTearDown(world.dispose);
+      world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
+      await tester.pumpWidget(app(world));
+      await tester.pumpAndSettle();
+      final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
+      final nav = state.navigation as MapLookCameraController;
+      final hidden = state.visibility as RoomVisibility;
+      final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
+      final wall = world.surface(world.volumes.single.id, 'wall-0-0')!;
+      final center = wall.frame.point(const Offset(.75, .5));
+      nav.animateLookAt(center, preserveHeight: true);
+      nav.animateDistance(.6);
+      await tester.pumpAndSettle();
+      double opacity() => scene.meshes
+          .firstWhere((m) => m.id.startsWith('${wall.owner}/${wall.key}/'))
+          .material
+          .opacity;
+      expect(opacity(), inInclusiveRange(.05, .99));
+      nav.animateDistance(4.8);
+      await tester.pumpAndSettle();
+      expect(opacity(), 1);
+      await tester.tap(find.byTooltip('Properties'));
+      await tester.pumpAndSettle();
+      nav.animateLookAt(center, preserveHeight: true);
+      nav.animateDistance(.6);
+      await tester.pumpAndSettle();
+      expect(opacity(), inInclusiveRange(.05, .99));
+      final selection = state.selection as RoomSelection;
+      expect(
+        selection.hovered,
+        isNot((kind: SelectionKind.surface, id: '${wall.owner}/${wall.key}')),
+      );
+      nav.animateDistance(4.8);
+      await tester.pumpAndSettle();
+      expect(opacity(), 1);
+      for (final toggle in [null, 'Build controls', 'Properties']) {
+        if (toggle != null) await tester.tap(find.byTooltip(toggle));
+        nav.animateLookAt(center, preserveHeight: true);
+        await tester.pumpAndSettle();
+        await shakeCamera(tester);
+        await tester.pumpAndSettle();
+        expect(hidden.hasHidden, false);
+      }
+      selectRoomEditTool(tester, RoomEditTool.scissors);
+      await tester.pumpAndSettle();
+      selectRoomEditTool(tester, RoomEditTool.trash);
+      nav.animateLookAt(center, preserveHeight: true);
+      await tester.pumpAndSettle();
+      await shakeCamera(tester);
+      await tester.pumpAndSettle();
+      expect(hidden.hasHidden, true);
+      await tester.tap(find.byTooltip('Build controls'));
+      await tester.pumpAndSettle();
+      expect(hidden.hasHidden, false);
+      expect(opacity(), 1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('zoom switches the reticle from the wall to a friend inside', (
     tester,
   ) async {
     final world = RoomBuilderController();
@@ -272,43 +339,37 @@ void main() {
     world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
     await tester.pumpWidget(app(world));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Properties'));
+    await tester.pumpAndSettle();
     final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
     final nav = state.navigation as MapLookCameraController;
-    final hidden = state.visibility as RoomVisibility;
     final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
-    final wall = world.surface(world.volumes.single.id, 'wall-0-0')!;
-    final center = wall.frame.point(const Offset(.75, .5));
-    nav.animateLookAt(center, preserveHeight: true);
+    final selection = state.selection as RoomSelection;
+    const friend = (kind: SelectionKind.friend, id: 'friend-1');
+    nav.restorePose(
+      lookAt: selection.center(friend, world, scene)!,
+      distance: 4.8,
+      yaw: -math.pi / 2,
+    );
+    nav.configureView(orthographic: true, pitch: .1);
+    nav.animateLookAt(
+      selection.center(friend, world, scene)!,
+      preserveHeight: true,
+    );
+    await tester.pumpAndSettle();
+    final wall = selection.hovered;
+    expect(wall?.kind, SelectionKind.surface);
+    expect(wall!.id, contains('/wall-'));
     nav.animateDistance(.6);
     await tester.pumpAndSettle();
-    double opacity() => scene.meshes
-        .firstWhere((m) => m.id.startsWith('${wall.owner}/${wall.key}/'))
-        .material
-        .opacity;
-    expect(opacity(), inInclusiveRange(.05, .99));
+    expect(selection.hovered, friend);
+    final body = scene.meshById('@friend/friend-1/body')!;
+    expect(body.visible, true);
+    expect(body.material.opacity, 1);
+    expect(body.selectionGlow, 0);
     nav.animateDistance(4.8);
     await tester.pumpAndSettle();
-    expect(opacity(), 1);
-    for (final toggle in [null, 'Build controls', 'Properties']) {
-      if (toggle != null) await tester.tap(find.byTooltip(toggle));
-      nav.animateLookAt(center, preserveHeight: true);
-      await tester.pumpAndSettle();
-      await shakeCamera(tester);
-      await tester.pumpAndSettle();
-      expect(hidden.hasHidden, false);
-    }
-    await tester.tap(find.byTooltip('Edit controls'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('trash'));
-    nav.animateLookAt(center, preserveHeight: true);
-    await tester.pumpAndSettle();
-    await shakeCamera(tester);
-    await tester.pumpAndSettle();
-    expect(hidden.hasHidden, true);
-    await tester.tap(find.byTooltip('Build controls'));
-    await tester.pumpAndSettle();
-    expect(hidden.hasHidden, false);
-    expect(opacity(), 1);
+    expect(selection.hovered, wall);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -328,7 +389,7 @@ void main() {
     await tester.drag(view, const Offset(80, 0));
     await tester.pumpAndSettle();
     expect(visibility.hasHidden, false);
-    await tester.tap(find.byTooltip('Edit controls'));
+    selectRoomEditTool(tester, RoomEditTool.scissors);
     await tester.pumpAndSettle();
     await tester.tapAt(tester.getCenter(view));
     await tester.pump(const Duration(milliseconds: 60));

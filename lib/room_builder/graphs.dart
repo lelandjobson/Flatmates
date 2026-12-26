@@ -174,6 +174,12 @@ class RoomGraph {
         barriers[p.id] = edge;
       }
     }
+    for (final link in graph.links) {
+      if (graph.volumes[link.a]!.item.isVolume !=
+          graph.volumes[link.b]!.item.isVolume) {
+        blocked.add(link.key);
+      }
+    }
     final membership = <String, String>{}, groups = <String, Set<String>>{};
     // Saved entity order is creation order: adding a volume preserves the
     // room ID; splits retain the ID on the oldest surviving component.

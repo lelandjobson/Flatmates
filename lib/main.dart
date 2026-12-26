@@ -28,6 +28,10 @@ class FlatmatesApp extends StatelessWidget {
     return MaterialApp.router(
       title: 'Flatmates',
       debugShowCheckedModeBanner: false,
+      builder: (context, child) => TooltipVisibility(
+        visible: false,
+        child: child ?? const SizedBox.shrink(),
+      ),
       localizationsDelegates: const [
         AppLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,

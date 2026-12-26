@@ -1,3 +1,4 @@
+import 'residency_helpers.dart';
 import 'dart:convert';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'package:flutter/material.dart';
@@ -11,11 +12,42 @@ import 'package:flatmates/room_builder/friend_navigation.dart';
 import 'package:flatmates/room_builder/friend_simulation.dart';
 import 'package:flatmates/room_builder/friend_widgets.dart';
 import 'package:flatmates/room_builder/selection.dart';
-import 'package:flatmates/room_builder/tool_filters.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'view_test.dart' show app, screenshot;
 
 void main() {
+  test('standard friend geometry fits the shared walking envelope', () {
+    final world = RoomBuilderController();
+    final simulation = RoomFriendSimulation();
+    addTearDown(world.dispose);
+    addTearDown(simulation.dispose);
+    world.friends.clear();
+    for (var kind = 0; kind < 3; kind++) {
+      final friend = RoomFriend(
+        id: 'size-$kind',
+        kind: kind,
+        level: 1,
+        discovery: Offset.zero,
+      );
+      world.friends[friend.id] = friend;
+    }
+    simulation.sync(world);
+    for (final actor in simulation.actors.values) {
+      final vertices = actor.body.geometry.vertices;
+      for (final v in vertices) {
+        expect(
+          v.x * v.x + v.z * v.z,
+          lessThanOrEqualTo(friendRadius * friendRadius + 1e-9),
+        );
+        // World height at the maximum walking hop, excluding reveal jumps.
+        expect(v.y + actor.lift + .0255, lessThanOrEqualTo(friendHeadroom));
+      }
+      final ys = vertices.map((v) => v.y).toList()..sort();
+      expect(ys.last - ys.first, lessThanOrEqualTo(friendHeight + 1e-9));
+    }
+    expect(doorwayWidth, closeTo(friendClearance * 2, 1e-9));
+  });
+
   test(
     'eye size and spacing vary independently by friend and survive recreation',
     () {
@@ -251,6 +283,7 @@ void main() {
         isNull,
       );
       // Explicit schedules supply the destination; simulation still owns motion.
+      assignFixtureResidencies(w);
       w.advancePhase();
       expect(
         w.setActivityLocation(
@@ -299,7 +332,7 @@ void main() {
     expect(restored.stock, w.stock);
     expect(restored.friends.length, 2);
     expect(restored.friends['friend-1']!.collected, true);
-    expect(restored.toJson()['version'], 6);
+    expect(restored.toJson()['version'], 7);
   });
   test('collected friends remain assignable when there is no free floor', () {
     final w = RoomBuilderController(roomSide: .2);
@@ -317,7 +350,7 @@ void main() {
   });
 
   testWidgets(
-    'offscreen friend waypoint opens pinned properties and recenters',
+    'offscreen friend waypoints are optional and open pinned properties when enabled',
     (tester) async {
       final w = world();
       place(w, const Offset(.75, .75));
@@ -340,7 +373,16 @@ void main() {
             widget is InkWell &&
             widget.key.toString().contains('friend-waypoint'),
       );
+      expect(w.showFriendWaypoints.value, false);
+      expect(markers, findsNothing);
+      w.showFriendWaypoints.value = true;
+      await tester.pumpAndSettle();
       expect(markers, findsWidgets);
+      w.showFriendWaypoints.value = false;
+      await tester.pumpAndSettle();
+      expect(markers, findsNothing);
+      w.showFriendWaypoints.value = true;
+      await tester.pumpAndSettle();
       final old = tester.widget<RoomFriendOverlay>(
         find.byType(RoomFriendOverlay),
       );
@@ -352,10 +394,7 @@ void main() {
       );
       expect(properties.selection.selected?.kind, SelectionKind.friend);
       expect(old.camera.orthographicScale, scale);
-      expect(
-        find.byKey(const Key('schedule-morning')).hitTestable(),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('friend-stats')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -447,19 +486,11 @@ void main() {
           .widget<RoomFriendOverlay>(find.byType(RoomFriendOverlay))
           .onFriend(w.friends['friend-1']!);
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const Key('assign-friend')).hitTestable(),
-        findsOneWidget,
-      );
-      await tester.tap(find.byKey(const Key('assign-friend')));
+      expect(find.byKey(const Key('friend-stats')), findsOneWidget);
+      panel.selection.assign();
       await tester.pumpAndSettle();
       expect(panel.selection.assigning, 'friend-1');
-      expect(
-        tester
-            .widget<RoomToolFilters>(find.byKey(const Key('selection-filter')))
-            .enabled,
-        {SelectionKind.room},
-      );
+      expect(find.byKey(const Key('selection-filter')), findsNothing);
       await tester.tap(find.byKey(const Key('cancel-assignment')));
       await tester.pumpAndSettle();
       expect(panel.selection.selected, (

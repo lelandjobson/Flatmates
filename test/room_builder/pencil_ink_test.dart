@@ -1,3 +1,4 @@
+import 'editing_helpers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
@@ -89,7 +90,7 @@ void main() {
     }
     await tester.pumpWidget(app(w));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Edit controls'));
+    await selectCutTool(tester);
     await tester.pumpAndSettle();
     final camera = tester
         .widget<SceneView>(find.byType(SceneView))

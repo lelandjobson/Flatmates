@@ -1,3 +1,4 @@
+import 'residency_helpers.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,7 @@ void main() {
       final world = RoomDemo.wandering.createWorld();
       addTearDown(world.dispose);
       world.saveDraft(RoomItem.desk, deskExample());
+      assignFixtureResidencies(world);
       world.advancePhase();
       world.friends['friend-1']!
         ..experience = 42

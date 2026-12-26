@@ -63,7 +63,11 @@ List<FurniturePart> furnitureParts(RoomEntity e) {
       legs(.19);
       box('seat', b, .19, .035);
       box('back', Rect.fromLTWH(b.left, b.top, b.width, .025), .225, h - .225);
+    case RoomItem.bedBase:
+      legs(.08);
+      box('platform', b, .08, .02);
     case RoomItem.bed:
+    case RoomItem.twinBed:
       legs(.1);
       box('mattress', b, .1, .12);
       box('head', Rect.fromLTWH(b.left, b.top, b.width, .025), .05, .3);

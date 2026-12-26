@@ -46,7 +46,7 @@ void main() {
         events
             .where(
               (e) =>
-                  e.opcode != OperationOpcode.volumeCreated &&
+                  e.opcode != OperationOpcode.entityPlaced &&
                   e.opcode != OperationOpcode.friendCollected,
             )
             .map((e) => e.opcode),
@@ -74,12 +74,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.drag(
-      find.byKey(const Key('catalog-rows')),
-      const Offset(0, -64),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('catalog-window')));
+    await tester.tap(find.byKey(const ValueKey('catalog-partition')));
     await tester.pumpAndSettle();
     final before = world.encode();
     Color color() =>

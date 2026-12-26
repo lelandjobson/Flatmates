@@ -16,6 +16,7 @@ import '../gameplay/flatmates/flatmate_walk_style.dart';
 import 'controller.dart';
 import 'friends.dart';
 import 'friend_navigation.dart';
+import 'presentation.dart' show roomSurfaceDepth, roomBlobSurfaceGap;
 
 const mysteryFriendColor = Color(0xff92979e);
 const friendRevealDuration = Duration(milliseconds: 600);
@@ -63,7 +64,9 @@ class RoomFriendActor {
         ),
       );
   final String id;
+  // Geometry-to-bottom distance; the floor clearance must not squash/stretch.
   final double scale, lift;
+  double groundHeight = roomSurfaceDepth + roomBlobSurfaceGap + .003;
   Mesh body;
   final Mesh eyes;
   bool mystery;
@@ -124,7 +127,7 @@ class RoomFriendSimulation extends ChangeNotifier {
       return (
         raw.scaledUniform(scale),
         scale,
-        -raw.vertices.map((v) => v.y).reduce(math.min) * scale + .015,
+        -raw.vertices.map((v) => v.y).reduce(math.min) * scale,
       );
     });
   }
@@ -137,13 +140,28 @@ class RoomFriendSimulation extends ChangeNotifier {
         f.id,
         () => RoomFriendActor(f, data.$1, data.$2, data.$3),
       );
+      // Cache the receiving height on world changes, never scan geometry or
+      // query surfaces in the animation loop. Room floors include a base offset.
+      final floor = f.homeVolume == null
+          ? null
+          : world.surface(f.homeVolume!, 'floor');
+      a.groundHeight =
+          (floor?.frame.origin.y ?? 0) +
+          roomSurfaceDepth +
+          roomBlobSurfaceGap +
+          .003;
       if (a.mystery == f.collected) {
         a.mystery = !f.collected;
         a.body = _friendBody(f, data.$1);
       }
       if (!f.collected) a.revealProgress = null;
       final room = world.friendRoom(f);
-      final nav = room == null ? null : world.navigationFor(room);
+      final nav = f.collected
+          ? world.navigationForActivity(
+              f,
+              world.scheduledLocation(f, world.phase),
+            )
+          : null;
       if (a.activityTarget != f.activity?.target ||
           a.nav != nav ||
           a.room != room ||
@@ -166,7 +184,10 @@ class RoomFriendSimulation extends ChangeNotifier {
 
   void _visibility(RoomFriendActor a, RoomFriend f) {
     a.body.visible =
-        !f.collected || f.homeVolume != null || a.revealProgress != null;
+        !f.collected ||
+        f.homeVolume != null ||
+        f.activity != null ||
+        a.revealProgress != null;
     a.eyes.visible = a.body.visible && f.collected;
   }
 
@@ -292,11 +313,15 @@ class RoomFriendSimulation extends ChangeNotifier {
                 bodySize: .03,
               )
               .up
-        : math.sin(a.phase * 2) * .004;
+        : (1 + math.sin(a.phase * 2)) * .004;
     final reveal = a.revealProgress;
     final jump = reveal == null ? 0.0 : math.sin(math.pi * reveal) * .28;
     final stretch = reveal == null ? 0.0 : math.sin(2 * math.pi * reveal) * .16;
-    final position = Vector3(p.dx, a.lift * (1 + stretch) + hop + jump, -p.dy);
+    final position = Vector3(
+      p.dx,
+      a.lift * (1 + stretch) + a.groundHeight + hop + jump,
+      -p.dy,
+    );
     a.facing.tick(
       dt,
       moving: a.moving,

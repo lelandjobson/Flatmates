@@ -1,3 +1,4 @@
+import 'editing_helpers.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,8 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
-import 'package:flatmates/room_builder/selection.dart';
-import 'package:flatmates/room_builder/tool_filters.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'view_test.dart' show app, screenshot;
 import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
@@ -45,6 +44,74 @@ RoomEntity furniture(
 
 void main() {
   setUpAll(loadScreenshotFonts);
+  test(
+    'rotation carries supported furniture and preserves undo, stock and saves',
+    () {
+      final w = world();
+      final bed = furniture(w, RoomItem.bed, const Offset(.7, .9));
+      final pillow = furniture(
+        w,
+        RoomItem.pillow,
+        const Offset(.7, 1.1),
+        support: w.surface(bed.id, 'top'),
+      );
+      final before = w.encode(), stock = Map.of(w.stock);
+      expect(w.rotateFurniture(bed.id), isNull);
+      final turned = w.entities[bed.id]!;
+      final child = w.entities[pillow.id]!;
+      expect(turned.quarterTurns, 1);
+      expect(turned.object.region.bounds.width, closeTo(.7, 1e-9));
+      expect(
+        turned.object.region.bounds.center,
+        bed.object.region.bounds.center,
+      );
+      expect(
+        (child.object.region.bounds.center - const Offset(.5, .9)).distance,
+        lessThan(1e-8),
+      );
+      expect(child.quarterTurns, 1);
+      expect(child.support, bed.id);
+      expect(child.frame.origin.y, pillow.frame.origin.y);
+      expect(w.stock, stock);
+      final after = w.encode();
+      final loaded = RoomBuilderController.fromJson(jsonDecode(after));
+      addTearDown(loaded.dispose);
+      expect(loaded.encode(), after);
+      w.history(false);
+      expect(w.encode(), before);
+      w.history(true);
+      expect(w.encode(), after);
+      for (var i = 0; i < 3; i++) {
+        expect(w.rotateFurniture(bed.id), isNull);
+      }
+      expect(w.entities[bed.id]!.quarterTurns, 0);
+      expect(
+        (w.entities[pillow.id]!.object.region.bounds.center -
+                pillow.object.region.bounds.center)
+            .distance,
+        lessThan(1e-8),
+      );
+    },
+  );
+
+  test(
+    'rotation rejects missing support and collisions without a partial edit',
+    () {
+      final w = world();
+      final bed = furniture(w, RoomItem.bed, const Offset(.22, .9));
+      final before = w.encode();
+      expect(w.rotateFurniture(bed.id), isNotNull);
+      expect(w.encode(), before);
+      expect(w.rotateFurniture(w.volumes.first.id), isNotNull);
+      expect(w.encode(), before);
+      final desk = furniture(w, RoomItem.desk, const Offset(2.2, .9));
+      furniture(w, RoomItem.chair, const Offset(2.2, 1.2));
+      final crowded = w.encode();
+      expect(w.rotateFurniture(desk.id), isNotNull);
+      expect(w.encode(), crowded);
+    },
+  );
+
   test(
     'moving furniture and its pillow preserves identity, stock, history and saves',
     () {
@@ -156,9 +223,7 @@ void main() {
     const Size(390, 844),
     const Size(844, 390),
   ]) {
-    testWidgets('Move lifts and drops furniture and friends at $size', (
-      tester,
-    ) async {
+    testWidgets('Move places furniture and friends at $size', (tester) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -167,16 +232,17 @@ void main() {
       final desk = furniture(w, RoomItem.desk, const Offset(.7, .9));
       await tester.pumpWidget(app(w));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Edit controls'));
+      selectRoomEditTool(tester, RoomEditTool.scissors);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('move'));
+      selectRoomEditTool(tester, RoomEditTool.move);
       await tester.pumpAndSettle();
       final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
       final camera = scene.camera!;
-      camera.setTarget(Vector3(1.5, 0, -.75));
-      camera.setPosition(Vector3(1.5, 5, -.75));
+      // Keep both pickup points above the taller Build catalog in landscape.
+      camera.setTarget(Vector3(1.5, 0, -.4));
+      camera.setPosition(Vector3(1.5, 5, -.4));
       camera.setUp(Vector3(0, 0, -1));
-      camera.orthographicScale = 1.7;
+      camera.orthographicScale = 1.7 * (size.height / size.width).clamp(1, 3);
       w.showRoomColors.value = false;
       await tester.pumpAndSettle();
       final view = find.byKey(const Key('room-world'));
@@ -219,15 +285,15 @@ void main() {
   }
 
   testWidgets(
-    'invalid drop, pointer cancellation and target toggles preserve the world',
+    'invalid drop, pointer cancellation and switching tools preserve the world',
     (tester) async {
       final w = world();
       final desk = furniture(w, RoomItem.desk, const Offset(.7, .9));
       await tester.pumpWidget(app(w));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Edit controls'));
+      selectRoomEditTool(tester, RoomEditTool.scissors);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('move'));
+      selectRoomEditTool(tester, RoomEditTool.move);
       await tester.pumpAndSettle();
       final scene = tester.widget<SceneView>(find.byType(SceneView)).scene,
           view = find.byKey(const Key('room-world'));
@@ -277,16 +343,15 @@ void main() {
       await first.up();
       await tester.pumpAndSettle();
       expect(w.encode(), before);
-      await tester.tap(find.byKey(const Key('filter-object')));
-      await tester.pumpAndSettle();
-      final filters = tester.widget<RoomToolFilters>(
-        find.byKey(const Key('edit-target-filters')),
-      );
-      expect(filters.enabled, isNot(contains(SelectionKind.object)));
-      final disabled = await tester.startGesture(at);
+      expect(find.byKey(const Key('edit-target-filters')), findsNothing);
+      final interrupted = await tester.startGesture(at);
+      await interrupted.moveBy(const Offset(25, 0));
+      await tester.pump();
+      selectRoomEditTool(tester, RoomEditTool.scissors);
       await tester.pump();
       expect(scene.meshes.any((m) => m.id.startsWith('@move/')), false);
-      await disabled.up();
+      await interrupted.cancel();
+      await tester.pumpAndSettle();
       expect(w.entities.containsKey(desk.id), true);
       expect(w.encode(), before);
       await tester.pumpWidget(const SizedBox());

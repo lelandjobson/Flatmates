@@ -59,7 +59,7 @@ void main() {
         await step(1);
         topCenter(RoomItem.square);
         await step(1);
-        topCenter(RoomItem.window);
+        topCenter(RoomItem.column);
         await step(1);
         topCenter(RoomItem.desk);
         await step(1);
@@ -85,10 +85,10 @@ void main() {
         await tester.pumpAndSettle();
         topCenter(RoomItem.triangle);
         await step(1);
-        topCenter(RoomItem.window);
-        await tester.tap(find.byKey(const ValueKey('catalog-window')));
+        topCenter(RoomItem.column);
+        await tester.tap(find.byKey(const ValueKey('catalog-column')));
         await tester.pumpAndSettle();
-        topCenter(RoomItem.window);
+        topCenter(RoomItem.column);
         await step(1);
         topCenter(RoomItem.desk);
         await tester.tap(find.byKey(const ValueKey('catalog-bed')));
@@ -97,11 +97,11 @@ void main() {
         await step(1);
         topCenter(RoomItem.triangle);
         await step(1);
-        topCenter(RoomItem.window);
+        topCenter(RoomItem.column);
         await step(1);
         topCenter(RoomItem.bed);
         await step(-1);
-        topCenter(RoomItem.window);
+        topCenter(RoomItem.column);
         await step(-1);
         topCenter(RoomItem.triangle);
         expect(tester.takeException(), isNull);
@@ -232,7 +232,7 @@ void main() {
     await tester.pump();
     await g.moveBy(const Offset(0, -40));
     await tester.pump();
-    expect(selected, RoomItem.window);
+    expect(selected, RoomItem.column);
     await g.up();
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());

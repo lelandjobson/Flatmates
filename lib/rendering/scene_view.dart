@@ -28,12 +28,14 @@ class SceneView extends StatelessWidget {
     super.key,
     required this.scene,
     this.renderer,
+    this.useFallbackWhileLoading = false,
     this.gridMotif,
     this.groundOutlines,
     this.groundOutlineColor = kWorldOutlineColor,
     this.debugOptions = const SceneDebugOptions(),
   });
 
+  final bool useFallbackWhileLoading;
   final Scene scene;
   final SceneRendererController? renderer;
   final GridMotif? gridMotif;
@@ -66,6 +68,7 @@ class SceneView extends StatelessWidget {
           scene: scene,
           controller: control,
           fallback: canvas(),
+          loading: useFallbackWhileLoading ? canvas() : null,
         );
       },
     );
@@ -500,7 +503,7 @@ class ScenePainter extends CustomPainter {
           canvas.drawPath(
             path,
             Paint()
-              ..color = Colors.white.withValues(
+              ..color = face.selectionColor.withValues(
                 alpha: face.selectionGlow * face.opacity,
               ),
           );
@@ -514,7 +517,7 @@ class ScenePainter extends CustomPainter {
             final paint = Paint()
               ..color = Color.lerp(
                 settings.color,
-                Colors.white,
+                face.selectionColor,
                 face.selectionGlow,
               )!.withValues(alpha: face.opacity)
               ..strokeWidth = settings.width
@@ -1022,6 +1025,7 @@ class ScenePainter extends CustomPainter {
             pencilShades: pencilShades,
             pencilOpacity: mesh.pencilOpacity,
             selectionGlow: mesh.selectionGlow,
+            selectionColor: mesh.selectionColor,
             edgeShade: edgeShade,
             edgeShadeTransform: edgeShadeTransform,
             appearanceFilter: mesh.appearanceFilter,
@@ -1212,6 +1216,7 @@ class _ProjectedFace {
     this.pencilShades = const [],
     this.pencilOpacity = .35,
     this.selectionGlow = 0,
+    this.selectionColor = Colors.white,
     this.edgeShade,
     this.edgeShadeTransform,
     this.appearanceFilter,
@@ -1240,6 +1245,7 @@ class _ProjectedFace {
   final List<(SurfaceEdgeShade, Matrix4)> pencilShades;
   final double pencilOpacity;
   final double selectionGlow;
+  final Color selectionColor;
   final SurfaceEdgeShade? edgeShade;
   final Matrix4? edgeShadeTransform;
   final SurfaceTexture? texture;

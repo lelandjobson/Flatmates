@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart' show IconData, Icons;
 import 'package:vector_math/vector_math_64.dart';
 import '../protoplane/geometry.dart';
+import '../crafting/paper_splitting.dart' show splitPaperByCuts;
 import '../protoplane/models.dart';
 
 export '../protoplane/geometry.dart';
@@ -30,7 +31,16 @@ enum RoomItem {
   desk('Desk', Icons.desk, 2, 'desk'),
   chair('Chair', Icons.chair_alt, 2, 'chair'),
   bed('Bed', Icons.bed, 2, 'bed'),
-  pillow('Pillow', Icons.rectangle_outlined, 2, 'pillow');
+  pillow('Pillow', Icons.rectangle_outlined, 2, 'pillow'),
+  floor('Floor', Icons.square_outlined, 0, 'floor'),
+  leg('Leg', Icons.view_column_outlined, 2, 'leg'),
+  smallPanel('Small panel', Icons.crop_square, 2, 'smallPanel'),
+  widePanel('Wide panel', Icons.crop_landscape, 2, 'widePanel'),
+  bedBase('Bed base', Icons.bed_outlined, 2, 'bedBase'),
+  twinBed('Twin bed', Icons.single_bed_outlined, 2, 'twinBed'),
+  carpetSmall('Small carpet', Icons.texture, 2, 'carpetSmall'),
+  carpetMedium('Medium carpet', Icons.texture, 2, 'carpetMedium'),
+  carpetLarge('Large carpet', Icons.texture, 2, 'carpetLarge');
 
   const RoomItem(this.label, this.icon, this.category, this.blueprint);
   static final buildable = List<RoomItem>.unmodifiable(
@@ -47,10 +57,23 @@ enum RoomItem {
     _ => throw StateError('Unknown catalog category: $category'),
   };
   bool get isRoom => category == 0;
+  bool get isVolume => isRoom && this != floor;
+  bool get isCarpet => name.startsWith('carpet');
   bool get isWallStructure => isRoom || this == partition;
   bool get isOpening => this == door || this == window;
   Set<PlacementAction> get placementActions => switch (this) {
-    desk || chair || bed || pillow => const {PlacementAction.rotate},
+    desk ||
+    chair ||
+    bed ||
+    pillow ||
+    leg ||
+    smallPanel ||
+    widePanel ||
+    bedBase ||
+    twinBed ||
+    carpetSmall ||
+    carpetMedium ||
+    carpetLarge => const {PlacementAction.rotate},
     _ => const {},
   };
   Size get size => switch (this) {
@@ -61,6 +84,14 @@ enum RoomItem {
     chair => const Size(.2, .2),
     bed => const Size(.4, .7),
     pillow => const Size(.2, .12),
+    leg => const Size(.04, .04),
+    smallPanel => const Size(.2, .2),
+    widePanel => const Size(.48, .25),
+    bedBase => const Size(.4, .7),
+    twinBed => const Size(.28, .7),
+    carpetSmall => const Size(.35, .35),
+    carpetMedium => const Size(.65, .65),
+    carpetLarge => const Size(1, 1),
     _ => const Size(defaultRoomSide, defaultRoomSide),
   };
   double get height => switch (this) {
@@ -69,6 +100,12 @@ enum RoomItem {
     chair => .4,
     bed => .22,
     pillow => .06,
+    floor => 0,
+    leg => .3,
+    smallPanel || widePanel => .035,
+    bedBase => .1,
+    twinBed => .22,
+    carpetSmall || carpetMedium || carpetLarge => .008,
     partition => .01,
     door || window => .025,
     _ => 1,
@@ -146,16 +183,19 @@ class FaceMark {
     this.face,
     this.points, {
     this.cut = false,
+    this.meshFrame,
   });
   final String id, room, face;
   final List<Offset> points;
   final bool cut;
+  final CraftPlane? meshFrame;
   Map<String, dynamic> toJson() => {
     'id': id,
     'room': room,
     'face': face,
     'points': encodePoints(points),
     'cut': cut,
+    if (meshFrame != null) 'meshFrame': meshFrame!.toJson(),
   };
   factory FaceMark.fromJson(Map<String, dynamic> j) => FaceMark(
     j['id'],
@@ -163,6 +203,9 @@ class FaceMark {
     j['face'],
     decodePoints(j['points']),
     cut: j['cut'],
+    meshFrame: j['meshFrame'] == null
+        ? null
+        : CraftPlane.fromJson(j['meshFrame']),
   );
 }
 
@@ -188,7 +231,7 @@ bool sharesFace(Region a, Region b) => edges(
 ).any((e) => edges(b.outer).any((f) => near(e.$1, f.$2) && near(e.$2, f.$1)));
 
 List<Region> attachedFootprints(Region anchor, RoomItem item) {
-  final shape = item == RoomItem.square
+  final shape = item != RoomItem.triangle
       ? rectangle(1, 1).outer
       : [Offset.zero, const Offset(1, 0), Offset(.5, math.sqrt(3) / 2)];
   return [
@@ -202,53 +245,66 @@ List<Region> attachedFootprints(Region anchor, RoomItem item) {
   ];
 }
 
-/// Closed contours, or boundary-to-boundary cuts closed along each boundary arc.
-/// Both alternatives use the same polygon validation and subtraction as rooms.
-Region? contourCut(List<Offset> raw, Region face, double spacing) {
+/// Closed contours remove their interior. Open cuts follow the actual material
+/// boundaries (including previous holes), removing the smaller detached piece.
+/// Finite segment overlay never extends an unfinished stroke across the face.
+Region? contourCut(
+  List<Offset> raw,
+  Region face,
+  double spacing, {
+  List<Region>? material,
+}) {
   final points = <Offset>[];
   for (final p in raw) {
     if (points.isEmpty || !near(points.last, p)) points.add(p);
   }
-  if (points.length < 3) return null;
-  if ((points.first - points.last).distance < spacing * .55) {
+  if (points.length < 2) return null;
+  if (points.length >= 3 &&
+      (points.first - points.last).distance < spacing * .55) {
     points.removeLast();
     final r = Region(simplifyRing(points));
     return r.valid && face.containsRegion(r) ? r : null;
   }
-  final ring = face.outer;
-  int edgeAt(Offset p) => List.generate(ring.length, (i) => i).firstWhere(
-    (i) => onSegment(p, ring[i], ring[(i + 1) % ring.length]),
-    orElse: () => -1,
-  );
-  final start = edgeAt(points.first), end = edgeAt(points.last);
-  if (start < 0 || end < 0) return null;
-  List<Offset> arc(int from, int to) {
-    final result = <Offset>[];
-    var i = (from + 1) % ring.length;
-    for (var count = 0; count < ring.length; count++) {
-      result.add(ring[i]);
-      if (i == to) break;
-      i = (i + 1) % ring.length;
+  if (!simplePath(points, closed: false)) return null;
+  final candidates = <(Region, double)>[];
+  for (final part in material ?? [face]) {
+    bool onBoundary(Offset p) => part.rings.any(
+      (ring) => edges(ring).any((edge) => onSegment(p, edge.$1, edge.$2)),
+    );
+    if (!onBoundary(points.first) || !onBoundary(points.last)) continue;
+    final pieces = [
+      for (final (outer, holes) in splitPaperByCuts(
+        part.outer,
+        [for (var i = 1; i < points.length; i++) (points[i - 1], points[i])],
+        holes: part.holes,
+        finiteSegments: true,
+      ))
+        Region(simplifyRing(outer), holes),
+    ];
+    if (pieces.length < 2 || pieces.any((r) => !r.valid)) continue;
+    final area = pieces.fold(0.0, (sum, r) => sum + r.area);
+    if ((area - part.area).abs() > geometryEpsilon * math.max(1, part.area)) {
+      continue;
     }
-    return result;
+    for (final piece in pieces) {
+      // Saved cuts are simple contours. Existing empty holes remain empty;
+      // don't enclose a different intact island while dropping a hole ring.
+      final cut = Region(piece.outer);
+      if (!face.containsRegion(cut) ||
+          piece.area >= part.area - geometryEpsilon) {
+        continue;
+      }
+      final removed = cut
+          .clipTo(material ?? [face])
+          .fold(0.0, (sum, r) => sum + r.area);
+      if ((removed - piece.area).abs() <=
+          geometryEpsilon * math.max(1, removed)) {
+        candidates.add((cut, removed));
+      }
+    }
   }
-
-  final candidates =
-      [
-            Region(
-              simplifyRing([...points, if (start != end) ...arc(end, start)]),
-            ),
-            Region(simplifyRing([...points.reversed, ...arc(start, end)])),
-          ]
-          .where(
-            (r) =>
-                r.valid &&
-                face.containsRegion(r) &&
-                r.area < face.area - geometryEpsilon,
-          )
-          .toList()
-        ..sort((a, b) => a.area.compareTo(b.area));
-  return candidates.firstOrNull;
+  candidates.sort((a, b) => a.$2.compareTo(b.$2));
+  return candidates.firstOrNull?.$1;
 }
 
 /// Partition a segment at Boost-derived boundary intersections, then keep only

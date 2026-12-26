@@ -1,3 +1,5 @@
+import 'residency_helpers.dart';
+import 'editing_helpers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
@@ -33,6 +35,7 @@ void main() {
         isNull,
       );
       final desk = furniture(w, RoomItem.desk, const Offset(.4, .9));
+      assignFixtureResidencies(w);
       await tester.pumpWidget(app(w));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Properties'));
@@ -42,6 +45,10 @@ void main() {
       );
       properties.selection.select((kind: SelectionKind.friend, id: 'friend-1'));
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('activity-morning')), findsNothing);
+      expect(find.byKey(const Key('friend-stats')), findsOneWidget);
+      await isolateFriend(tester);
+      await tester.ensureVisible(find.byKey(const Key('activity-morning')));
       for (final phase in DayPhase.values) {
         expect(
           find.byKey(ValueKey('activity-${phase.name}')).hitTestable(),
@@ -60,6 +67,7 @@ void main() {
         ScheduledActivity.work,
       );
       await screenshot(tester, 'friend-schedule-${size.width.toInt()}');
+      await tester.ensureVisible(find.byKey(const Key('location-morning')));
       await tester.tap(find.byKey(const Key('location-morning')));
       await tester.pumpAndSettle();
       expect(find.byTooltip('Cancel location'), findsOneWidget);
@@ -79,6 +87,7 @@ void main() {
         w.friends['friend-1']!.schedule[DayPhase.morning]!.location!.entityId,
         desk.id,
       );
+      await tester.ensureVisible(find.byKey(const Key('pipeline-morning')));
       await tester.tap(find.byKey(const Key('pipeline-morning')));
       await tester.pumpAndSettle();
       expect(find.byType(FriendPipelineView), findsOneWidget);
@@ -101,14 +110,17 @@ void main() {
       expect(w.friends['friend-1']!.pipeline.nodes.length, 1);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Crafting'));
-      await tester.pumpAndSettle();
-      expect(find.byTooltip('Work Areas'), findsNothing);
-      await screenshot(tester, 'daily-crafting-${size.width.toInt()}');
       await tester.tap(find.byKey(const Key('advance-phase')));
       await tester.pumpAndSettle();
       expect(w.phase, DayPhase.afternoon);
       expect(w.crafting.records.single.issue, isNotNull);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('craft-area-tab-personal')),
+      );
+      await tester.tap(find.byKey(const ValueKey('craft-area-tab-personal')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('room-crafting-overlay')), findsOneWidget);
+      await screenshot(tester, 'daily-crafting-${size.width.toInt()}');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     });
@@ -134,6 +146,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    for (final icon in [
+      Icons.wb_twilight,
+      Icons.light_mode_outlined,
+      Icons.dark_mode_outlined,
+    ]) {
+      expect(find.byIcon(icon), findsOneWidget);
+      expect(find.text(w.phase.label), findsNothing);
+      await tester.tap(find.byKey(const Key('advance-phase')));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Day 1000'), findsOneWidget);
     expect(tester.takeException(), isNull);
     expect(
       find.byKey(const Key('advance-phase')).hitTestable(),

@@ -9,6 +9,7 @@ material {
     { type: float, name: saturation, default: 1 },
     { type: float, name: highlighted, default: 0 },
     { type: float, name: selection_glow, default: 0 },
+    { type: vec4, name: selection_color, hint: source_color, default: [1, 1, 1, 1] },
     { type: float, name: unlit, default: 0 },
     { type: float, name: ambient, default: 0.7 },
     { type: vec4, name: light0, default: [0, 1, 0, 0] },
@@ -44,7 +45,7 @@ fragment {
     float gray = dot(display, vec3(0.2126, 0.7152, 0.0722));
     display = mix(vec3(gray), display, material_params.saturation);
     material.base_color = vec4(SRGBToLinear(display), 1.0);
-    material.base_color.rgb = mix(material.base_color.rgb, vec3(1.0), material_params.selection_glow);
+    material.base_color.rgb = mix(material.base_color.rgb, material_params.selection_color.rgb, material_params.selection_glow);
     PrepareMaterial(material);
   }
 }

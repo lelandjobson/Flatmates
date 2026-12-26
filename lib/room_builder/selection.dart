@@ -9,7 +9,7 @@ import '../geometry/geometry.dart' show Geometry;
 import 'controller.dart';
 import 'friend_simulation.dart';
 
-enum SelectionKind { friend, object, volume, room }
+enum SelectionKind { friend, object, surface, volume, room }
 
 typedef RoomTarget = ({SelectionKind kind, String id});
 const selectionSilver = Color(0xffa8c9e5);
@@ -63,6 +63,7 @@ class RoomSelection extends ChangeNotifier {
     Vector3? lo, hi;
     for (final mesh in scene.meshes) {
       final includes = switch (target.kind) {
+        SelectionKind.surface => mesh.id.startsWith('${target.id}/'),
         SelectionKind.friend => mesh.id == '@friend/${target.id}/body',
         SelectionKind.room =>
           world.roomGraph.rooms[target.id]?.volumes.contains(
@@ -100,7 +101,11 @@ class RoomSelection extends ChangeNotifier {
 
   /// Explicit selections, including reselecting a pinned target.
   int selectionRevision = 0;
-  final filters = <SelectionKind>{SelectionKind.friend, SelectionKind.object};
+  final filters = <SelectionKind>{
+    SelectionKind.object,
+    SelectionKind.friend,
+    SelectionKind.surface,
+  };
   SelectionKind? get filter => filters.length == 1 ? filters.single : null;
   String? assigning;
   void select(RoomTarget? target) {
@@ -119,18 +124,15 @@ class RoomSelection extends ChangeNotifier {
   void setFilter(SelectionKind? kind) {
     filters
       ..clear()
-      ..addAll(
-        kind == null ? [SelectionKind.friend, SelectionKind.object] : [kind],
-      );
+      ..addAll([kind ?? SelectionKind.object]);
+    if (selected != null && !filters.contains(selected!.kind)) selected = null;
+    assigning = null;
     hover(null);
     notifyListeners();
   }
 
   void toggleFilter(SelectionKind kind) {
-    if (!filters.remove(kind)) filters.add(kind);
-    if (selected != null && !filters.contains(selected!.kind)) selected = null;
-    hovered = null;
-    notifyListeners();
+    setFilter(kind);
   }
 
   void assign([RoomTarget? friend]) {
@@ -152,6 +154,8 @@ class RoomSelection extends ChangeNotifier {
 
   void reconcile(RoomBuilderController world) {
     bool exists(RoomTarget t) => switch (t.kind) {
+      SelectionKind.surface =>
+        world.surface(t.id.split('/').first, t.id.split('/')[1]) != null,
       SelectionKind.friend => world.friends.containsKey(t.id),
       SelectionKind.room => world.roomGraph.rooms.containsKey(t.id),
       _ => world.entities.containsKey(t.id),
@@ -167,6 +171,7 @@ class RoomSelection extends ChangeNotifier {
   String title(RoomBuilderController world, RoomTarget? t) {
     if (t == null) return '';
     return switch (t.kind) {
+      SelectionKind.surface => t.id.split('/')[1] == 'floor' ? 'Floor' : 'Wall',
       SelectionKind.friend => world.friends[t.id]?.displayName ?? '',
       SelectionKind.room =>
         'Room ${world.roomGraph.rooms.keys.toList().indexOf(t.id) + 1}',
@@ -218,6 +223,13 @@ class RoomSelection extends ChangeNotifier {
           id: world.roomGraph.roomOfVolume[e.id]!,
         );
       }
+      if (e.item.isRoom && allowed.contains(SelectionKind.surface)) {
+        final parts = id.split('/');
+        if (parts.length > 1 &&
+            (parts[1] == 'floor' || parts[1].startsWith('wall-'))) {
+          return (kind: SelectionKind.surface, id: '${e.id}/${parts[1]}');
+        }
+      }
       final kind = e.item.isRoom ? SelectionKind.volume : SelectionKind.object;
       return allowed.contains(kind) ? (kind: kind, id: e.id) : null;
     }
@@ -265,6 +277,7 @@ Rect? projectedBounds(
   Size viewport,
 ) {
   bool includes(Mesh m) => switch (target.kind) {
+    SelectionKind.surface => m.id.startsWith('${target.id}/'),
     SelectionKind.friend => m.id == '@friend/${target.id}/body',
     SelectionKind.room =>
       world.roomGraph.rooms[target.id]?.volumes.contains(

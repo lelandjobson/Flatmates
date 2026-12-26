@@ -1,14 +1,20 @@
 import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui';
+import 'package:collection/collection.dart' show HeapPriorityQueue;
 import '../geometry/polygon_union.dart' show splitAllAtIntersections;
 import 'model.dart';
 import 'graphs.dart';
 
 const friendRadius = .10;
-const friendClearance = .12;
+const friendHeight = friendRadius * 2;
+const friendClearance = friendRadius + .02;
+// Includes the .015 floor lift and up to .0255 of walking hop, plus headroom.
+const friendHeadroom = friendHeight + .05;
 const friendNavStep = .075;
-typedef WalkCell = (int, int);
+// Grid coordinates are integral; doorway approach points may lie between cells.
+// Both use the same world conversion and Euclidean search costs.
+typedef WalkCell = (num, num);
 
 // Boost.Geometry projected_point: clamp the scalar projection before measuring.
 double pointSegmentDistance(Offset p, Offset a, Offset b) {
@@ -92,36 +98,41 @@ class FriendNavigation {
         }
       }
     }
-    // A narrow doorway can sit between lattice rows. Join nearby safe cells
-    // across its threshold using the same full-segment clearance test as every
-    // other edge, without increasing grid density for the entire household.
+    // A narrow doorway need not coincide with a grid line. Insert its exact
+    // approach points (at most two per opening), joined to nearby safe cells.
+    // Grid-to-grid diagonals alone cannot reliably cross a .24-wide aperture.
     for (final (entry, exit) in passages) {
+      if (!clearSegment(entry, exit)) continue;
       List<WalkCell> nearby(Offset p) {
         final x = (p.dx / friendNavStep).round();
         final y = (p.dy / friendNavStep).round();
         return [
           for (var dx = -1; dx <= 1; dx++)
             for (var dy = -1; dy <= 1; dy++)
-              if (neighbors.containsKey((x + dx, y + dy))) (x + dx, y + dy),
+              if (neighbors.containsKey((x + dx, y + dy)) &&
+                  clearSegment(p, at((x + dx, y + dy))))
+                (x + dx, y + dy),
         ];
       }
 
-      final candidates =
-          [
-            for (final a in nearby(entry))
-              for (final b in nearby(exit)) (a, b),
-          ]..sort(
-            (a, b) => (at(a.$1) - at(a.$2)).distanceSquared.compareTo(
-              (at(b.$1) - at(b.$2)).distanceSquared,
-            ),
-          );
-      for (final (a, b) in candidates) {
-        if (a == b || !clearSegment(at(a), at(b))) continue;
-        if (!neighbors[a]!.contains(b)) {
-          neighbors[a]!.add(b);
-          neighbors[b]!.add(a);
-        }
-        break;
+      final entryCells = nearby(entry), exitCells = nearby(exit);
+      if (entryCells.isEmpty || exitCells.isEmpty) continue;
+      final a = (entry.dx / friendNavStep, entry.dy / friendNavStep);
+      final b = (exit.dx / friendNavStep, exit.dy / friendNavStep);
+      neighbors.putIfAbsent(a, () => []);
+      neighbors.putIfAbsent(b, () => []);
+      void connect(WalkCell from, WalkCell to) {
+        if (from == to || neighbors[from]!.contains(to)) return;
+        neighbors[from]!.add(to);
+        neighbors[to]!.add(from);
+      }
+
+      connect(a, b);
+      for (final cell in entryCells) {
+        connect(a, cell);
+      }
+      for (final cell in exitCells) {
+        connect(b, cell);
       }
     }
     for (final key in neighbors.keys) {
@@ -197,15 +208,41 @@ class FriendNavigation {
     return best;
   }
 
+  /// Number of expanded nodes in the most recent search (for diagnostics).
+  int lastRouteVisited = 0;
+
   List<WalkCell> route(WalkCell start, WalkCell end, {int? maxVisited}) {
+    lastRouteVisited = 0;
     if (component[start] == null || component[start] != component[end]) {
       return [];
     }
-    final parent = <WalkCell, WalkCell?>{start: null},
-        queue = Queue<WalkCell>()..add(start);
+    // Euclidean costs account for diagonals and off-grid doorway bridges.
+    // The same distance to the goal is an admissible, consistent heuristic.
+    double distance(WalkCell a, WalkCell b) =>
+        math.sqrt(math.pow(a.$1 - b.$1, 2) + math.pow(a.$2 - b.$2, 2));
+    final parent = <WalkCell, WalkCell?>{start: null};
+    final costs = <WalkCell, double>{start: 0};
+    var serial = 0;
+    final queue =
+        HeapPriorityQueue<
+            ({WalkCell cell, double cost, double score, int serial})
+          >((a, b) {
+            final score = a.score.compareTo(b.score);
+            if (score != 0) return score;
+            final progress = b.cost.compareTo(a.cost);
+            return progress != 0 ? progress : a.serial.compareTo(b.serial);
+          })
+          ..add((
+            cell: start,
+            cost: 0,
+            score: distance(start, end),
+            serial: serial++,
+          ));
     while (queue.isNotEmpty) {
-      if (maxVisited != null && parent.length > maxVisited) return [];
-      final current = queue.removeFirst();
+      final entry = queue.removeFirst(), current = entry.cell;
+      if (entry.cost != costs[current]) continue;
+      if (maxVisited != null && lastRouteVisited >= maxVisited) return [];
+      lastRouteVisited++;
       if (current == end) {
         final path = <WalkCell>[];
         WalkCell? p = end;
@@ -216,10 +253,16 @@ class FriendNavigation {
         return path.reversed.toList();
       }
       for (final next in neighbors[current]!) {
-        if (!parent.containsKey(next)) {
-          parent[next] = current;
-          queue.add(next);
-        }
+        final cost = entry.cost + distance(current, next);
+        if (cost >= (costs[next] ?? double.infinity)) continue;
+        costs[next] = cost;
+        parent[next] = current;
+        queue.add((
+          cell: next,
+          cost: cost,
+          score: cost + distance(next, end),
+          serial: serial++,
+        ));
       }
     }
     return [];

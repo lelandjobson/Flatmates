@@ -1,3 +1,4 @@
+import 'editing_helpers.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -144,7 +145,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(
         tester.getSize(find.byKey(const Key('room-catalog'))).height,
-        closeTo(116, .01),
+        closeTo(84, .01),
       );
       final item = find.byKey(const ValueKey('catalog-square'));
       expect(tester.getSize(item).width, greaterThanOrEqualTo(44));
@@ -153,7 +154,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(world.rooms.length, 1);
       await screenshot(tester, 'world-${size.width.toInt()}');
-      await tester.tap(find.byTooltip('Edit controls'));
+      await selectCutTool(tester);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await screenshot(tester, 'edit-${size.width.toInt()}');
@@ -263,7 +264,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(RoomCatalog), findsNothing);
     expect(find.byType(RoomFocusReticle), findsNothing);
-    expect(tester.getSize(view).height, greaterThan(openHeight));
+    expect(tester.getSize(view).height, openHeight);
     expect(tester.getCenter(find.byTooltip('Build controls')), iconPosition);
     await tester.tap(view);
     await tester.pumpAndSettle();
@@ -325,7 +326,7 @@ void main() {
       world.place(world.preview(RoomItem.square, const Offset(.5, .5)));
       await tester.pumpWidget(app(world));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Edit controls'));
+      await selectCutTool(tester);
       await tester.pumpAndSettle();
       final view = find.byKey(const Key('room-world'));
       final camera = tester
@@ -357,7 +358,7 @@ void main() {
       expect(camera.target, target);
       expect(camera.orthographicScale, scale);
       await screenshot(tester, 'global-focus');
-      await tester.tap(find.byTooltip('Edit controls'));
+      await tester.tap(find.byTooltip('Build controls'));
       await tester.pumpAndSettle();
       expect(
         tester
@@ -378,7 +379,7 @@ void main() {
     world.place(world.preview(RoomItem.square, const Offset(.5, .5)));
     await tester.pumpWidget(app(world));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Edit controls'));
+    await selectCutTool(tester);
     await tester.pumpAndSettle();
     final view = find.byKey(const Key('room-world'));
     final camera = tester
@@ -429,7 +430,7 @@ void main() {
     await tester.pumpAndSettle();
     expect((camera.position - position).length, lessThan(1e-6));
     expect((camera.target - target).length, lessThan(1e-6));
-    await tester.tap(find.byTooltip('scissors'));
+    await selectCutTool(tester);
     await tester.pumpAndSettle();
     await draw([
       Offset.zero,
@@ -441,10 +442,10 @@ void main() {
     expect(world.marks.where((m) => m.cut).length, 1);
     expect((camera.position - position).length, lessThan(1e-6));
     await screenshot(tester, 'cut-face');
-    await tester.tap(find.byTooltip('Undo'));
+    world.history(false);
     await tester.pumpAndSettle();
     expect(world.marks.where((m) => m.cut), isEmpty);
-    await tester.tap(find.byTooltip('Redo'));
+    world.history(true);
     await tester.pumpAndSettle();
     expect(world.marks.where((m) => m.cut).length, 1);
     await tester.pumpWidget(const SizedBox());
@@ -492,7 +493,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets(
-    'vertical catalog swipes switch category and scrolling cancels long press',
+    'one catalog row ignores vertical swipes and horizontal scrolling cancels long press',
     (tester) async {
       final world = RoomBuilderController(roomSide: 1);
       addTearDown(world.dispose);
@@ -504,8 +505,23 @@ void main() {
         600,
       );
       await tester.pumpAndSettle();
+      expect(
+        tester.widget<RoomCatalog>(find.byType(RoomCatalog)).selected,
+        RoomItem.square,
+      );
+      expect(find.byKey(const Key('catalog-category-title')), findsNothing);
+      final width = tester
+          .getSize(find.byKey(const ValueKey('catalog-square')))
+          .width;
+      await tester.drag(
+        find.byKey(const Key('catalog-rows')),
+        Offset(-2 * width, 0),
+      );
+      await tester.pumpAndSettle();
       final desk = find.byKey(const ValueKey('catalog-desk'));
       expect(desk.hitTestable(), findsOneWidget);
+      await tester.tap(desk);
+      await tester.pumpAndSettle();
       expect(
         tester.widget<RoomCatalog>(find.byType(RoomCatalog)).selected,
         RoomItem.desk,
@@ -620,21 +636,12 @@ void main() {
             target - camera.forward * (camera.position - camera.target).length;
         camera.setPosition(eye);
         camera.setTarget(target);
-        await tester.drag(
-          find.byKey(const Key('catalog-rows')),
-          const Offset(0, -64),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(ValueKey('catalog-${item.name}')));
-        await tester.pumpAndSettle();
+        // Windows remain loadable legacy geometry, but are no longer in Build.
+        expect(find.byKey(const ValueKey('catalog-window')), findsNothing);
         expect(
-          tester
-              .widget<RoomFocusReticle>(find.byType(RoomFocusReticle))
-              .selectable,
-          isTrue,
+          world.place(world.preview(item, const Offset(.5, .4), support: wall)),
+          isNull,
         );
-        await tester.tap(view);
-        await tester.pump(const Duration(milliseconds: 350));
         await tester.pumpAndSettle();
         final placed = world.entities.values.last;
         expect(placed.item, item);

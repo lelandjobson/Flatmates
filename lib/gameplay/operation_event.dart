@@ -1,7 +1,7 @@
 /// Transient operation outcomes. These are events, not saved world state or
 /// instructions to show a particular widget. Presentation subscribes separately.
 enum OperationOpcode {
-  volumeCreated,
+  entityPlaced,
   friendCollected,
   assignmentRejected,
   placementRejected,

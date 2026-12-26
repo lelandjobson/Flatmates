@@ -7,25 +7,24 @@ extension RoomActivities on RoomBuilderController {
   }
 
   Offset? _scheduledDestination(RoomFriend friend, ActivityLocation location) {
-    final room = friendRoom(friend), target = activityLocationPoint(location);
-    if (!friend.collected || room == null || target == null) return null;
-    final entity = entities[location.entityId]!;
-    final rooms = entity.item.isRoom
-        ? {roomGraph.roomOfVolume[entity.id]}
-        : objectGraph.nodes[entity.id]?.rooms ?? <String>{};
-    if (!rooms.any(doorwayGraph.connectedRooms(room).contains)) return null;
-    final nav = navigationFor(room);
+    final target = activityLocationPoint(location);
+    if (!friend.collected || target == null) return null;
+    final nav = navigationForActivity(friend, location);
+    if (nav == null) return null;
+    final entity = entities[location.entityId];
     final start = nav.nearest(
       friend.position,
       available: (p) => nav.clearSegment(friend.position, p),
     );
     if (start == null) return null;
     final at = Offset(target.x, -target.z);
-    final footprint = objectGraph.nodes[entity.id]?.footprint;
+    final footprint = objectGraph.nodes[entity?.id]?.footprint;
     final candidates =
         nav.components[nav.component[start]!].where((cell) {
           final p = FriendNavigation.at(cell);
-          if (entity.item.isRoom) return (p - at).distance <= .15;
+          if (entity == null || entity.item.isRoom) {
+            return (p - at).distance <= .15;
+          }
           return footprint != null &&
               edges(
                 footprint.outer,
@@ -39,6 +38,10 @@ extension RoomActivities on RoomBuilderController {
   }
 
   void _advanceActivities() {
+    if (paper != null) {
+      _paperPhase();
+      return;
+    }
     _reconcileActivities();
     for (final friend in friends.values.where((f) => f.collected)) {
       final slot = friend.schedule[phase]!;
@@ -51,7 +54,9 @@ extension RoomActivities on RoomBuilderController {
             (friend.happiness +
                     switch (slot.activity) {
                       ScheduledActivity.play => 2,
-                      ScheduledActivity.rest => 3,
+                      ScheduledActivity.rest => restBenefit(
+                        scheduledLocation(friend, phase),
+                      ),
                       ScheduledActivity.work => 0,
                     })
                 .clamp(0, 100);
@@ -76,17 +81,17 @@ extension RoomActivities on RoomBuilderController {
       if (preserveIdle &&
           friend.collected &&
           friendRoom(friend) != null &&
-          friend.activity?.kind == RoomActivity.idle) {
+          friend.activity?.manualPause == true) {
         continue;
       }
       final location = scheduledLocation(friend, phase);
       final destination = location == null
           ? null
           : _scheduledDestination(friend, location);
-      friend.activity = !friend.collected || friendRoom(friend) == null
+      friend.activity = !friend.collected
           ? null
           : destination == null
-          ? FriendActivity.idle
+          ? const FriendActivity(RoomActivity.idle)
           : FriendActivity(
               switch (friend.schedule[phase]!.activity) {
                 ScheduledActivity.play => RoomActivity.play,

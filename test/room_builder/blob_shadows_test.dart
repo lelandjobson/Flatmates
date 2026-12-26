@@ -51,6 +51,7 @@ void main() {
         (m) => m.id.startsWith('@blob/${pillow.id}/'),
       );
       expect(originalPillow.id, contains('/${bed.id}/top/'));
+      expect(originalPillow.groundPlane, false);
       Map<String, Offset> offsets(double x) => {
         bed.id: Offset(x, 0),
         pillow.id: Offset(x, 0),
@@ -63,6 +64,7 @@ void main() {
         );
         expect(blobs.length, 2);
         expect(blobs.every((m) => m.id.contains('/floor/')), true);
+        expect(blobs.every((m) => m.groundPlane), true);
         expect(
           blobs.every(
             (m) => m.geometry.vertices.every(

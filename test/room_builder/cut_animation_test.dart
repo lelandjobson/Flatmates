@@ -1,3 +1,4 @@
+import 'editing_helpers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -267,7 +268,7 @@ void main() {
       world.cutEffects.style = style;
       await tester.pumpWidget(app(world));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Edit controls'));
+      await selectCutTool(tester);
       await tester.pumpAndSettle();
       final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
       final wall = world.surface(world.volumes.single.id, 'wall-0-0')!;

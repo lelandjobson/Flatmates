@@ -169,12 +169,15 @@ void main() {
       final selected = tester.getCenter(
         find.byKey(const ValueKey('catalog-triangle')),
       );
-      await tester.tap(find.byTooltip('Edit controls'));
+      await tester.tap(find.byTooltip('Properties'));
       await tester.pumpAndSettle();
       expect(
         tester
             .widget<IconButton>(
-              find.byKey(const ValueKey('control-set-toggle-1')),
+              find.byWidgetPredicate(
+                (widget) =>
+                    widget is IconButton && widget.tooltip == 'Properties',
+              ),
             )
             .isSelected,
         isTrue,
@@ -211,7 +214,7 @@ void main() {
       expect(find.byTooltip('Clear world'), findsNothing);
       final dev = tester.getRect(find.text('devtools')),
           rotation = tester.getRect(find.byTooltip('Rotate left'));
-      expect(dev.top, greaterThanOrEqualTo(rotation.bottom));
+      expect(dev.bottom, lessThanOrEqualTo(rotation.top));
       await tester.tap(find.text('devtools'));
       await tester.pumpAndSettle();
       expect(find.byType(TabBar), findsOneWidget);
@@ -269,7 +272,7 @@ void main() {
       world.history(true);
       await tester.pumpAndSettle();
       expect(
-        events.where((e) => e.opcode == OperationOpcode.volumeCreated),
+        events.where((e) => e.opcode == OperationOpcode.entityPlaced),
         isEmpty,
       );
       expect(floor().material.color, roomFloorColor);

@@ -4,17 +4,58 @@ import 'controller.dart';
 import 'friends.dart';
 import 'model.dart';
 
+const _assignmentForeground = Color(0xff202b36);
+
 extension ScheduledActivityDisplay on ScheduledActivity {
   IconData get icon => switch (this) {
     ScheduledActivity.play => Icons.sports_esports_outlined,
     ScheduledActivity.work => Icons.construction,
     ScheduledActivity.rest => Icons.bedtime_outlined,
   };
-  Color get color => switch (this) {
-    ScheduledActivity.play => const Color(0xff51436b),
-    ScheduledActivity.work => const Color(0xff755536),
-    ScheduledActivity.rest => const Color(0xff345c72),
-  };
+}
+
+class FriendStats extends StatelessWidget {
+  const FriendStats({super.key, required this.world, required this.friend});
+  final RoomBuilderController world;
+  final RoomFriend friend;
+  @override
+  Widget build(BuildContext context) {
+    Widget stat(IconData icon, String value, String label) => Semantics(
+      label: '$label $value',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 18, color: Colors.white70),
+          const SizedBox(width: 5),
+          Text(value, style: const TextStyle(fontSize: 12)),
+        ],
+      ),
+    );
+    return Wrap(
+      key: const Key('friend-stats'),
+      alignment: WrapAlignment.center,
+      spacing: 16,
+      runSpacing: 8,
+      children: [
+        stat(
+          Icons.sentiment_satisfied_alt,
+          '${friend.happiness}%',
+          'Happiness',
+        ),
+        stat(
+          Icons.account_balance_wallet_outlined,
+          '${friend.spendingLimit} budget',
+          'Spending budget',
+        ),
+        stat(
+          Icons.trending_up,
+          '≈${world.estimatedFriendIncome(friend)}/day',
+          'Estimated income',
+        ),
+        stat(Icons.star_outline, '${friend.progressionLevel}', 'Level'),
+      ],
+    );
+  }
 }
 
 class FriendScheduleCards extends StatelessWidget {
@@ -22,78 +63,103 @@ class FriendScheduleCards extends StatelessWidget {
     super.key,
     required this.world,
     required this.friend,
+    required this.selected,
+    required this.onSelected,
     required this.onLocation,
-    required this.onPipeline,
   });
   final RoomBuilderController world;
   final RoomFriend friend;
-  final ValueChanged<DayPhase> onLocation;
-  final VoidCallback onPipeline;
+  final DayPhase selected;
+  final ValueChanged<DayPhase> onSelected, onLocation;
   @override
   Widget build(BuildContext context) => Row(
     children: [
       for (final phase in DayPhase.values)
         Expanded(
-          child: Card(
-            key: ValueKey('schedule-${phase.name}'),
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            color: friend.schedule[phase]!.activity.color,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  phase.label,
-                  maxLines: 1,
-                  style: const TextStyle(fontSize: 11),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            child: Material(
+              key: ValueKey('schedule-${phase.name}'),
+              color: phase.assignmentColor.withValues(alpha: .2),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(
+                  color: selected == phase ? Colors.white : Colors.transparent,
+                  width: 2,
                 ),
-                SizedBox(
-                  height: 36,
-                  child: IconButton(
-                    key: ValueKey('activity-${phase.name}'),
-                    tooltip: friend.schedule[phase]!.activity.name,
-                    padding: EdgeInsets.zero,
-                    icon: Icon(friend.schedule[phase]!.activity.icon, size: 22),
-                    onPressed: () => world.setFriendActivity(
-                      friend.id,
-                      phase,
-                      ScheduledActivity
-                          .values[(friend.schedule[phase]!.activity.index + 1) %
-                          ScheduledActivity.values.length],
-                    ),
-                  ),
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    SizedBox(
-                      width: 40,
-                      height: 36,
-                      child: IconButton(
-                        key: ValueKey('location-${phase.name}'),
-                        tooltip: world.activityLocationLabel(
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => onSelected(phase),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        phase.label,
+                        maxLines: 1,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: IconButton(
+                              key: ValueKey('activity-${phase.name}'),
+                              color: Colors.white,
+                              tooltip: friend.schedule[phase]!.activity.name,
+                              padding: EdgeInsets.zero,
+                              icon: Icon(
+                                friend.schedule[phase]!.activity.icon,
+                                size: 22,
+                              ),
+                              onPressed: () => world.setFriendActivity(
+                                friend.id,
+                                phase,
+                                ScheduledActivity.values[(friend
+                                            .schedule[phase]!
+                                            .activity
+                                            .index +
+                                        1) %
+                                    ScheduledActivity.values.length],
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: IconButton(
+                              key: ValueKey('location-${phase.name}'),
+                              color: Colors.white,
+                              tooltip: 'Assign location',
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(Icons.place_outlined, size: 20),
+                              onPressed: () => onLocation(phase),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        world.activityLocationLabel(
                           world.scheduledLocation(friend, phase),
                         ),
-                        padding: EdgeInsets.zero,
-                        icon: const Icon(Icons.place_outlined, size: 20),
-                        onPressed: () => onLocation(phase),
-                      ),
-                    ),
-                    if (friend.schedule[phase]!.activity ==
-                        ScheduledActivity.work)
-                      SizedBox(
-                        width: 36,
-                        height: 36,
-                        child: IconButton(
-                          key: ValueKey('pipeline-${phase.name}'),
-                          tooltip: 'Crafting pipeline',
-                          padding: EdgeInsets.zero,
-                          icon: const Icon(Icons.code, size: 20),
-                          onPressed: onPipeline,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Colors.white70,
                         ),
                       ),
-                  ],
+                    ],
+                  ),
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -148,18 +214,31 @@ class DailyCraftingOverlay extends StatelessWidget {
               child: InkWell(
                 onTap: () => onFriend(friend),
                 child: Material(
-                  color: const Color(0xdd755536),
+                  color: phase.assignmentColor,
                   borderRadius: BorderRadius.circular(8),
                   child: Padding(
                     padding: const EdgeInsets.all(5),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        for (final item in items) Icon(item.icon, size: 20),
-                        if (items.isEmpty) const Icon(Icons.code, size: 20),
+                        for (final item in items)
+                          Icon(
+                            item.icon,
+                            size: 20,
+                            color: _assignmentForeground,
+                          ),
+                        if (items.isEmpty)
+                          const Icon(
+                            Icons.code,
+                            size: 20,
+                            color: _assignmentForeground,
+                          ),
                         Text(
                           '${phase.index + 1}',
-                          style: const TextStyle(fontSize: 10),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: _assignmentForeground,
+                          ),
                         ),
                       ],
                     ),
@@ -205,6 +284,7 @@ class DailyCraftingTools extends StatelessWidget {
                     : world.objectGraph.nodes[entity.id]?.rooms ?? <String>{};
                 return ListTile(
                   dense: true,
+                  tileColor: phase.assignmentColor.withValues(alpha: .18),
                   leading: Text(friend.emoji),
                   title: Text(
                     '${phase.label} · ${rooms.map((r) => 'Room ${world.roomGraph.rooms.keys.toList().indexOf(r) + 1}').join(', ')}',

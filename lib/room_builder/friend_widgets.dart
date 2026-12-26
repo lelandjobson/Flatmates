@@ -6,8 +6,8 @@ import 'controller.dart';
 import 'friends.dart';
 import 'friend_simulation.dart';
 import 'selection.dart';
-import 'tool_filters.dart';
 import 'friend_work_widgets.dart';
+import 'alerts_widget.dart';
 
 class RoomDayControls extends StatelessWidget {
   const RoomDayControls({
@@ -24,10 +24,21 @@ class RoomDayControls extends StatelessWidget {
     builder: (context, _) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Flexible(
-          child: Text(
-            'Day ${world.day} · ${world.phase.label}',
-            key: const Key('room-day'),
+        Flexible(child: Text('Day ${world.day}', key: const Key('room-day'))),
+        const SizedBox(width: 8),
+        AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 180),
+          child: Icon(
+            switch (world.phase) {
+              DayPhase.morning => Icons.wb_twilight,
+              DayPhase.afternoon => Icons.light_mode_outlined,
+              DayPhase.evening => Icons.dark_mode_outlined,
+            },
+            key: ValueKey(world.phase),
+            semanticLabel: world.phase.label,
+            size: 22,
           ),
         ),
         IconButton(
@@ -47,15 +58,11 @@ class RoomProperties extends StatelessWidget {
     super.key,
     required this.world,
     required this.selection,
-    required this.onRoster,
-    this.onLocation,
-    this.onPipeline,
+    this.onResidency,
   });
+  final ValueChanged<RoomFriend>? onResidency;
   final RoomBuilderController world;
   final RoomSelection selection;
-  final VoidCallback onRoster;
-  final void Function(RoomFriend, DayPhase)? onLocation;
-  final ValueChanged<RoomFriend>? onPipeline;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([world, selection]),
@@ -92,28 +99,24 @@ class RoomProperties extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Expanded(
+                  Flexible(
                     child: Text(
                       '${f!.emoji} ${f.displayName}',
+                      key: const Key('properties-name'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  if (selection.selected != null)
+                  if (onResidency != null)
                     IconButton(
-                      key: const Key('assign-friend'),
-                      tooltip: 'Assign home',
-                      icon: const Icon(Icons.home_outlined),
-                      onPressed: () => selection.assign((
-                        kind: SelectionKind.friend,
-                        id: f.id,
-                      )),
-                      constraints: const BoxConstraints.tightFor(
-                        width: 36,
-                        height: 32,
+                      key: const Key('friend-residency'),
+                      onPressed: () => onResidency!(f),
+                      icon: const Icon(
+                        Icons.home_outlined,
+                        semanticLabel: 'Residency',
                       ),
-                      padding: EdgeInsets.zero,
                     ),
                   if (selection.selected != null)
                     IconButton(
@@ -121,24 +124,19 @@ class RoomProperties extends StatelessWidget {
                       tooltip: 'Stop following',
                       onPressed: () => selection.select(null),
                       icon: const Icon(Icons.close),
-                      constraints: const BoxConstraints.tightFor(
-                        width: 36,
-                        height: 32,
-                      ),
-                      padding: EdgeInsets.zero,
                     ),
                 ],
               ),
-              Text(
-                'Skill ${f.skillLevel} · ${f.moduleCapacity} modules · ${f.actionBudget} actions',
-                style: const TextStyle(fontSize: 11),
-              ),
-              FriendScheduleCards(
-                world: world,
-                friend: f,
-                onLocation: (phase) => onLocation?.call(f, phase),
-                onPipeline: () => onPipeline?.call(f),
-              ),
+              FriendStats(world: world, friend: f),
+              if (onResidency != null)
+                Text(
+                  'RESIDENCY · ${world.needsResidency(f)
+                      ? 'UNASSIGNED'
+                      : f.residency!.sleepsOnFloor
+                      ? 'FLOOR'
+                      : 'BED'}',
+                  style: const TextStyle(fontSize: 11, letterSpacing: .5),
+                ),
             ],
           ),
         );
@@ -149,24 +147,7 @@ class RoomProperties extends StatelessWidget {
           children: [
             Row(
               children: [
-                Expanded(
-                  child: RoomToolFilters(
-                    key: const Key('selection-filter'),
-                    available: selection.assigning != null
-                        ? const [SelectionKind.room]
-                        : const [
-                            SelectionKind.friend,
-                            SelectionKind.object,
-                            SelectionKind.room,
-                          ],
-                    enabled: selection.assigning != null
-                        ? const {SelectionKind.room}
-                        : selection.filters,
-                    onToggle: selection.assigning != null
-                        ? null
-                        : selection.toggleFilter,
-                  ),
-                ),
+                const Spacer(),
                 if (selection.assigning != null)
                   IconButton(
                     key: const Key('cancel-assignment'),
@@ -192,20 +173,12 @@ class RoomProperties extends StatelessWidget {
                       minHeight: 44,
                     ),
                   ),
-                IconButton(
-                  tooltip: 'Friends',
-                  onPressed: onRoster,
-                  icon: const Icon(Icons.people_outline),
-                  constraints: const BoxConstraints(
-                    minHeight: 44,
-                    minWidth: 44,
-                  ),
-                ),
               ],
             ),
             if (title.isNotEmpty)
               Text(
                 title,
+                key: const Key('properties-name'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -218,13 +191,71 @@ class RoomProperties extends StatelessWidget {
             if (f?.collected == true) ...[
               Text(world.activityLabel(f!)),
               Text(
-                'Level ${f.skillLevel} · ${f.experience} XP · ${f.happiness} happiness',
+                'Level ${world.paper == null ? f.skillLevel : f.progressionLevel} · ${f.experience} XP · ${f.happiness} happiness',
               ),
             ],
           ],
         ),
       );
     },
+  );
+}
+
+/// The same thought card is used in the world and in the friend action switcher.
+class RoomFriendThought extends StatelessWidget {
+  const RoomFriendThought({
+    super.key,
+    required this.friend,
+    required this.feeling,
+    required this.urgent,
+    this.onResidency,
+  });
+  final RoomFriend friend;
+  final String feeling;
+  final bool urgent;
+  final VoidCallback? onResidency;
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    ignoring: !urgent || onResidency == null,
+    child: GestureDetector(
+      key: ValueKey('friend-alert-${friend.id}'),
+      onTap: urgent && onResidency != null ? () => onResidency!() : null,
+      child: AlertPulse(
+        severity: urgent ? RoomAlertSeverity.urgent : RoomAlertSeverity.info,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 42,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: urgent
+                  ? const Icon(
+                      Icons.home_outlined,
+                      color: Color(0xffb75145),
+                      semanticLabel: 'Residency needed',
+                    )
+                  : Text(
+                      friend.collected ? feeling : '?',
+                      key: ValueKey('friend-thought-${friend.id}'),
+                      style: TextStyle(
+                        fontSize: 23,
+                        color: friend.collected
+                            ? null
+                            : const Color(0xff50565c),
+                        fontWeight: friend.collected ? null : FontWeight.bold,
+                      ),
+                    ),
+            ),
+            CustomPaint(size: const Size(10, 7), painter: _Caret()),
+          ],
+        ),
+      ),
+    ),
   );
 }
 
@@ -240,9 +271,13 @@ class RoomFriendOverlay extends StatelessWidget {
     required this.properties,
     required this.onFriend,
     required this.onRoster,
+    this.onResidency,
     this.heldFriend,
+    this.availableBounds,
   });
+  final ValueChanged<RoomFriend>? onResidency;
   final String? heldFriend;
+  final Rect? availableBounds;
   final RoomBuilderController world;
   final RoomFriendSimulation simulation;
   final RoomSelection selection;
@@ -254,63 +289,28 @@ class RoomFriendOverlay extends StatelessWidget {
   final VoidCallback onRoster;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([simulation, selection]),
+    listenable: Listenable.merge([
+      simulation,
+      world,
+      selection,
+      world.showFriendWaypoints,
+    ]),
     builder: (context, _) {
       if (viewport.isEmpty) return const SizedBox();
       final children = <Widget>[];
-      final labelStyle = DefaultTextStyle.of(context).style.merge(
-        const TextStyle(
-          fontSize: 11,
-          color: Colors.white,
-          shadows: [Shadow(color: Colors.black, blurRadius: 3)],
-        ),
-      );
-      final outlines = <RoomTarget, ({Rect bounds, String name})>{};
-      if (properties) {
-        for (final target in <RoomTarget>{
-          ?selection.hovered,
-          ?selection.selected,
-        }) {
-          final bounds = projectedBounds(
-            target,
-            world,
-            scene,
-            camera,
-            viewport,
+      final safe =
+          availableBounds?.deflate(22) ??
+          Rect.fromLTRB(
+            28,
+            70,
+            math.max(28, viewport.width - 28),
+            math.max(70, viewport.height - 28),
           );
-          if (bounds == null) continue;
-          final name = selection.title(world, target).toUpperCase();
-          final label = TextPainter(
-            text: TextSpan(text: name, style: labelStyle),
-            textDirection: Directionality.of(context),
-            textScaler: MediaQuery.textScalerOf(context),
-            maxLines: 1,
-            ellipsis: '…',
-          )..layout(maxWidth: math.max(0, viewport.width - 12));
-          final width = math.max(bounds.width, label.width + 12);
-          // Reserve an inside header so the name clears the entity and reticle.
-          outlines[target] = (
-            bounds: Rect.fromLTRB(
-              bounds.center.dx - width / 2,
-              bounds.top - label.height - 12,
-              bounds.center.dx + width / 2,
-              bounds.bottom,
-            ),
-            name: name,
-          );
-          label.dispose();
-        }
-      }
-      final safe = Rect.fromLTRB(
-        28,
-        70,
-        math.max(28, viewport.width - 28),
-        math.max(70, viewport.height - 28),
-      );
       final occupied = <Rect>[];
       var overflow = 0;
       for (final f in world.friends.values) {
         if (f.id == heldFriend) continue;
+        final urgent = world.needsResidency(f);
         final actor = simulation.actors[f.id];
         if (actor == null || !actor.body.visible) continue;
         final projection = camera.projectToScreenOrEdge(
@@ -320,7 +320,17 @@ class RoomFriendOverlay extends StatelessWidget {
         );
         if (projection == null) continue;
         final screen = projection.raw;
+        final target = (kind: SelectionKind.friend, id: f.id);
+        final controlled =
+            properties &&
+            f.collected &&
+            selection.assigning == null &&
+            (selection.selected ?? selection.hovered) == target;
         if (!projection.onScreen) {
+          if (!world.showFriendWaypoints.value ||
+              (availableBounds != null && availableBounds!.height < 44)) {
+            continue;
+          }
           final direction = screen - safe.center;
           final sx = direction.dx.abs() < .001
               ? double.infinity
@@ -379,53 +389,38 @@ class RoomFriendOverlay extends StatelessWidget {
               ),
             ),
           );
-        } else if (!f.collected ||
-            actor.thought.showFeelingCard ||
-            selection.selected == (kind: SelectionKind.friend, id: f.id)) {
-          final target = (kind: SelectionKind.friend, id: f.id);
-          final bounds =
-              outlines[target]?.bounds ??
-              projectedBounds(target, world, scene, camera, viewport);
+        } else if (!controlled &&
+            (urgent ||
+                !f.collected ||
+                actor.thought.showFeelingCard ||
+                selection.selected == target)) {
+          final bounds = projectedBounds(
+            target,
+            world,
+            scene,
+            camera,
+            viewport,
+          );
           if (bounds == null) continue;
-          var left = (bounds.center.dx - 21)
+          final left = (bounds.center.dx - 21)
               .clamp(4.0, math.max(4.0, viewport.width - 46))
               .toDouble();
-          var top = math.max(4.0, bounds.top - 48);
-          if (outlines.containsKey(target) && top + 43 > bounds.top) {
-            // At the viewport's top edge, keep the thought beside the label.
-            left = bounds.right + 8;
-            if (left + 42 > viewport.width - 4) left = bounds.left - 50;
-            if (left < 4) continue;
-            top = bounds.top.clamp(4.0, math.max(4.0, viewport.height - 47));
+          final top = math.max(4.0, bounds.top - 48);
+          final thoughtRect = Rect.fromLTWH(left, top, 42, 43);
+          if (availableBounds != null &&
+              (!availableBounds!.contains(thoughtRect.topLeft) ||
+                  !availableBounds!.contains(thoughtRect.bottomRight))) {
+            continue;
           }
           children.add(
             Positioned(
               left: left,
               top: top,
-              child: IgnorePointer(
-                child: Column(
-                  children: [
-                    Container(
-                      width: 42,
-                      height: 36,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(9),
-                      ),
-                      child: Text(
-                        f.collected ? actor.thought.feeling?.icon ?? '☺' : '?',
-                        key: ValueKey('friend-thought-${f.id}'),
-                        style: TextStyle(
-                          fontSize: 23,
-                          color: f.collected ? null : const Color(0xff50565c),
-                          fontWeight: f.collected ? null : FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    CustomPaint(size: const Size(10, 7), painter: _Caret()),
-                  ],
-                ),
+              child: RoomFriendThought(
+                friend: f,
+                feeling: actor.thought.feeling?.icon ?? '☺',
+                urgent: urgent,
+                onResidency: onResidency == null ? null : () => onResidency!(f),
               ),
             ),
           );
@@ -448,49 +443,15 @@ class RoomFriendOverlay extends StatelessWidget {
       if (overflow > 0) {
         children.add(
           Positioned(
-            right: 6,
-            bottom: 6,
+            right: availableBounds == null
+                ? 6
+                : viewport.width - availableBounds!.right,
+            bottom: availableBounds == null
+                ? 6
+                : viewport.height - availableBounds!.bottom,
             child: TextButton(onPressed: onRoster, child: Text('+$overflow')),
           ),
         );
-      }
-      if (properties) {
-        for (final entry in outlines.entries) {
-          final target = entry.key;
-          final box = entry.value.bounds;
-          final name = entry.value.name;
-          final key = target == selection.selected
-              ? 'selection-outline'
-              : 'hover-outline';
-          children.add(
-            Positioned.fromRect(
-              rect: box,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  key: ValueKey(key),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: Colors.white, width: 2),
-                  ),
-                  child: ClipRect(
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Align(
-                        alignment: Alignment.topLeft,
-                        child: Text(
-                          name,
-                          key: ValueKey('$key-name'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: labelStyle,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        }
       }
       return Stack(clipBehavior: Clip.hardEdge, children: children);
     },

@@ -3,6 +3,13 @@ import '../protoplane/housing.dart' show DayPhase;
 export '../protoplane/housing.dart' show DayPhase;
 
 extension RoomDayPhase on DayPhase {
+  /// Assignment colors belong to the time slot, independent of its activity.
+  Color get assignmentColor => switch (this) {
+    DayPhase.morning => const Color(0xffe6c65a),
+    DayPhase.afternoon => const Color(0xff83bf90),
+    DayPhase.evening => const Color(0xff80a9dc),
+  };
+
   String get label => switch (this) {
     DayPhase.morning => 'Morning',
     DayPhase.afternoon => 'Afternoon',
@@ -22,14 +29,21 @@ enum RoomActivity {
 
 /// One commitment for the current phase. Null node/target means doing nothing.
 class FriendActivity {
-  const FriendActivity(this.kind, {this.nodeId, this.target});
-  static const idle = FriendActivity(RoomActivity.idle);
+  const FriendActivity(
+    this.kind, {
+    this.nodeId,
+    this.target,
+    this.manualPause = false,
+  });
+  static const idle = FriendActivity(RoomActivity.idle, manualPause: true);
+  final bool manualPause;
   final RoomActivity kind;
   final String? nodeId;
   final Offset? target;
 
   Map<String, dynamic> toJson() => {
     'kind': kind.name,
+    if (kind == RoomActivity.idle) 'paused': manualPause,
     'node': nodeId,
     'target': target == null ? null : [target!.dx, target!.dy],
   };
@@ -52,6 +66,11 @@ class FriendActivity {
         (target != null && (!target.dx.isFinite || !target.dy.isFinite))) {
       throw const FormatException('Invalid friend activity');
     }
-    return FriendActivity(kind, nodeId: j['node'], target: target);
+    return FriendActivity(
+      kind,
+      nodeId: j['node'],
+      target: target,
+      manualPause: kind == RoomActivity.idle && (j['paused'] as bool? ?? true),
+    );
   }
 }

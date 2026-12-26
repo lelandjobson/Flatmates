@@ -1,8 +1,8 @@
+import 'editing_helpers.dart';
 import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/dev_tools.dart';
 import 'package:flatmates/room_builder/model.dart';
@@ -15,9 +15,9 @@ import 'wall_visibility_test.dart' show shakeCamera;
 import 'package:flatmates/room_builder/wall_visibility.dart';
 
 void main() {
-  for (final tool in ['scissors']) {
+  for (final tool in ['Scissors']) {
     testWidgets(
-      '$tool previews hovered architecture, isolates it and restores the scene',
+      '$tool previews reticle architecture, isolates it and restores the scene',
       (tester) async {
         final world = RoomBuilderController();
         addTearDown(world.dispose);
@@ -33,9 +33,7 @@ void main() {
         );
         await tester.pumpWidget(app(world));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Edit controls'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip(tool));
+        await selectCutTool(tester);
         await tester.pumpAndSettle();
         final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
         final navigation = state.navigation as MapLookCameraController;
@@ -48,13 +46,16 @@ void main() {
               s.regions.isNotEmpty &&
               s.frame.point(s.frame.region.bounds.center).z.abs() < .03,
         );
-        // Hover preview must work past the old distance < 3 gate.
+        // Reticle preview must work past the old distance < 3 gate.
         navigation.restorePose(
-          lookAt: Vector3(1.5, .5, 0),
+          lookAt: wall.frame.point(wall.frame.region.bounds.center),
           distance: 4,
           yaw: -math.pi / 2,
         );
-        navigation.animateLookAt(Vector3(1.5, .5, 0), preserveHeight: true);
+        navigation.animateLookAt(
+          wall.frame.point(wall.frame.region.bounds.center),
+          preserveHeight: true,
+        );
         await tester.pumpAndSettle();
         final view = find.byKey(const Key('room-world'));
         Offset at(RoomSurface s) =>
@@ -63,19 +64,19 @@ void main() {
               s.frame.point(s.frame.region.bounds.center),
               tester.getSize(view),
             )!;
+        FaceInkPainter ink() => tester
+            .widgetList<CustomPaint>(find.byType(CustomPaint))
+            .map((w) => w.painter)
+            .whereType<FaceInkPainter>()
+            .single;
+        // Unified selection previews geometry with glow; dots appear on isolation.
+        expect(ink().focus, isNull);
         final pointer = await tester.createGesture(
           kind: PointerDeviceKind.mouse,
         );
         await pointer.addPointer(location: at(wall));
         await pointer.moveTo(at(wall) + const Offset(1, 0));
         await tester.pumpAndSettle();
-        FaceInkPainter ink() => tester
-            .widgetList<CustomPaint>(find.byType(CustomPaint))
-            .map((w) => w.painter)
-            .whereType<FaceInkPainter>()
-            .single;
-        expect(ink().focus?.owner, wall.owner);
-        expect(ink().focus?.key, wall.key);
         expect(state.globalFocus, false);
         expect(
           scene.meshes
@@ -173,9 +174,7 @@ void main() {
         await pointer.moveTo(tester.getCenter(view));
         await tester.pump();
         expect(ink().focus?.owner, wall.owner);
-        await tester.tapAt(at(wall));
-        await tester.pump(const Duration(milliseconds: 60));
-        await tester.tapAt(at(wall));
+        await tester.tap(find.byKey(const Key('exit-isolation')));
         await tester.pumpAndSettle();
         expect(state.globalFocus, false);
         expect(scene.meshes.map((m) => m.id).toSet(), meshIds);
@@ -207,7 +206,7 @@ void main() {
         await shakeCamera(tester);
         await tester.pumpAndSettle();
         expect((state.visibility as RoomVisibility).hasHidden, false);
-        await tester.tap(find.byTooltip('trash'));
+        await tester.tap(find.byTooltip('Build controls'));
         await tester.pumpAndSettle();
         expect(
           scene.meshes.any(

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import '../geometry/polygon_union.dart';
+import '../protoplane/geometry.dart' show Region;
 
 /// Splits a polygon into faces using cut segments via planar face detection.
 ///
@@ -27,10 +28,13 @@ List<List<Offset>> splitPolygonByCuts(
 ///
 /// A hole that a cut opens becomes part of that piece's exterior. Untouched
 /// holes stay attached to the piece that still contains them.
+/// With [finiteSegments], only the drawn segments cut; otherwise each line
+/// extends through the sheet as in the original paper-cutting interaction.
 List<(List<Offset> exterior, List<List<Offset>> holes)> splitPaperByCuts(
   List<Offset> polygon,
   List<(Offset, Offset)> cutSegments, {
   List<List<Offset>> holes = const [],
+  bool finiteSegments = false,
 }) {
   if (polygon.length < 3) return [(polygon, holes)];
   final validHoles = [
@@ -41,14 +45,44 @@ List<(List<Offset> exterior, List<List<Offset>> holes)> splitPaperByCuts(
 
   final clipped = <(Offset, Offset)>[];
   for (final seg in cutSegments) {
-    clipped.addAll(_clipLineToSolid(seg.$1, seg.$2, polygon, validHoles));
+    clipped.addAll(
+      _clipLineToSolid(
+        seg.$1,
+        seg.$2,
+        polygon,
+        validHoles,
+        finite: finiteSegments,
+      ),
+    );
   }
   if (clipped.isEmpty) return [(polygon, validHoles)];
 
   final solid = _solidFacesFromGraph(polygon, validHoles, clipped);
   if (solid.isEmpty) {
+    if (finiteSegments) return [(polygon, validHoles)];
     final exteriors = _splitExteriorOnly(polygon, cutSegments);
     return _attachHoles(exteriors, validHoles);
+  }
+  if (finiteSegments) {
+    // A stroke attached only to a hole creates a disconnected graph component.
+    // Its surrounding face is represented by nested boundary walks. Overlay
+    // those walks with the original solid, removing contained smaller faces
+    // from their parents, so an enlarged hole remains on the larger piece.
+    final original = Region(polygon, validHoles);
+    final contours = [for (final ring in solid) Region(ring)];
+    if (contours.any((r) => !r.valid)) return [(polygon, validHoles)];
+    final result = <(List<Offset>, List<List<Offset>>)>[];
+    for (final contour in contours) {
+      var parts = contour.clipTo([original]);
+      for (final inner in contours) {
+        if (inner.area >= contour.area || !contour.containsRegion(inner)) {
+          continue;
+        }
+        parts = [for (final part in parts) ...part.subtract(inner)];
+      }
+      result.addAll(parts.map((r) => (r.outer, r.holes)));
+    }
+    return result;
   }
   return _attachHoles(solid, validHoles);
 }
@@ -186,11 +220,7 @@ bool _holeIsOpenInAny(List<Offset> hole, List<List<Offset>> faces) {
   return false;
 }
 
-bool _isInSolid(
-  Offset p,
-  List<Offset> exterior,
-  List<List<Offset>> holes,
-) {
+bool _isInSolid(Offset p, List<Offset> exterior, List<List<Offset>> holes) {
   if (!isInsidePolygon(p, exterior)) return false;
   for (final hole in holes) {
     if (isInsidePolygon(p, hole)) return false;
@@ -204,13 +234,16 @@ List<(Offset, Offset)> _clipLineToSolid(
   Offset a,
   Offset b,
   List<Offset> exterior,
-  List<List<Offset>> holes,
-) {
+  List<List<Offset>> holes, {
+  bool finite = false,
+}) {
   final dx = b.dx - a.dx;
   final dy = b.dy - a.dy;
   if (dx * dx + dy * dy < planarEpsilon * planarEpsilon) return const [];
 
-  final hits = <double>[];
+  final hits = <double>[
+    if (finite) ...[0, 1],
+  ];
   void addHits(List<Offset> ring) {
     for (var i = 0; i < ring.length; i++) {
       final t = _lineSegmentIntersectionT(
@@ -219,7 +252,7 @@ List<(Offset, Offset)> _clipLineToSolid(
         ring[i],
         ring[(i + 1) % ring.length],
       );
-      if (t != null) hits.add(t);
+      if (t != null && (!finite || (t >= 0 && t <= 1))) hits.add(t);
     }
   }
 

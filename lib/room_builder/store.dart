@@ -20,10 +20,10 @@ class RoomBuilderStore {
   Future<RoomBuilderController> load() async {
     await _pending;
     final file = File('${directory.path}/world.json');
-    if (!await file.exists()) return RoomBuilderController();
+    if (!await file.exists()) return RoomBuilderController(paperGame: true);
     final json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
     final world = _decodeWorld(json);
-    if ([1, 2, 3, 4, 5].contains(json['version'])) {
+    if ([1, 2, 3, 4, 5, 6].contains(json['version'])) {
       // Keep the original world before the next atomic upgraded save.
       final backup = File('${directory.path}/world.v${json['version']}.json');
       if (!await backup.exists()) await file.copy(backup.path);

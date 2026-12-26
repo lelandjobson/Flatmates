@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import '../gameplay/friends/friend_instance.dart';
 import '../user/friend_provider.dart';
 import 'activities.dart';
+import 'residency.dart';
+export 'residency.dart';
 import 'friend_crafting.dart';
 import '../pipeline/model.dart';
 import '../pipeline/limits.dart';
@@ -39,11 +41,15 @@ class RoomFriend {
     required this.discovery,
     this.collected = false,
     this.homeVolume,
+    this.residency,
     Offset? position,
     this.experience = 0,
     this.happiness = 50,
     this.activity,
     this.skillLevel = 1,
+    this.progressionLevel = 1,
+    this.badNights = 0,
+    this.departedDay,
     Map<DayPhase, FriendSlot>? schedule,
     PipelineDefinition? pipeline,
     Map<String, int>? visits,
@@ -65,11 +71,24 @@ class RoomFriend {
   final Offset discovery;
   bool collected;
   String? homeVolume;
+  FriendResidency? residency;
   Offset position;
   // `level` is the encounter unlock level, part of the persistent identity.
   int experience, happiness;
   FriendActivity? activity;
   final int skillLevel;
+  int progressionLevel, badNights;
+  int? departedDay;
+  int get spendingLimit =>
+      ((3 + 2 * (progressionLevel - 1)) * (.5 + happiness / 100)).floor();
+  void gainXp() {
+    experience += 10;
+    while (experience >= 50 * progressionLevel) {
+      experience -= 50 * progressionLevel;
+      progressionLevel++;
+    }
+  }
+
   final Map<DayPhase, FriendSlot> schedule;
   PipelineDefinition pipeline;
   int get moduleCapacity => friendPipelineCells(skillLevel).length;
@@ -90,11 +109,15 @@ class RoomFriend {
     'discovery': [discovery.dx, discovery.dy],
     'collected': collected,
     'homeVolume': homeVolume,
+    'residency': residency?.toJson(),
     'position': [position.dx, position.dy],
     'experience': experience,
     'happiness': happiness,
     'activity': activity?.toJson(),
     'skillLevel': skillLevel,
+    'progressionLevel': progressionLevel,
+    'badNights': badNights,
+    'departedDay': departedDay,
     'schedule': schedule.map((k, v) => MapEntry(k.name, v.toJson())),
     'pipeline': pipeline.toJson(),
     'visits': Map<String, int>.of(visits),
@@ -117,7 +140,10 @@ class RoomFriend {
     final experience = (j['experience'] ?? 0) as int;
     final happiness = (j['happiness'] ?? 50) as int;
     final visits = Map<String, int>.from(j['visits'] ?? {});
-    if (kind < 0 ||
+    if ((j['progressionLevel'] ?? 1) < 1 ||
+        (j['badNights'] ?? 0) < 0 ||
+        (j['departedDay'] != null && j['departedDay'] < 1) ||
+        kind < 0 ||
         kind >= kBedroomFriendTemplates.length ||
         level < 1 ||
         j['id'] != 'friend-$level' ||
@@ -135,8 +161,14 @@ class RoomFriend {
       position: point('position'),
       collected: j['collected'] as bool,
       homeVolume: j['homeVolume'],
+      residency: j['residency'] == null
+          ? null
+          : FriendResidency.fromJson(Map<String, dynamic>.from(j['residency'])),
       experience: experience,
       skillLevel: skill,
+      progressionLevel: j['progressionLevel'] ?? 1,
+      badNights: j['badNights'] ?? 0,
+      departedDay: j['departedDay'],
       schedule: j['schedule'] == null
           ? null
           : {

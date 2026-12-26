@@ -8,6 +8,7 @@ import 'controller.dart';
 import 'model.dart';
 import 'presentation.dart';
 import 'dot_stroke.dart';
+import 'grid_dots.dart';
 import 'pencil_ink.dart';
 
 /// Batched, depth-tested face decorations. Cache by content; camera panning
@@ -16,6 +17,26 @@ class RoomGpuInk {
   RoomGpuInk({RoomPencilInk? ink}) : ink = ink ?? RoomPencilInk();
   final RoomPencilInk ink;
   final _cache = <String, (Object, Mesh)>{};
+  final _gridMeshes = <int, Mesh>{};
+
+  /// Update only material coverage while a refinement fades; geometry is shared.
+  Set<Mesh> updateGridOpacity(RoomGridDots dots) {
+    final opacity = {for (final layer in dots.layers) layer.id: layer.opacity};
+    final changed = <Mesh>{};
+    for (final entry in _gridMeshes.entries) {
+      final value = opacity[entry.key] ?? 0;
+      if (entry.value.material.opacity == value) continue;
+      entry.value.material = MaterialModel(
+        color: roomDotColor,
+        opacity: value,
+        doubleSided: true,
+        strokeEdges: false,
+      );
+      changed.add(entry.value);
+    }
+    return changed;
+  }
+
   List<Mesh> build(
     RoomBuilderController world,
     Camera camera,
@@ -24,7 +45,9 @@ class RoomGpuInk {
     RoomSurface? focus,
     List<Offset> stroke = const [],
     bool cutting = false,
+    RoomGridDots? gridDots,
   }) {
+    _gridMeshes.clear();
     final output = <Mesh>[];
     final used = <String>{};
     void add(
@@ -118,13 +141,23 @@ class RoomGpuInk {
               Offset(math.cos(i * math.pi / 6), math.sin(i * math.pi / 6)) *
                   radius,
       ];
-      add('@grid/${s.owner}/${s.key}', f, [
-        for (final p in faceDots(s, spacing)) disc(p, unit * 1.7),
-      ], roomDotColor);
+      final layers =
+          gridDots?.layers ?? [GridDotLayer(0, faceDots(s, spacing), 1, 1)];
+      for (final layer in layers) {
+        final id = '@grid/${s.owner}/${s.key}/${layer.id}';
+        add(
+          id,
+          f,
+          [for (final p in layer.points) disc(p, unit * 1.7)],
+          roomDotColor,
+          coverage: layer.opacity,
+        );
+        if (_cache[id] case final cached?) _gridMeshes[layer.id] = cached.$2;
+      }
       add('@vertices/${s.owner}/${s.key}', f, [
-        for (final p in f.region.outer)
+        for (final p in s.regions.expand((r) => r.rings).expand((ring) => ring))
           if (s.regions.any((r) => r.contains(p))) disc(p, unit * 2.5),
-      ], roomAccent);
+      ], cutting ? roomCutColor : roomAccent);
       add(
         '@stroke',
         f,
@@ -137,7 +170,7 @@ class RoomGpuInk {
             ))
               [a, b],
         ],
-        roomAccent,
+        cutting ? roomCutColor : roomAccent,
         coverage: cutting
             ? 1
             : pencilAppearance(camera, viewport, f).opacity / .42 * .65,
@@ -146,13 +179,18 @@ class RoomGpuInk {
             : pencilAppearance(camera, viewport, f).worldWidth,
       );
       if (cutting) {
-        final region = contourCut(stroke, f.region, spacing);
+        final region = contourCut(
+          stroke,
+          f.region,
+          spacing,
+          material: s.regions,
+        );
         if (region != null) {
           add(
             '@cut',
             f,
             [for (final r in region.clipTo(s.regions)) ...r.triangles],
-            roomAccent,
+            roomCutColor,
             coverage: .25,
           );
         }

@@ -1,3 +1,4 @@
+import 'editing_helpers.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
@@ -6,9 +7,7 @@ import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/wall_visibility.dart';
-import 'package:flatmates/room_builder/presentation.dart';
 import 'package:flatmates/room_builder/dev_tools.dart';
-import 'package:flatmates/room_builder/gpu_ink.dart';
 import 'package:flatmates/room_builder/selection.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/rendering/scene/map_look_camera_controller.dart';
@@ -18,7 +17,7 @@ import 'view_test.dart' show app;
 void main() {
   for (final supported in [false, true]) {
     testWidgets(
-      'Properties and Move keep ${supported ? 'supported pillows' : 'beds'} opaque and pickable at close zoom',
+      'Properties, Trash and Move keep ${supported ? 'supported pillows' : 'beds'} opaque and pickable at close zoom',
       (tester) async {
         final world = RoomBuilderController();
         addTearDown(world.dispose);
@@ -45,10 +44,6 @@ void main() {
         }
         final target = world.entities.values.last;
         await tester.pumpWidget(app(world));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Edit controls'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('trash'));
         await tester.pumpAndSettle();
         final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
         final navigation = state.navigation as MapLookCameraController;
@@ -89,22 +84,22 @@ void main() {
         for (final entry in wallOpacities.entries) {
           expect(
             scene.meshes.singleWhere((m) => m.id == entry.key).material.opacity,
-            entry.value,
+            1,
           );
         }
-        await tester.tap(find.byTooltip('Edit controls'));
+        selectRoomEditTool(tester, RoomEditTool.scissors);
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('trash'));
+        selectRoomEditTool(tester, RoomEditTool.trash);
         await tester.pumpAndSettle();
         expect(
           scene.meshes
               .firstWhere((m) => m.id == originalMeshes.first.id)
               .material
               .opacity,
-          closeTo(fadedOpacity, 1e-9),
+          1,
         );
 
-        await tester.tap(find.byTooltip('move'));
+        selectRoomEditTool(tester, RoomEditTool.move);
         await tester.pumpAndSettle();
         for (final original in originalMeshes) {
           final mesh = scene.meshes.singleWhere((m) => m.id == original.id);
@@ -129,7 +124,7 @@ void main() {
         await pickup.cancel();
         await tester.pumpAndSettle();
         for (final tool in ['scissors']) {
-          await tester.tap(find.byTooltip(tool));
+          selectRoomEditTool(tester, RoomEditTool.values.byName(tool));
           await tester.pumpAndSettle();
           expect(
             scene.meshes
@@ -223,7 +218,7 @@ void main() {
   );
 
   testWidgets(
-    'Properties selects furniture regardless of fade settings and edit focus keeps its face opaque with dark dots',
+    'Properties selects furniture regardless of fade settings and Trash previews it without focus',
     (tester) async {
       final world = RoomBuilderController();
       addTearDown(world.dispose);
@@ -259,19 +254,14 @@ void main() {
       world.fadeNearbyObjects.value = true;
       await tester.pumpAndSettle();
       expect(selection.hovered?.id, bed.id);
-      await tester.tap(find.byTooltip('Edit controls'));
+      selectRoomEditTool(tester, RoomEditTool.scissors);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('trash'));
+      selectRoomEditTool(tester, RoomEditTool.trash);
       await tester.pumpAndSettle();
-      final view = find.byKey(const Key('room-world'));
-      final at = tester.getCenter(view);
-      await tester.tapAt(at);
-      await tester.pump(const Duration(milliseconds: 60));
-      await tester.tapAt(at);
-      await tester.pumpAndSettle();
-      final focus = state.focus as RoomSurface;
-      expect(focus.owner, bed.id);
-      expect(focus.key, startsWith('@mesh/'));
+      expect(state.globalFocus, false);
+      expect(state.focus, isNull);
+      expect(state.selectedObject, bed.id);
+      expect(find.byKey(const Key('trash-highlight')), findsOneWidget);
       final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
       expect(
         scene.meshes
@@ -279,29 +269,25 @@ void main() {
             .every((m) => m.material.opacity == 1),
         true,
       );
-      final grid = RoomGpuInk()
-          .build(world, scene.camera!, tester.getSize(view), {}, focus: focus)
-          .singleWhere((m) => m.id.startsWith('@grid/'));
-      expect(grid.geometry.vertices, isNotEmpty);
-      expect(grid.material.color, roomDotColor);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
   );
 
   testWidgets(
-    'focus pins the reticle wall and double-tapping a faded wall changes key and centers it',
+    'Trash previews rooms under the reticle or cursor without locking or recentering the camera',
     (tester) async {
       final world = RoomBuilderController();
       addTearDown(world.dispose);
       for (final x in [.75, 2.25]) {
         world.place(world.preview(RoomItem.square, Offset(x, .75)));
       }
+      world.fadeNearbyObjects.value = false;
       await tester.pumpWidget(app(world));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Edit controls'));
+      selectRoomEditTool(tester, RoomEditTool.scissors);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('trash'));
+      selectRoomEditTool(tester, RoomEditTool.trash);
       await tester.pumpAndSettle();
       final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
       final navigation = state.navigation as MapLookCameraController;
@@ -319,7 +305,7 @@ void main() {
       ];
       final a = walls.first, b = walls.last;
       final center = a.frame.point(a.frame.region.bounds.center);
-      navigation.restorePose(lookAt: center, distance: 1.5, yaw: -math.pi / 2);
+      navigation.restorePose(lookAt: center, distance: 3, yaw: -math.pi / 2);
       navigation.animateLookAt(center, preserveHeight: true);
       await tester.pumpAndSettle();
       final view = find.byKey(const Key('room-world'));
@@ -333,55 +319,24 @@ void main() {
           .firstWhere((m) => m.id.startsWith('${wall.owner}/${wall.key}/'))
           .material
           .opacity;
-      RoomSurface? key() => state.focus as RoomSurface?;
-      Future<void> doubleTap(Offset point) async {
-        await tester.tapAt(point);
-        await tester.pump(const Duration(milliseconds: 60));
-        await tester.tapAt(point);
-        await tester.pumpAndSettle();
-      }
-
-      expect(opacity(a), lessThan(1));
-      expect(opacity(b), lessThan(1));
-      expect(
-        (state.visible as Set<String>).contains('${a.owner}/${a.key}'),
-        false,
-      );
-      // Focus entry chooses the reticle, not the place where we double-tapped.
-      await doubleTap(tester.getTopLeft(view) + const Offset(15, 15));
-      expect(key()?.owner, a.owner);
-      expect(key()?.key, a.key);
       expect(opacity(a), 1);
-      expect(opacity(b), lessThan(1));
-      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await pointer.addPointer(location: at(b));
-      await pointer.moveTo(at(b) + const Offset(5, 0));
-      await tester.pump();
-      expect(key()?.owner, a.owner);
-      final ink = tester
-          .widgetList<CustomPaint>(find.byType(CustomPaint))
-          .map((w) => w.painter)
-          .whereType<FaceInkPainter>()
-          .single;
-      expect(ink.focus?.owner, a.owner);
+      expect(opacity(b), 1);
+      expect(state.selectedObject, a.owner);
+      expect(state.globalFocus, false);
+      final target = camera.target.clone();
       final zoom = navigation.distance, yaw = navigation.yaw;
       final before = world.encode();
-      await doubleTap(at(b));
-      expect(state.globalFocus, true);
-      expect(key()?.owner, b.owner);
-      expect(opacity(b), 1);
-      expect(opacity(a), lessThan(1));
-      expect(
-        (camera.target - b.frame.point(b.frame.region.bounds.center)).length,
-        lessThan(1e-6),
-      );
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: const Offset(1, 1));
+      await pointer.moveTo(at(b));
+      await tester.pump();
+      expect(state.selectedObject, b.owner);
+      expect(state.globalFocus, false);
+      expect(state.focus, isNull);
+      expect((camera.target - target).length, lessThan(1e-6));
       expect(navigation.distance, zoom);
       expect(navigation.yaw, yaw);
       expect(world.encode(), before);
-      world.fadeNearbyObjects.value = false;
-      await tester.pumpAndSettle();
-      expect(opacity(a), 1);
-      expect(key()?.owner, b.owner);
       await pointer.removePointer();
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

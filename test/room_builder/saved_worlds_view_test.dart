@@ -1,8 +1,10 @@
+import 'residency_helpers.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/room_builder/demos.dart';
 import 'package:flatmates/room_builder/store.dart';
+import 'package:flatmates/room_builder/saved_worlds_tab.dart';
 import 'package:flatmates/screens/room_builder_view.dart';
 import 'view_test.dart' show screenshot;
 import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
@@ -67,14 +69,32 @@ void main() {
         tester.testTextInput.hide();
         await tester.pump();
         final original = world.toJson();
+        await tester.ensureVisible(find.byKey(const Key('saved-world-save')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('saved-world-save')));
         await settleIo(tester);
-        expect(find.text('Saved'), findsOneWidget);
         final entries = await tester.runAsync(store.listSavedWorlds);
         expect(entries!.single.name, 'Family home');
+        Future<void> showStatus(String label) async {
+          await tester.scrollUntilVisible(
+            find.text(label),
+            80,
+            scrollable: find
+                .descendant(
+                  of: find.byType(RoomSavedWorldsTab),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+          await tester.pumpAndSettle();
+          expect(find.text(label).hitTestable(), findsOneWidget);
+        }
+
+        await showStatus('Saved');
         world.clear();
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.byKey(const Key('saved-world-load')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('saved-world-load')));
         await tester.pumpAndSettle();
         final option = find.byKey(
@@ -85,8 +105,9 @@ void main() {
         await settleIo(tester);
         expect(world.toJson(), original);
         expect(world.canUndo, isFalse);
-        expect(find.text('Loaded'), findsOneWidget);
+        await showStatus('Loaded');
         await screenshot(tester, 'saved-worlds-${size.width.toInt()}');
+        assignFixtureResidencies(world);
         world.advancePhase();
         final updated = world.toJson();
         await tester.pumpAndSettle();
@@ -112,14 +133,15 @@ void main() {
             '${directory.path}/saved-worlds/${entries.single.id}.json',
           ).writeAsString('{bad'),
         );
+        await tester.ensureVisible(find.byKey(const Key('saved-world-load')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('saved-world-load')));
         await tester.pumpAndSettle();
         await tester.tap(option);
         await settleIo(tester);
         expect(world.toJson(), updated);
-        expect(
-          find.text('Could not load this world. Retry or choose another save.'),
-          findsOneWidget,
+        await showStatus(
+          'Could not load this world. Retry or choose another save.',
         );
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());

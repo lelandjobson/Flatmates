@@ -45,7 +45,7 @@ class _OperationCursorState extends State<OperationCursor>
     subscription = widget.events.listen((event) {
       switch (event.opcode) {
         case OperationOpcode.friendCollected:
-        case OperationOpcode.volumeCreated:
+        case OperationOpcode.entityPlaced:
           break;
         case OperationOpcode.assignmentRejected:
         case OperationOpcode.placementRejected:

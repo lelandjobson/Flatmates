@@ -1,3 +1,4 @@
+import 'editing_helpers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
@@ -36,9 +37,9 @@ void main() {
         final source = friend ? const Offset(.3, .3) : const Offset(.7, .9);
         await tester.pumpWidget(app(world));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Edit controls'));
+        selectRoomEditTool(tester, RoomEditTool.scissors);
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('move'));
+        selectRoomEditTool(tester, RoomEditTool.move);
         await tester.pumpAndSettle();
         final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
         final camera = scene.camera!;

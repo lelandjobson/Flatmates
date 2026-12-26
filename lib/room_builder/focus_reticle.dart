@@ -9,10 +9,10 @@ class RoomFocusReticle extends StatefulWidget {
     required this.focused,
     required this.events,
     required this.selectable,
-    this.pointer,
+    this.hidden = false,
   });
   final bool focused, selectable;
-  final Offset? pointer;
+  final bool hidden;
   final Stream<OperationEvent> events;
   @override
   State<RoomFocusReticle> createState() => _RoomFocusReticleState();
@@ -48,17 +48,24 @@ class _RoomFocusReticleState extends State<RoomFocusReticle>
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-    child: AnimatedBuilder(
-      animation: animation,
-      builder: (context, _) => OperationCursor(
-        events: widget.events,
-        selectable: widget.selectable,
-        cursorBuilder: (color, selectable) => CustomPaint(
-          painter: RoomFocusReticlePainter(
-            progress: Curves.easeInOutCubic.transform(animation.value),
-            color: color,
-            selectable: selectable,
-            pointer: widget.focused ? widget.pointer : null,
+    child: AnimatedScale(
+      key: const Key('room-reticle-scale'),
+      scale: widget.hidden ? 0 : 1,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      child: AnimatedBuilder(
+        animation: animation,
+        builder: (context, _) => OperationCursor(
+          events: widget.events,
+          selectable: widget.selectable,
+          cursorBuilder: (color, selectable) => CustomPaint(
+            painter: RoomFocusReticlePainter(
+              progress: Curves.easeInOutCubic.transform(animation.value),
+              color: color,
+              selectable: selectable,
+            ),
           ),
         ),
       ),
@@ -71,12 +78,10 @@ class RoomFocusReticlePainter extends CustomPainter {
     required this.progress,
     required this.color,
     required this.selectable,
-    this.pointer,
   });
   final double progress;
   final Color color;
   final bool selectable;
-  final Offset? pointer;
   double get strokeWidth => 2 * (1 + 2 * progress);
   Rect rectFor(Size size) => Rect.lerp(
     Rect.fromCenter(center: size.center(Offset.zero), width: 18, height: 18),
@@ -125,30 +130,11 @@ class RoomFocusReticlePainter extends CustomPainter {
           ..strokeWidth = 2,
       );
     }
-    if (pointer case final at?) {
-      canvas.drawRect(
-        Rect.fromCenter(center: at, width: 12, height: 12),
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
-      );
-      if (!selectable) {
-        cross(
-          at,
-          3,
-          Paint()
-            ..color = color
-            ..strokeWidth = 2,
-        );
-      }
-    }
   }
 
   @override
   bool shouldRepaint(covariant RoomFocusReticlePainter old) =>
       progress != old.progress ||
       color != old.color ||
-      selectable != old.selectable ||
-      pointer != old.pointer;
+      selectable != old.selectable;
 }

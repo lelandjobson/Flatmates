@@ -28,14 +28,16 @@ void main() {
         final label = tester.getRect(find.text('devtools'));
         final rotation = tester.getRect(find.byTooltip('Rotate left'));
         final viewport = tester.getRect(find.byKey(const Key('room-world')));
+        expect(button.topLeft, const Offset(8, 8));
         expect(button.width, greaterThanOrEqualTo(80));
         expect(button.height, greaterThanOrEqualTo(48));
-        expect(button.top, greaterThanOrEqualTo(rotation.bottom));
-        expect(button.bottom, lessThanOrEqualTo(viewport.top));
+        expect(button.bottom, lessThanOrEqualTo(rotation.top));
+        expect(viewport, Offset.zero & size);
+        expect(viewport.contains(button.bottomRight), isTrue);
         final before = world.encode();
         for (final at in [
-          button.topLeft + const Offset(3, 3),
-          button.bottomRight - const Offset(3, 3),
+          Offset(button.center.dx, button.top + 3),
+          Offset(button.center.dx, button.bottom - 3),
           Offset(button.right - 3, button.center.dy),
         ]) {
           expect(label.contains(at), isFalse);
@@ -71,7 +73,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('auto'));
       await tester.pumpAndSettle();
-        final option = find.widgetWithText(MenuItemButton, 'canvas');
+      final option = find.widgetWithText(MenuItemButton, 'canvas');
       expect(option.hitTestable(), findsOneWidget);
       await tester.tap(option);
       await tester.pumpAndSettle();

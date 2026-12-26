@@ -5,9 +5,11 @@ import 'activities.dart' show DayPhase;
 
 enum ScheduledActivity { play, work, rest }
 
-/// Floor points are local to a volume's floor; furniture uses a stable entity ID.
+/// Indoor points use floor-local coordinates; outdoor points use world ground XY.
 class ActivityLocation {
   const ActivityLocation(this.entityId, this.local);
+  const ActivityLocation.ground(this.local) : entityId = '@ground';
+  bool get isGround => entityId == '@ground';
   final String entityId;
   final Offset local;
   Map<String, dynamic> toJson() => {

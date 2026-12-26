@@ -10,19 +10,27 @@ import 'model.dart';
 import 'controller.dart';
 import 'pencil_ink.dart';
 import 'dot_stroke.dart';
+import 'grid_dots.dart';
 
 const roomDotColor = Color(0xff343731);
 const roomSurfaceDepth = .01;
+const roomBlobSurfaceGap = .002;
 
 /// The render slab extends from zero to roomSurfaceDepth along the normal.
 /// Put ink outside whichever side faces the eye, never inside/behind the slab.
 double faceSurfaceOffset(Camera camera, CraftPlane frame) =>
-    (camera.position - frame.origin).dot(frame.normal) >= 0
+    frame.id.startsWith('@mesh/')
+    ? 0
+    : (camera.position - frame.origin).dot(frame.normal) >= 0
     ? roomSurfaceDepth
     : 0;
 
 double faceInkOffset(Camera camera, CraftPlane frame) =>
-    faceSurfaceOffset(camera, frame) == 0 ? -.004 : roomSurfaceDepth + .004;
+    frame.id.startsWith('@mesh/')
+    ? ((camera.position - frame.origin).dot(frame.normal) >= 0 ? .004 : -.004)
+    : faceSurfaceOffset(camera, frame) == 0
+    ? -.004
+    : roomSurfaceDepth + .004;
 
 const roomBackground = Color(0xff202323);
 Color roomPhaseBackground(DayPhase phase) => switch (phase) {
@@ -31,6 +39,7 @@ Color roomPhaseBackground(DayPhase phase) => switch (phase) {
   DayPhase.evening => const Color(0xff272b49),
 };
 const roomAccent = Color(0xffe9b975);
+const roomCutColor = Color(0xffffeb3b);
 const roomWallColor = Color(0xffe8dfc6);
 const roomFloorColor = Color(0xffccc8b7);
 
@@ -68,9 +77,12 @@ class FaceInkPainter extends CustomPainter {
     this.stroke = const [],
     this.spacing = .125,
     this.cutting = false,
+    this.gridDots,
     RoomPencilInk? pencilInk,
-  }) : pencilInk = pencilInk ?? RoomPencilInk();
+  }) : pencilInk = pencilInk ?? RoomPencilInk(),
+       super(repaint: gridDots);
   final RoomPencilInk pencilInk;
+  final RoomGridDots? gridDots;
   final RoomBuilderController world;
   final Camera camera;
   final Set<String> visible;
@@ -124,39 +136,63 @@ class FaceInkPainter extends CustomPainter {
     }
     final s = focus;
     if (s == null) return;
-    for (final p in faceDots(s, spacing)) {
-      final at = camera.projectToScreen(
-        s.frame.point(p, faceInkOffset(camera, s.frame)),
-        size,
-      );
-      if (at != null) canvas.drawCircle(at, 1.7, Paint()..color = roomDotColor);
+    final layers =
+        gridDots?.layers ?? [GridDotLayer(0, faceDots(s, spacing), 1, 1)];
+    for (final layer in layers) {
+      if (layer.opacity <= 0) continue;
+      final dotPaint = Paint()
+        ..color = roomDotColor.withValues(alpha: layer.opacity);
+      for (final p in layer.points) {
+        final at = camera.projectToScreen(
+          s.frame.point(p, faceInkOffset(camera, s.frame)),
+          size,
+        );
+        if (at != null) canvas.drawCircle(at, 1.7, dotPaint);
+      }
     }
-    for (final vertex in s.frame.region.outer) {
+    for (final vertex
+        in s.regions.expand((r) => r.rings).expand((ring) => ring)) {
       if (!s.regions.any((r) => r.contains(vertex))) continue;
       final at = camera.projectToScreen(
         s.frame.point(vertex, faceInkOffset(camera, s.frame)),
         size,
       );
-      if (at != null) canvas.drawCircle(at, 2.5, Paint()..color = roomAccent);
+      if (at != null) {
+        canvas.drawCircle(
+          at,
+          2.5,
+          Paint()..color = cutting ? roomCutColor : roomAccent,
+        );
+      }
     }
     if (cutting) {
-      final region = contourCut(stroke, s.frame.region, spacing);
+      final region = contourCut(
+        stroke,
+        s.frame.region,
+        spacing,
+        material: s.regions,
+      );
       if (region != null) {
-        final projected = region.outer
-            .map(
-              (p) => camera.projectToScreen(
-                s.frame.point(p, faceInkOffset(camera, s.frame)),
-                size,
-              ),
-            )
-            .toList();
-        if (projected.every((p) => p != null)) {
-          final outline = Path()..addPolygon(projected.cast<Offset>(), true);
-          canvas.drawPath(
-            outline,
-            Paint()..color = roomAccent.withValues(alpha: .25),
-          );
+        final outline = Path()..fillType = PathFillType.evenOdd;
+        for (final part in region.clipTo(s.regions)) {
+          for (final ring in part.rings) {
+            final projected = ring
+                .map(
+                  (p) => camera.projectToScreen(
+                    s.frame.point(p, faceInkOffset(camera, s.frame)),
+                    size,
+                  ),
+                )
+                .toList();
+            if (projected.every((p) => p != null)) {
+              outline.addPolygon(projected.cast<Offset>(), true);
+            }
+          }
         }
+        canvas.drawPath(
+          outline,
+          Paint()..color = roomCutColor.withValues(alpha: .25),
+        );
       }
     }
     final appearance = pencilAppearance(camera, size, s.frame);
@@ -165,7 +201,7 @@ class FaceInkPainter extends CustomPainter {
         s.frame,
         stroke,
         cutting
-            ? roomAccent
+            ? roomCutColor
             : roomAccent.withValues(alpha: appearance.opacity / .42 * .65),
         cutting ? 3 : appearance.pixels,
       );

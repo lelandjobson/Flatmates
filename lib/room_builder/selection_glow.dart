@@ -1,14 +1,21 @@
+import 'package:flutter/material.dart' show Color;
 import '../rendering/mesh.dart';
+import 'ui_theme.dart';
 import 'controller.dart';
 import 'selection.dart';
 
-/// A selection pulse reaches white at 100 ms and restores the material at 200 ms.
+/// Non-friend selection pulses reach the configured highlight color at 100 ms and restore at 200 ms.
+/// Friends use their silhouette only, keeping their original surface colors.
 class RoomSelectionGlow {
   static const flashSeconds = .2;
+  RoomTarget? hovered;
+  Color color = RoomUiTheme.defaultHighlightColor;
   final _elapsed = <RoomTarget, double>{};
   bool get fading => _elapsed.isNotEmpty;
 
-  void flash(RoomTarget target) => _elapsed[target] = 0;
+  void flash(RoomTarget target) {
+    if (target.kind != SelectionKind.friend) _elapsed[target] = 0;
+  }
 
   void advance(double seconds) {
     for (final target in _elapsed.keys.toList()) {
@@ -22,10 +29,15 @@ class RoomSelectionGlow {
   }
 
   Set<Mesh> apply(RoomBuilderController world, Iterable<Mesh> meshes) {
+    color = world.uiTheme.highlightColor;
     final owners = <String, double>{};
-    for (final entry in _elapsed.entries) {
-      final target = entry.key;
-      final level = 1 - (2 * entry.value / flashSeconds - 1).abs();
+    for (final target in {..._elapsed.keys, ?hovered}) {
+      if (target.kind == SelectionKind.friend) continue;
+      final elapsed = _elapsed[target];
+      final pulse = elapsed == null
+          ? 0.0
+          : 1 - (2 * elapsed / flashSeconds - 1).abs();
+      final level = target == hovered && pulse < .42 ? .42 : pulse;
       final ids = switch (target.kind) {
         SelectionKind.friend => ['@friend/${target.id}'],
         SelectionKind.room =>
@@ -42,9 +54,11 @@ class RoomSelectionGlow {
       final owner = parts.first == '@friend' && parts.length > 1
           ? '${parts[0]}/${parts[1]}'
           : parts.first;
-      final value = owners[owner] ?? 0.0;
-      if (mesh.selectionGlow == value) continue;
+      final partsKey = parts.take(2).join('/');
+      final value = owners[partsKey] ?? owners[owner] ?? 0.0;
+      if (mesh.selectionGlow == value && mesh.selectionColor == color) continue;
       mesh.selectionGlow = value;
+      mesh.selectionColor = color;
       changed.add(mesh);
     }
     return changed;

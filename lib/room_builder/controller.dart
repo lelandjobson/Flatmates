@@ -8,6 +8,11 @@ import 'package:vector_math/vector_math_64.dart' show Vector3;
 import '../pipeline/model.dart';
 import '../pipeline/engine.dart';
 import 'friend_crafting.dart';
+import '../paper_crafting/model.dart';
+import '../paper_crafting/catalog.dart';
+import '../paper_crafting/shop_catalog.dart';
+import '../paper_crafting/engine.dart';
+export '../paper_crafting/model.dart';
 import '../pipeline/limits.dart';
 export 'friend_crafting.dart';
 import '../protoplane/room_geometry.dart';
@@ -16,6 +21,7 @@ import 'graphs.dart';
 import 'friends.dart';
 import 'friend_navigation.dart';
 import 'cut_effect.dart';
+import 'ui_theme.dart';
 import 'doorways.dart';
 import 'wall_visibility.dart' show PanShakeDetector;
 export 'doorways.dart';
@@ -25,17 +31,21 @@ export 'activities.dart';
 
 part 'activities_controller.dart';
 part 'move_controller.dart';
+part 'residency_controller.dart';
 part 'friend_crafting_controller.dart';
+part 'paper_controller.dart';
 
 class RoomBuilderController extends ChangeNotifier {
   RoomBuilderController({
     math.Random? random,
+    bool paperGame = false,
     double roomSide = defaultRoomSide,
   }) : _roomSide = roomSide,
        assert(roomSide > 0 && roomSide < double.infinity) {
     final rng = random ?? math.Random();
     preset = {for (final item in RoomItem.values) item: 5 + rng.nextInt(6)};
     stock = Map.of(preset);
+    if (paperGame) paper = PaperEconomy();
     _discoverFriends();
   }
   final _operationEvents = StreamController<OperationEvent>.broadcast(
@@ -64,6 +74,8 @@ class RoomBuilderController extends ChangeNotifier {
     focusBackgroundSaturation.dispose();
     showRoomColors.dispose();
     showGraph.dispose();
+    showFriendWaypoints.dispose();
+    uiTheme.dispose();
     super.dispose();
   }
 
@@ -74,6 +86,21 @@ class RoomBuilderController extends ChangeNotifier {
   final List<FaceMark> marks = [];
   final Map<String, PipelineDefinition> drafts = {};
   CraftLedger crafting = CraftLedger();
+  PaperEconomy? paper;
+  CraftItem? placementItem;
+  String placementInventory = 'personal';
+  String _lastCraftArea = 'personal';
+  String get lastCraftArea => paper?.spaces.containsKey(_lastCraftArea) == true
+      ? _lastCraftArea
+      : 'personal';
+
+  // Navigation is saved with UI preferences, outside the gameplay undo stack.
+  void rememberCraftArea(String id) {
+    if (paper?.spaces.containsKey(id) != true || _lastCraftArea == id) return;
+    _lastCraftArea = id;
+    notifyListeners();
+  }
+
   bool productionBusy = false;
   void _craftingChanged() => notifyListeners();
   final List<Map<String, dynamic>> _undo = [], _redo = [];
@@ -84,89 +111,174 @@ class RoomBuilderController extends ChangeNotifier {
   int get phaseNumber => (day - 1) * DayPhase.values.length + phase.index;
 
   void advancePhase() {
-    if (productionBusy) return;
+    if (!canAdvancePhase) return;
     _advanceActivities();
     notifyListeners();
   }
 
-  final _friendNavigation = <String, (List<Object>, FriendNavigation)>{};
+  final _friendNavigation = <String, (int, List<Object>, FriendNavigation)>{};
+  int _navigationRevision = 0;
   int navigationBuilds = 0;
   String? friendRoom(RoomFriend friend) =>
       roomGraph.roomOfVolume[friend.homeVolume];
 
-  FriendNavigation navigationFor(String roomId) {
+  FriendNavigation navigationFor(String roomId, {Rect? exteriorBounds}) {
     final room = roomGraph.rooms[roomId];
-    if (room == null) return FriendNavigation([], []);
-    final connected = doorwayGraph.connectedRooms(roomId);
+    if (room == null && exteriorBounds == null) return FriendNavigation([], []);
+    final connected = exteriorBounds == null
+        ? doorwayGraph.connectedRooms(roomId)
+        : roomGraph.rooms.keys.toSet();
+    // All rooms in a connected component share one immutable walking graph.
+    final cacheKey = exteriorBounds == null ? connected.first : '@exterior';
+    final old = _friendNavigation[cacheKey];
+    if (old != null &&
+        old.$1 == _navigationRevision &&
+        (exteriorBounds == null || old.$2.first == exteriorBounds)) {
+      return old.$3;
+    }
     final volumes = {
       for (final id in connected) ...roomGraph.rooms[id]!.volumes,
     };
+    final walls = doorwayGraph.walls
+        .where((wall) => doorwayGraph.volumesFor(wall).any(volumes.contains))
+        .toList();
     final items = objectGraph.nodes.values
         .where(
           (n) =>
               n.rooms.any(connected.contains) &&
+              !n.entity.item.isWallStructure &&
               !n.entity.item.isOpening &&
+              !n.entity.item.isCarpet &&
               n.bottom < .25,
         )
         .toList();
+    final owners = {
+      ...volumes,
+      for (final wall in walls) wall.owner,
+      for (final item in items) item.entity.id,
+    };
     final signature = <Object>[
-      for (final id in volumes) entities[id]!,
-      for (final item in items) item.entity,
+      ?exteriorBounds,
+      for (final id in owners) entities[id]!,
       for (final entity in entities.values)
-        if (entity.item.isOpening &&
-            items.any((n) => n.entity.id == entity.support))
-          entity,
+        if (entity.item.isOpening && owners.contains(entity.support)) entity,
       for (final mark in marks)
-        if (mark.cut &&
-            (volumes.contains(mark.room) ||
-                items.any((n) => n.entity.id == mark.room)))
-          mark,
+        if (mark.cut && owners.contains(mark.room)) mark,
     ];
-    final old = _friendNavigation[roomId];
-    if (old != null && listEquals(old.$1, signature)) return old.$2;
+    if (old != null && listEquals(old.$2, signature)) {
+      _friendNavigation[cacheKey] = (_navigationRevision, old.$2, old.$3);
+      return old.$3;
+    }
     final floors = [
-      for (final id in volumes) ...?surface(id, 'floor')?.regions,
+      for (final id in volumes)
+        if (surface(id, 'floor') case final floor?)
+          for (final region in floor.regions)
+            mapRegion(region, (p) {
+              final at = floor.frame.point(p);
+              return Offset(at.x, -at.z);
+            }),
     ];
-    final obstacles = <Region>[];
-    for (final node in items) {
-      if (node.entity.item == RoomItem.partition) {
-        final e = node.entity;
-        final bounds = e.object.region.bounds;
-        final holes = [
-          for (final (start, end) in doorwayGraph.spansFor(e.id))
-            rectangle(end - start, 1, origin: Offset(start, 0)),
-        ];
-        for (final (start, end) in clearWallSpans(
-          bounds.left,
-          bounds.right,
-          holes,
-        )) {
-          final a3 = e.frame.point(Offset(start, 0)),
-              b3 = e.frame.point(Offset(end, 0));
-          final a = Offset(a3.x, -a3.z), b = Offset(b3.x, -b3.z), v = b - a;
-          final n = Offset(-v.dy, v.dx) / v.distance * .005;
-          obstacles.add(Region([a + n, b + n, b - n, a - n]));
-        }
-      } else {
-        obstacles.add(node.footprint);
+    final obstacles = <Region>[for (final node in items) node.footprint];
+    for (final wall in walls) {
+      final bounds = wall.frame.region.bounds;
+      final holes = [
+        for (final (start, end) in doorwayGraph.spansForWall(wall))
+          rectangle(end - start, 1, origin: Offset(start, 0)),
+      ];
+      // Block every solid section, including enclosed-room exterior walls.
+      // A window or insufficient headroom is solid at walking height.
+      for (final (start, end) in clearWallSpans(
+        bounds.left,
+        bounds.right,
+        holes,
+      )) {
+        final a3 = wall.frame.point(Offset(start, bounds.top));
+        final b3 = wall.frame.point(Offset(end, bounds.top));
+        final a = Offset(a3.x, -a3.z), b = Offset(b3.x, -b3.z), v = b - a;
+        final n = Offset(-v.dy, v.dx) / v.distance * .005;
+        obstacles.add(Region([a + n, b + n, b - n, a - n]));
       }
     }
     final passages = <(Offset, Offset)>[];
     for (final opening in doorwayGraph.openings) {
-      if (entities[opening.wall.owner]!.item != RoomItem.partition ||
+      if ((exteriorBounds == null && opening.volumes.length < 2) ||
           !opening.rooms.any(connected.contains)) {
         continue;
       }
       final frame = opening.wall.frame;
-      final center = frame.point(Offset((opening.start + opening.end) / 2, 0));
+      final center = frame.point(
+        Offset((opening.start + opening.end) / 2, frame.region.bounds.top),
+      );
       final approach = frame.normal * (friendClearance + friendNavStep);
       final a = center + approach, b = center - approach;
       passages.add((Offset(a.x, -a.z), Offset(b.x, -b.z)));
     }
+    if (exteriorBounds != null) {
+      // Missing pieces of built floors stay non-walkable; exterior ground does
+      // not fill holes or turn windows into passages.
+      for (final id in volumes) {
+        final entity = entities[id]!;
+        var missing = [entity.object.region];
+        for (final floor in floors) {
+          if (!floor.bounds.overlaps(entity.object.region.bounds)) continue;
+          missing = [for (final part in missing) ...part.subtract(floor)];
+        }
+        obstacles.addAll(missing);
+      }
+      floors
+        ..clear()
+        ..add(
+          rectangle(
+            exteriorBounds.width,
+            exteriorBounds.height,
+            origin: exteriorBounds.topLeft,
+          ),
+        );
+    }
     final nav = FriendNavigation(floors, obstacles, passages: passages);
-    _friendNavigation[roomId] = (signature, nav);
+    _friendNavigation[cacheKey] = (_navigationRevision, signature, nav);
     navigationBuilds++;
     return nav;
+  }
+
+  FriendNavigation? navigationForActivity(
+    RoomFriend friend,
+    ActivityLocation? location,
+  ) {
+    final point = activityLocationPoint(location);
+    if (point == null) return null;
+    final current = locationRoom(locationAtGround(friend.position));
+    if (current != null && locationRoom(location) != null) {
+      return navigationFor(current);
+    }
+    var area = bounds.inflate(1.5);
+    for (final f in friends.values.where((f) => f.collected)) {
+      area = area.expandToInclude(
+        Rect.fromCircle(center: f.position, radius: 1),
+      );
+      for (final slot in f.schedule.values) {
+        final p = activityLocationPoint(slot.location);
+        if (p != null) {
+          area = area.expandToInclude(
+            Rect.fromCircle(center: Offset(p.x, -p.z), radius: 1),
+          );
+        }
+      }
+    }
+    area = area.expandToInclude(
+      Rect.fromCircle(center: Offset(point.x, -point.z), radius: 1),
+    );
+    area = Rect.fromLTRB(
+      (area.left / 2).floor() * 2.0,
+      (area.top / 2).floor() * 2.0,
+      (area.right / 2).ceil() * 2.0,
+      (area.bottom / 2).ceil() * 2.0,
+    );
+    // Keep distant plans editable without allocating an unbounded world grid.
+    if (area.width * area.height / (friendNavStep * friendNavStep) > 250000) {
+      return null;
+    }
+    return navigationFor(current ?? '', exteriorBounds: area);
   }
 
   bool friendSpaceFree(Offset p, String except) => friends.values.every(
@@ -248,6 +360,7 @@ class RoomBuilderController extends ChangeNotifier {
     _friendNavigation.removeWhere((id, _) => !roomGraph.rooms.containsKey(id));
     for (final friend in friends.values) {
       if (!friend.collected &&
+          friend.departedDay == null &&
           capture != null &&
           capture.object.region.contains(friend.position)) {
         friend.collected = true;
@@ -271,7 +384,14 @@ class RoomBuilderController extends ChangeNotifier {
         friend.homeVolume = null;
         continue;
       }
-      final nav = navigationFor(roomId);
+      final outdoors = locationAtGround(friend.position).isGround;
+      final nav = outdoors
+          ? navigationForActivity(
+                  friend,
+                  ActivityLocation.ground(friend.position),
+                ) ??
+                navigationFor(roomId)
+          : navigationFor(roomId);
       if (!nav.safe(friend.position) ||
           !friendSpaceFree(friend.position, friend.id)) {
         final cell = nav.nearest(
@@ -290,6 +410,7 @@ class RoomBuilderController extends ChangeNotifier {
       if (home != null) friend.homeVolume = home;
     }
     _discoverFriends();
+    _reconcileResidencies();
     _reconcileActivities();
   }
 
@@ -310,12 +431,18 @@ class RoomBuilderController extends ChangeNotifier {
   final focusBackgroundSaturation = ValueNotifier<double>(1);
   final showRoomColors = ValueNotifier<bool>(true);
   final showGraph = ValueNotifier<bool>(true);
+  final showFriendWaypoints = ValueNotifier<bool>(false);
+  final uiTheme = RoomUiTheme();
   VolumeGraph? _volumeGraph;
   RoomGraph? _roomGraph;
   ObjectGraph? _objectGraph;
   DoorwayGraph? _doorwayGraph;
-  DoorwayGraph get doorwayGraph =>
-      _doorwayGraph ??= DoorwayGraph(surfaces, roomGraph, entities);
+  DoorwayGraph get doorwayGraph => _doorwayGraph ??= DoorwayGraph(
+    surfaces,
+    roomGraph,
+    entities,
+    volumeGraph,
+  );
   VolumeGraph get volumeGraph =>
       _volumeGraph ??= VolumeGraph.build(volumes, side: roomSide);
   RoomGraph get roomGraph => _roomGraph ??= RoomGraph.build(
@@ -333,6 +460,7 @@ class RoomBuilderController extends ChangeNotifier {
   );
 
   void _invalidateGraphs() {
+    _navigationRevision++;
     _doorwayGraph = null;
     _volumeGraph = null;
     _roomGraph = null;
@@ -355,7 +483,7 @@ class RoomBuilderController extends ChangeNotifier {
       final existing = rooms;
       if (existing.isEmpty) {
         return [
-          item == RoomItem.square
+          item != RoomItem.triangle
               ? rectangle(roomSide, roomSide)
               : Region([
                   Offset.zero,
@@ -384,7 +512,7 @@ class RoomBuilderController extends ChangeNotifier {
       issue = 'Connect the room to an existing face';
     } else if (_overlapsRoom(region)) {
       issue = 'Rooms cannot overlap';
-    } else if (stock[item]! == 0) {
+    } else if (!canSupply(item)) {
       issue = 'No ${item.label.toLowerCase()} left';
     }
     return RoomPlacement(
@@ -446,6 +574,7 @@ class RoomBuilderController extends ChangeNotifier {
         [e.object.region],
       );
     }
+    if (e.item == RoomItem.floor && key != 'floor') return null;
     final p = roomPanels(
       e.object,
       e.frame,
@@ -552,8 +681,14 @@ class RoomBuilderController extends ChangeNotifier {
 
   /// Use the same full reversed-edge match as room adjacency. Panel indices
   /// follow the simplified footprint ring used by roomPanels.
-  Set<String> sharedWalls(RoomEntity e) =>
-      volumeGraph.sharedFaces[e.id] ?? const {};
+  Set<String> sharedWalls(RoomEntity e) => {
+    for (final link in volumeGraph.links)
+      if (link.a == e.id && entities[link.b]!.item.isVolume == e.item.isVolume)
+        link.faceA,
+    for (final link in volumeGraph.links)
+      if (link.b == e.id && entities[link.a]!.item.isVolume == e.item.isVolume)
+        link.faceB,
+  };
 
   CraftObject renderedRoom(RoomEntity e) {
     final shared = sharedWalls(e);
@@ -564,7 +699,9 @@ class RoomBuilderController extends ChangeNotifier {
     return e.object.copyWith(
       openings: [
         for (final p in roomPanels(e.object, e.frame))
-          if (shared.contains(p.key) || partitions.contains(p.key))
+          if ((e.item == RoomItem.floor && p.key != 'floor') ||
+              shared.contains(p.key) ||
+              partitions.contains(p.key))
             // Derived openings remove both wall skins from rendering and
             // picking, without destroying saved cuts or exterior-wall items.
             RoomOpening(p.key, p.frame.region, 'opening', id: 'shared-${p.key}')
@@ -586,10 +723,11 @@ class RoomBuilderController extends ChangeNotifier {
   );
   List<RoomSurface> get surfaces => _surfaces ??= List.unmodifiable([
     for (final e in entities.values)
-      if (e.item.isRoom)
+      if (e.item.isRoom) ...[
         for (final p in roomPanels(renderedRoom(e), e.frame))
-          RoomSurface(e.id, p.key, p.frame, p.regions)
-      else if (e.item == RoomItem.partition)
+          if (e.item != RoomItem.floor || p.key == 'floor')
+            RoomSurface(e.id, p.key, p.frame, p.regions),
+      ] else if (e.item == RoomItem.partition)
         _partitionSurface(e)
       else if (baseSurface(e.id, 'top') case final RoomSurface s)
         s,
@@ -606,6 +744,22 @@ class RoomBuilderController extends ChangeNotifier {
       }
     }
     return RoomSurface(e.id, 'wall-0', e.frame, regions);
+  }
+
+  // Bare floors have no visible wall surfaces, but their boundary planes still
+  // provide supports for partitions between adjoining property tiles.
+  RoomSurface? _partitionEdge(String owner, String key) {
+    final room = entities[owner];
+    if (room == null || !room.item.isRoom || !key.startsWith('wall-')) {
+      return null;
+    }
+    final panel = roomPanels(
+      room.object,
+      room.frame,
+    ).where((panel) => panel.key == key).firstOrNull;
+    return panel == null
+        ? null
+        : RoomSurface(owner, key, panel.frame, [panel.frame.region]);
   }
 
   RoomPlacement _partitionPlacement(RoomSurface edge) {
@@ -639,7 +793,7 @@ class RoomBuilderController extends ChangeNotifier {
         support: edge.owner,
         face: edge.key,
       ),
-      stock[RoomItem.partition] == 0 ? 'No partition walls left' : issue,
+      !canSupply(RoomItem.partition) ? 'No partition walls left' : issue,
     );
   }
 
@@ -650,7 +804,7 @@ class RoomBuilderController extends ChangeNotifier {
     var distance = roomSnapTolerance.value * roomSnapTolerance.value;
     final candidates = _partitionEdges ??= [
       for (final room in rooms)
-        for (final key in sharedWalls(room)) baseSurface(room.id, key)!,
+        for (final key in sharedWalls(room)) ?_partitionEdge(room.id, key),
     ];
     final groundPoint = groundFrame('partition-picking').point(point);
     void rank(Iterable<RoomSurface> edges) {
@@ -674,7 +828,10 @@ class RoomBuilderController extends ChangeNotifier {
       rank([
         for (final room in rooms)
           for (final panel in roomPanels(room.object, room.frame))
-            if (panel.key.startsWith('wall-')) baseSurface(room.id, panel.key)!,
+            if (panel.key.startsWith('wall-'))
+              RoomSurface(room.id, panel.key, panel.frame, [
+                panel.frame.region,
+              ]),
       ]);
     }
     return nearest == null
@@ -789,6 +946,26 @@ class RoomBuilderController extends ChangeNotifier {
     final id = 'object-$_serial';
     if (item == RoomItem.partition) return _previewPartition(point);
     if (item.isRoom) {
+      if (paper != null && item == RoomItem.square) {
+        final floor = rooms
+            .where(
+              (e) =>
+                  e.item == RoomItem.floor && e.object.region.contains(point),
+            )
+            .firstOrNull;
+        if (floor != null) {
+          return RoomPlacement(
+            RoomEntity(
+              RoomItem.square,
+              floor.object.copyWith(id: 'upgrade-${floor.id}'),
+              floor.frame,
+            ),
+            (paper!.personal.paper['white'] ?? 0) < 4
+                ? 'Four white sheets needed'
+                : null,
+          );
+        }
+      }
       final options = _candidates(item);
       // Preserve generation order for ties to avoid jitter along snap boundaries.
       var nearest = options.first;
@@ -867,6 +1044,7 @@ class RoomBuilderController extends ChangeNotifier {
       (e) =>
           e.support != null &&
           e.item != RoomItem.partition &&
+          !(e.item.isCarpet != item.isCarpet) &&
           !ignoredEntities.contains(e.id),
     )) {
       final mapped = _mapCoplanar(other.frame, other.object.region, f);
@@ -877,7 +1055,7 @@ class RoomBuilderController extends ChangeNotifier {
     if (issue == null && surfaces.any((wall) => _wallIntersectsItem(wall, e))) {
       issue = 'The item intersects a wall';
     }
-    if (consumeStock && stock[item]! == 0) {
+    if (consumeStock && !canSupply(item)) {
       issue = 'No ${item.label.toLowerCase()} left';
     }
     if (snap &&
@@ -885,7 +1063,7 @@ class RoomBuilderController extends ChangeNotifier {
         !item.isOpening &&
         (support.key == 'floor' ||
             (support.key == 'top' && item == RoomItem.pillow)) &&
-        (stock[item]! > 0 || !consumeStock)) {
+        (canSupply(item) || !consumeStock)) {
       for (final offset in _contactOffsets(e, ignoredEntities)) {
         final contact = preview(
           item,
@@ -911,14 +1089,26 @@ class RoomBuilderController extends ChangeNotifier {
         proposal.issue ?? 'Choose a location',
       );
     }
+    if (paper != null &&
+        e.item == RoomItem.square &&
+        e.id.startsWith('upgrade-')) {
+      final id = e.id.substring(8);
+      if (entities[id]?.object.region != e.object.region) {
+        return 'The floor changed';
+      }
+      return encloseFloor(id);
+    }
     // Revalidate this exact footprint, not whichever snap now happens to rank
     // first. Adding an unrelated room must not invalidate an earlier preview.
+    final partitionEdge = e.item == RoomItem.partition
+        ? _partitionEdge(e.support!, e.face!)
+        : null;
     final fresh = e.item.isRoom
         ? _roomPlacement(e.item, e.object.region)
         : e.item == RoomItem.partition
-        ? (entities[e.support] == null
-              ? const RoomPlacement(null, 'The supporting room was removed')
-              : _partitionPlacement(baseSurface(e.support!, e.face!)!))
+        ? (partitionEdge == null
+              ? const RoomPlacement(null, 'The supporting edge was removed')
+              : _partitionPlacement(partitionEdge))
         : preview(
             e.item,
             e.object.region.bounds.center,
@@ -946,7 +1136,11 @@ class RoomBuilderController extends ChangeNotifier {
         final placed = fresh.entity!;
         entities[placed.id] = placed;
         _serial++;
-        stock[placed.item] = stock[placed.item]! - 1;
+        if (paper == null) {
+          stock[placed.item] = stock[placed.item]! - 1;
+        } else {
+          consumePlacement(placed);
+        }
         final b = bounds, span = math.max(b.width, b.height) / roomSide;
         level = math.max(level, 1 + ((span - 1 - geometryEpsilon) / 2).ceil());
       },
@@ -954,14 +1148,9 @@ class RoomBuilderController extends ChangeNotifier {
       volumesChanged: fresh.entity!.item.isRoom,
       partitionsChanged: fresh.entity!.item == RoomItem.partition,
     );
-    if (fresh.entity!.item.isRoom) {
-      _operationEvents.add(
-        OperationEvent(
-          OperationOpcode.volumeCreated,
-          entityId: fresh.entity!.id,
-        ),
-      );
-    }
+    _operationEvents.add(
+      OperationEvent(OperationOpcode.entityPlaced, entityId: fresh.entity!.id),
+    );
     return null;
   }
 
@@ -988,6 +1177,20 @@ class RoomBuilderController extends ChangeNotifier {
             .where((r) => !removed.contains(r.id))
             .map((r) => r.id)
             .toSet();
+    if (paper != null &&
+        removed.any((id) => paper!.spaces[id]?.empty == false)) {
+      return 'Empty the work area first';
+    }
+    if (paper != null) {
+      final incoming = [
+        for (final id in removed)
+          if (paper!.placed[id] != null) paper!.placed[id]!,
+      ];
+      final copy = CraftInventory.fromJson(paper!.personal.inventory.toJson());
+      if (incoming.any((i) => !copy.add(i))) {
+        return 'Make room in your inventory';
+      }
+    }
     if (remaining.isNotEmpty) {
       final reached = {remaining.first};
       var changed = true;
@@ -1010,7 +1213,11 @@ class RoomBuilderController extends ChangeNotifier {
       () {
         for (final key in removed) {
           final e = entities.remove(key)!;
-          stock[e.item] = stock[e.item]! + 1;
+          if (paper == null) {
+            stock[e.item] = stock[e.item]! + 1;
+          } else {
+            refundPlacement(e);
+          }
         }
         marks.removeWhere((m) => removed.contains(m.room));
       },
@@ -1028,18 +1235,26 @@ class RoomBuilderController extends ChangeNotifier {
     List<Offset> points, {
     required bool cut,
     double spacing = .125,
+    RoomSurface? meshSurface,
+    CraftPlane? meshFrame,
   }) {
     final opcode = cut
         ? OperationOpcode.cuttingRejected
         : OperationOpcode.drawingRejected;
-    final s = surface(room, face);
-    if (s == null || !entities[room]!.item.isWallStructure) {
+    final s = meshSurface ?? surface(room, face);
+    if (s == null ||
+        (meshFrame == null && entities[room]?.item.isWallStructure != true) ||
+        (meshFrame != null &&
+            !entities.containsKey(room) &&
+            !friends.containsKey(room.replaceFirst('@friend/', '')))) {
       return _reject(opcode, 'Choose a room face');
     }
     if (points.length < 2) return _reject(opcode, 'Draw a longer stroke');
-    final region = cut ? contourCut(points, s.frame.region, spacing) : null;
+    final region = cut
+        ? contourCut(points, s.frame.region, spacing, material: s.regions)
+        : null;
     if (cut && region == null) {
-      return _reject(opcode, 'Close the cut or end it on the face boundary');
+      return _reject(opcode, 'End the cut on an edge or close the loop');
     }
     final removedRegions = cut ? region!.clipTo(s.regions) : <Region>[];
     if (cut) {
@@ -1049,7 +1264,10 @@ class RoomBuilderController extends ChangeNotifier {
         return _reject(opcode, 'Keep part of the face intact');
       }
       for (final e in entities.values.where(
-        (e) => e.support != null && e.item != RoomItem.partition,
+        (e) =>
+            meshFrame == null &&
+            e.support != null &&
+            e.item != RoomItem.partition,
       )) {
         final mapped = _mapCoplanar(s.frame, region!, e.frame);
         if (mapped != null && mapped.overlaps(e.object.region)) {
@@ -1073,6 +1291,7 @@ class RoomBuilderController extends ChangeNotifier {
       face,
       List.of(cut ? region!.outer : points),
       cut: cut,
+      meshFrame: meshFrame,
     );
     _change(() {
       _serial++;
@@ -1087,6 +1306,7 @@ class RoomBuilderController extends ChangeNotifier {
       entities.clear();
       marks.clear();
       crafting = CraftLedger();
+      if (paper != null) paper = PaperEconomy();
       stock = Map.of(preset);
       level = 1;
       friends.clear();
@@ -1117,6 +1337,7 @@ class RoomBuilderController extends ChangeNotifier {
     // Pencil strokes change ink only. Retain geometry identities and graph
     // caches so finishing a stroke does not re-upload every room on mobile.
     if (geometryChanged || volumesChanged || partitionsChanged) {
+      _navigationRevision++;
       _roomCandidates.clear();
       _surfaces = null;
       _partitionEdges = null;
@@ -1145,6 +1366,7 @@ class RoomBuilderController extends ChangeNotifier {
 
   Map<String, dynamic> _worldJson() => {
     'crafting': crafting.toJson(),
+    'paperEconomy': paper?.toJson(),
     'entities': entities.values.map((e) => e.toJson()).toList(),
     'marks': marks.map((m) => m.toJson()).toList(),
     'stock': stock.map((k, v) => MapEntry(k.name, v)),
@@ -1155,7 +1377,9 @@ class RoomBuilderController extends ChangeNotifier {
     'phase': phase.name,
   };
   Map<String, dynamic> toJson() => {
-    'version': 6,
+    'version': 7,
+    'uiTheme': uiTheme.toJson(),
+    'lastCraftArea': lastCraftArea,
     'roomSide': roomSide,
     ..._worldJson(),
     'preset': preset.map((k, v) => MapEntry(k.name, v)),
@@ -1163,6 +1387,9 @@ class RoomBuilderController extends ChangeNotifier {
   };
   void _restoreWorld(Map<String, dynamic> j) {
     crafting = CraftLedger.fromJson(j['crafting'] ?? j['workshop']);
+    paper = j['paperEconomy'] == null
+        ? null
+        : PaperEconomy.fromJson(j['paperEconomy']);
     _roomCandidates.clear();
     _surfaces = null;
     _partitionEdges = null;
@@ -1182,7 +1409,7 @@ class RoomBuilderController extends ChangeNotifier {
       for (final item in RoomItem.values)
         item:
             (j['stock'][item.name] ??
-                    (item == RoomItem.partition ? preset[item] : null))
+                    (item == RoomItem.partition ? preset[item] : 0))
                 as int,
     };
     _serial = j['serial'];
@@ -1279,7 +1506,7 @@ class RoomBuilderController extends ChangeNotifier {
     Map<String, dynamic> j, {
     bool expandedDemoInventory = false,
   }) {
-    if (![1, 2, 3, 4, 5, 6].contains(j['version'])) {
+    if (![1, 2, 3, 4, 5, 6, 7].contains(j['version'])) {
       throw const FormatException('Unsupported room world');
     }
     final side = j['version'] == 1
@@ -1292,18 +1519,22 @@ class RoomBuilderController extends ChangeNotifier {
     c.preset = {
       for (final item in RoomItem.values)
         item:
-            (j['preset'][item.name] ?? (item == RoomItem.partition ? 8 : null))
+            (j['preset'][item.name] ?? (item == RoomItem.partition ? 8 : 0))
                 as int,
     };
     c._restoreWorld(j);
+    c.uiTheme.restore(j['uiTheme']);
+    c._lastCraftArea = j['lastCraftArea'] as String? ?? 'personal';
     if (j['version'] == 1) c._expandLegacyWorld();
     for (final item in RoomItem.values) {
       final count = c.entities.values.where((e) => e.item == item).length;
-      if (c.preset[item]! < 5 ||
-          (!expandedDemoInventory && c.preset[item]! > 10) ||
-          c.stock[item]! < 0 ||
-          c.stock[item]! + count !=
-              c.preset[item]! + (c.crafting.craftedStock[item.name] ?? 0)) {
+      if (c.paper == null &&
+          (c.preset[item]! < 0 ||
+              (!expandedDemoInventory && c.preset[item]! > 10) ||
+              c.stock[item]! < 0 ||
+              c.stock[item]! + count !=
+                  c.preset[item]! +
+                      (c.crafting.craftedStock[item.name] ?? 0))) {
         throw const FormatException('Invalid room inventory');
       }
     }
@@ -1345,6 +1576,7 @@ class RoomBuilderController extends ChangeNotifier {
       f.homeVolume = c.volumes.first.id;
       f.position = c.volumes.first.object.region.bounds.center;
     }
+    if ((j['version'] as int) < 7) c.enablePaperEconomy();
     c._reconcileFriends();
     return c;
   }
@@ -1360,6 +1592,8 @@ class RoomBuilderController extends ChangeNotifier {
     _roomSide = saved.roomSide;
     preset = Map.of(saved.preset);
     _restoreWorld(snapshot);
+    uiTheme.restore(snapshot['uiTheme']);
+    _lastCraftArea = saved.lastCraftArea;
     drafts
       ..clear()
       ..addAll(saved.drafts.map((key, value) => MapEntry(key, value.clone())));

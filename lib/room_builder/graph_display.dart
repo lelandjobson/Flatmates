@@ -106,17 +106,30 @@ class RoomGraphPainter extends CustomPainter {
     }
     for (final edge in volumes.links) {
       final blocked = rooms.blockedVolumeEdges.contains(edge.key);
-      final doorway = doorways?.volumeConnections.contains(edge.key) ?? false;
-      line(
-        edge.a,
-        edge.b,
-        doorway
-            ? const Color(0xff87c9c2)
-            : blocked
-            ? const Color(0x99df987e)
-            : const Color(0x99e9b975),
-        dashed: blocked && !doorway,
-      );
+      final openings =
+          doorways?.openings
+              .where(
+                (door) =>
+                    door.volumes.contains(edge.a) &&
+                    door.volumes.contains(edge.b),
+              )
+              .toList() ??
+          [];
+      final differentRooms =
+          rooms.roomOfVolume[edge.a] != rooms.roomOfVolume[edge.b];
+      if (blocked || differentRooms) {
+        for (var i = 0; i < openings.length; i++) {
+          final door = openings[i], id = '@door-${edge.a}-${edge.b}-$i';
+          project(
+            id,
+            door.wall.frame.point(Offset((door.start + door.end) / 2, .08)),
+          );
+          line(edge.a, id, const Color(0xff87c9c2));
+          line(id, edge.b, const Color(0xff87c9c2));
+        }
+      } else {
+        line(edge.a, edge.b, const Color(0x99e9b975));
+      }
     }
     for (final (a, b) in objects.proximity) {
       line(a, b, const Color(0xbb87c9c2), width: 1.5);

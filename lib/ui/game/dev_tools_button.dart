@@ -7,11 +7,13 @@ class DevToolsButton extends StatelessWidget {
     required this.active,
     required this.onPressed,
     this.minimumSize = Size.zero,
+    this.textStyle,
   });
 
   final bool active;
   final VoidCallback onPressed;
   final Size minimumSize;
+  final TextStyle? textStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -39,7 +41,7 @@ class DevToolsButton extends StatelessWidget {
                   letterSpacing: 0.5,
                   color: Colors.white.withValues(alpha: active ? 0.85 : 0.5),
                   fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                ),
+                ).merge(textStyle),
               ),
             ),
           ),

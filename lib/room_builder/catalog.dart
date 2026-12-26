@@ -10,7 +10,13 @@ class RoomCatalog extends StatefulWidget {
     required this.stock,
     required this.onSelected,
     required this.onBlueprint,
+    this.architectureOnly = false,
+    this.singleRow = false,
   });
+
+  /// Keep the category pager available for future catalogs.
+  final bool singleRow;
+  final bool architectureOnly;
   final RoomItem selected;
   final Map<RoomItem, int> stock;
   final ValueChanged<RoomItem> onSelected;
@@ -20,10 +26,29 @@ class RoomCatalog extends StatefulWidget {
 }
 
 class _RoomCatalogState extends State<RoomCatalog> {
+  Iterable<RoomItem> get catalogItems => RoomItem.buildable.where(
+    (i) =>
+        i != RoomItem.window &&
+        (widget.architectureOnly
+            ? i.category < 2
+            : i != RoomItem.floor &&
+                  (i.category < 2 ||
+                      [
+                        RoomItem.desk,
+                        RoomItem.chair,
+                        RoomItem.bed,
+                        RoomItem.pillow,
+                      ].contains(i))),
+  );
   static const rowHeight = 64.0, titleHeight = 24.0;
   static const labelGap = 8.0, itemLabelHeight = 20.0;
-  final categories = (RoomItem.buildable.map((i) => i.category).toSet().toList()
-    ..sort());
+  late final categories =
+      (catalogItems
+          .where((i) => !widget.architectureOnly || i.category < 2)
+          .map((i) => i.category)
+          .toSet()
+          .toList()
+        ..sort());
   late final PageController vertical;
   late int rowPage;
   final columnsByCategory = <int, int>{};
@@ -31,8 +56,12 @@ class _RoomCatalogState extends State<RoomCatalog> {
       columnsByCategory[categories[row % categories.length]] ?? 0;
   RoomItem? emitted;
   bool get wraps => categories.length > 1;
-  List<RoomItem> itemsAt(int row) => RoomItem.buildable
-      .where((i) => i.category == categories[row % categories.length])
+  List<RoomItem> itemsAt(int row) => catalogItems
+      .where(
+        (i) =>
+            i.category == categories[row % categories.length] &&
+            (!widget.architectureOnly || i.category < 2),
+      )
       .toList();
 
   @override
@@ -48,7 +77,9 @@ class _RoomCatalogState extends State<RoomCatalog> {
 
   void emit(RoomItem item) {
     emitted = item;
-    if (item != widget.selected) widget.onSelected(item);
+    if (item != widget.selected) {
+      widget.onSelected(item);
+    }
   }
 
   void chooseRow(int page) {
@@ -118,8 +149,50 @@ class _RoomCatalogState extends State<RoomCatalog> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final fit = (constraints.maxWidth / 44).floor().clamp(1, 7);
+      final available = constraints.maxWidth;
+      final fit = (available / 44).floor().clamp(1, 7);
       final columns = fit.isEven ? fit - 1 : fit;
+      if (widget.singleRow) {
+        return SizedBox(
+          key: const Key('room-catalog'),
+          height: itemLabelHeight + rowHeight,
+          child: Column(
+            children: [
+              SizedBox(
+                height: itemLabelHeight,
+                child: Center(
+                  child: Text(
+                    widget.selected.label,
+                    key: const Key('catalog-selected-item-title'),
+                    style: const TextStyle(fontSize: 12, color: Colors.white),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              SizedBox(
+                key: const Key('catalog-rows'),
+                height: rowHeight,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _CatalogRow(
+                        items: catalogItems.toList(),
+                        selected: widget.selected,
+                        active: true,
+                        columns: columns,
+                        stock: widget.stock,
+                        onSelected: emit,
+                        onBlueprint: widget.onBlueprint,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      }
       return SizedBox(
         key: const Key('room-catalog'),
         height: rowHeight + titleHeight + labelGap + itemLabelHeight,
@@ -196,7 +269,8 @@ class _CatalogRow extends StatefulWidget {
   final bool active;
   final int columns;
   final Map<RoomItem, int> stock;
-  final ValueChanged<RoomItem> onSelected, onBlueprint;
+  final ValueChanged<RoomItem> onSelected;
+  final ValueChanged<RoomItem> onBlueprint;
   @override
   State<_CatalogRow> createState() => _CatalogRowState();
 }

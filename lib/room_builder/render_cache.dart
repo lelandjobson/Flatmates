@@ -7,6 +7,8 @@ import '../rendering/mesh_edges.dart';
 import 'model.dart';
 import 'presentation.dart' as presentation;
 import 'floor_edges.dart';
+import 'volume_creation.dart';
+import '../paper_crafting/catalog.dart';
 
 /// Geometry follows model changes; panning, selection and fades only change
 /// presentation. Weak keys release old surface/element versions after history.
@@ -28,11 +30,24 @@ class RoomRenderCache {
           ),
       ]);
 
-  List<Mesh> itemMeshes(RoomEntity entity, {Color? tint}) {
-    final result = _items[entity] ??= _batchItem(entity);
-    for (final mesh in result) {
+  List<Mesh> itemMeshes(
+    RoomEntity entity, {
+    Color? tint,
+    List<String>? colors,
+    double creationProgress = 1,
+  }) {
+    final result = _items[entity] ??= colors == null
+        ? _batchItem(entity)
+        : presentation.itemMeshes(entity);
+    for (final (index, mesh) in result.indexed) {
       mesh.material = MaterialModel(
-        color: tint ?? presentation.roomWallColor,
+        color: volumeCreationColor(
+          tint ??
+              (colors == null
+                  ? presentation.roomWallColor
+                  : paperColors[colors[index % colors.length]]!),
+          creationProgress,
+        ),
         doubleSided: true,
         strokeEdges: false,
       );
@@ -96,7 +111,11 @@ class RoomRenderCache {
       _preview = entity.item.isRoom
           ? meshes
                 .objectMeshes(entity.object, entity.frame, opacity: .35)
-                .where((m) => !m.id.startsWith('${entity.id}-roof-'))
+                .where(
+                  (m) =>
+                      !m.id.startsWith('${entity.id}-roof-') &&
+                      (entity.item != RoomItem.floor || m.id.contains('floor')),
+                )
                 .toList()
           : presentation.itemMeshes(entity, opacity: .45, tint: color);
       if (entity.item.isRoom) {

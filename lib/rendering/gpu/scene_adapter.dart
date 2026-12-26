@@ -439,6 +439,7 @@ class GpuSceneAdapter {
         ..setFloat('unlit', mesh.gpuUnlit ? 1 : 0)
         ..setFloat('saturation', mesh.colorSaturation)
         ..setFloat('selection_glow', mesh.selectionGlow)
+        ..setColor('selection_color', mesh.selectionColor)
         ..setFloat('highlighted', mesh.highlightColor == null ? 0 : 1);
       for (var i = 0; i < 4; i++) {
         final light = i < source.lights.length ? source.lights[i] : null;
@@ -462,6 +463,7 @@ class GpuSceneAdapter {
         ?..setColor('tint', tint.withValues(alpha: 1))
         ..setFloat('saturation', mesh.colorSaturation)
         ..setFloat('selection_glow', mesh.selectionGlow)
+        ..setColor('selection_color', mesh.selectionColor)
         ..setFloat('coverage', (mesh.material.opacity * tint.a).clamp(0, 1));
       if (entry.edges != null && entry.edges!.width != worldPerPixel) {
         entry.edges!.width = worldPerPixel;
@@ -473,6 +475,7 @@ class GpuSceneAdapter {
           ..setColor('tint', style.color)
           ..setFloat('saturation', mesh.colorSaturation)
           ..setFloat('selection_glow', mesh.selectionGlow)
+          ..setColor('selection_color', mesh.selectionColor)
           ..setFloat('coverage', (mesh.material.opacity * tint.a).clamp(0, 1))
           ..setVec4(
             'line_style',

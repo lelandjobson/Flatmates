@@ -16,10 +16,12 @@ class GpuSceneView extends StatefulWidget {
     required this.scene,
     required this.controller,
     required this.fallback,
+    this.loading,
   });
   final Scene scene;
   final SceneRendererController controller;
   final Widget fallback;
+  final Widget? loading;
   @override
   State<GpuSceneView> createState() => _GpuSceneViewState();
 }
@@ -188,7 +190,9 @@ class _GpuSceneViewState extends State<GpuSceneView>
   Widget build(BuildContext context) {
     final adapter = _adapter, camera = widget.scene.camera;
     if (_failed) return widget.fallback;
-    if (adapter == null || camera == null) return const SceneLoadingView();
+    if (adapter == null || camera == null) {
+      return widget.loading ?? const SceneLoadingView();
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final dpr = View.of(context).devicePixelRatio;
@@ -201,7 +205,7 @@ class _GpuSceneViewState extends State<GpuSceneView>
         adapter.viewport = constraints.biggest;
         adapter.pixelRatio = dpr;
         if (!_warming) adapter.configurePresentation();
-        if (!_ready) return const SceneLoadingView();
+        if (!_ready) return widget.loading ?? const SceneLoadingView();
         return IgnorePointer(
           child: Stack(
             fit: StackFit.expand,
@@ -212,7 +216,8 @@ class _GpuSceneViewState extends State<GpuSceneView>
                 autoTick: false,
                 maxFrameRate: 60,
                 warmUp: false,
-                loadingBuilder: (context, progress) => const SceneLoadingView(),
+                loadingBuilder: (context, progress) =>
+                    widget.loading ?? const SceneLoadingView(),
                 errorBuilder: (context, error, retry) {
                   scheduleMicrotask(() => _fail(error));
                   return widget.fallback;

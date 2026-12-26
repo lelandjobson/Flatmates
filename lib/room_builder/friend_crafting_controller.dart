@@ -5,23 +5,31 @@ extension FriendCrafting on RoomBuilderController {
     final explicit = friend.schedule[slot]!.location;
     if (explicit != null) return explicit;
     final floor = surface(friend.homeVolume ?? '', 'floor');
-    return floor == null
-        ? null
-        : ActivityLocation(
-            floor.owner,
-            floor.frame.local(
-              Vector3(
-                friend.position.dx,
-                floor.frame.origin.y,
-                -friend.position.dy,
-              ),
-            ),
-          );
+    if (floor == null || floor.regions.isEmpty) return null;
+    final local = floor.frame.local(
+      Vector3(friend.position.dx, floor.frame.origin.y, -friend.position.dy),
+    );
+    if (floor.regions.any((r) => r.contains(local))) {
+      return ActivityLocation(floor.owner, local);
+    }
+    final triangle = floor.regions.first.triangles.first;
+    return ActivityLocation(
+      floor.owner,
+      triangle.reduce((a, b) => a + b) / triangle.length.toDouble(),
+    );
   }
 
   Vector3? activityLocationPoint(ActivityLocation? location) {
-    final entity = entities[location?.entityId];
-    if (entity == null || location == null) return null;
+    if (location == null ||
+        !location.local.dx.isFinite ||
+        !location.local.dy.isFinite) {
+      return null;
+    }
+    if (location.isGround) {
+      return Vector3(location.local.dx, 0, -location.local.dy);
+    }
+    final entity = entities[location.entityId];
+    if (entity == null) return null;
     if (entity.item.isRoom) {
       final floor = surface(entity.id, 'floor');
       if (floor == null ||
@@ -38,12 +46,56 @@ extension FriendCrafting on RoomBuilderController {
   }
 
   String activityLocationLabel(ActivityLocation? location) {
+    if (location?.isGround == true) {
+      return locationRoom(location) == null ? 'Outside' : 'Room';
+    }
     final entity = entities[location?.entityId];
     return entity == null
         ? 'Choose location'
         : entity.item.isRoom
-        ? 'Floor'
+        ? 'Room'
         : entity.item.label;
+  }
+
+  /// A spot acquires room membership from actual floor geometry, not a home ID.
+  ActivityLocation locationAtGround(Offset point) {
+    for (final floor in surfaces.where(
+      (s) => s.key == 'floor' && entities[s.owner]?.item.isRoom == true,
+    )) {
+      final local = floor.frame.local(
+        Vector3(point.dx, floor.frame.origin.y, -point.dy),
+      );
+      if (floor.regions.any((r) => r.contains(local))) {
+        return ActivityLocation(floor.owner, local);
+      }
+    }
+    return ActivityLocation.ground(point);
+  }
+
+  int restBenefit(ActivityLocation? location) =>
+      switch (entities[location?.entityId]?.item) {
+        RoomItem.bed || RoomItem.twinBed => 6,
+        RoomItem.pillow || RoomItem.bedBase => 4,
+        _ => locationRoom(location) == null ? 1 : 3,
+      };
+
+  int dailyFriendIncome(RoomFriend friend) => friendRoom(friend) == null
+      ? 0
+      : 5 +
+            (friend.happiness >= 90
+                ? 2
+                : friend.happiness >= 70
+                ? 1
+                : 0);
+
+  /// Projected player income: nightly contribution plus affordable scheduled rent.
+  int estimatedFriendIncome(RoomFriend friend) {
+    if (paper == null || !friend.collected) return 0;
+    return dailyFriendIncome(friend) +
+        DayPhase.values.fold(0, (total, phase) {
+          final rent = locationRent(scheduledLocation(friend, phase));
+          return total + (rent <= friend.spendingLimit ? rent : 0);
+        });
   }
 
   ({int throughput, double quality}) workEnvironment(
@@ -117,10 +169,7 @@ extension FriendCrafting on RoomBuilderController {
     final friend = friends[id];
     if (friend == null || !friend.collected) return 'Choose a collected friend';
     if (activityLocationPoint(location) == null) {
-      return 'Choose furniture or intact floor';
-    }
-    if (_scheduledDestination(friend, location) == null) {
-      return 'Choose a reachable location';
+      return 'Choose furniture or a ground location';
     }
     _change(() {
       friend.schedule[slot]!.location = location;
@@ -212,7 +261,7 @@ extension FriendCrafting on RoomBuilderController {
   Future<void> advancePhasePersisted(
     Future<void> Function(RoomBuilderController) persist,
   ) async {
-    if (productionBusy) return;
+    if (!canAdvancePhase) return;
     productionBusy = true;
     _craftingChanged();
     RoomBuilderController? staged;

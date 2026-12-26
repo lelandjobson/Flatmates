@@ -5,7 +5,6 @@ import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/friend_widgets.dart';
 import 'package:flatmates/room_builder/selection.dart';
-import 'package:flatmates/room_builder/tool_filters.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/rendering/scene/map_look_camera_controller.dart';
 import 'package:flatmates/screens/room_builder_view.dart';
@@ -39,7 +38,7 @@ void main() {
 
   for (final size in [const Size(390, 844), const Size(844, 390)]) {
     testWidgets(
-      'tap selects, outlines and follows; assignment pauses at $size',
+      'reticle targets, pointer input pans, and explicit following pauses for assignment at $size',
       (tester) async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
@@ -60,6 +59,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Properties'));
         await tester.pumpAndSettle();
+        await tester.pumpAndSettle();
         final overlay = tester.widget<RoomFriendOverlay>(
           find.byType(RoomFriendOverlay),
         );
@@ -77,72 +77,83 @@ void main() {
         expect(overlay.selection.hovered, friend);
         expect(overlay.selection.selected, isNull);
         expect(body.selectionGlow, 0);
-        expect(find.byKey(const Key('selection-outline')), findsNothing);
-        final hoverBox = find.byKey(const Key('hover-outline'));
-        final hoverName = find.byKey(const Key('hover-outline-name'));
-        expect(hoverBox, findsOneWidget);
+        expect(find.byKey(const Key('selection-label')), findsNothing);
+        expect(find.byKey(const Key('hover-label')), findsNothing);
+        final name = find.byKey(const Key('properties-name'));
+        expect(name, findsOneWidget);
         expect(
-          tester.widget<Text>(hoverName).data,
-          overlay.selection.title(world, friend).toUpperCase(),
+          tester.widget<Text>(name).data,
+          contains(world.friends[friend.id]!.displayName),
         );
-        final boxRect = tester.getRect(hoverBox);
-        final nameRect = tester.getRect(hoverName);
-        expect(nameRect.left, closeTo(boxRect.left + 6, .01));
-        expect(nameRect.top, closeTo(boxRect.top + 6, .01));
-        expect(nameRect.right, lessThanOrEqualTo(boxRect.right));
+        expect(
+          find.ancestor(of: name, matching: find.byType(RoomProperties)),
+          findsOneWidget,
+        );
         await screenshot(tester, 'hover-label-${size.width.toInt()}');
-        expect(find.byKey(const Key('assign-friend')), findsNothing);
+        expect(find.byKey(const Key('friend-stats')), findsOneWidget);
+        expect(find.byKey(const Key('schedule-morning')), findsNothing);
+        final aimedCamera = scene.camera!.target.clone();
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         await mouse.addPointer(location: const Offset(20, 140));
         await mouse.moveTo(const Offset(250, 150));
         await tester.pump();
         expect(overlay.selection.hovered, friend);
-        await mouse.removePointer();
+        expect(body.selectionGlow, 0);
+        expect(scene.camera!.target, aimedCamera);
         final worldView = find.byKey(const Key('room-world'));
-        await tester.tapAt(tester.getCenter(worldView));
+        navigation.pan(const Offset(65, 0));
+        await tester.pumpAndSettle();
+        // A stationary desktop pointer must not pin the old hover target.
+        expect(overlay.selection.hovered, isNot(friend));
+        await mouse.removePointer();
+        final friendPoint = scene.camera!.projectToScreen(
+          overlay.selection.center(friend, world, scene)!,
+          size,
+        )!;
+        expect(
+          (friendPoint - size.center(Offset.zero)).distance,
+          greaterThan(40),
+        );
+        final reticleTarget = overlay.selection.hovered;
+        await tester.tapAt(friendPoint);
+        await tester.pump(kDoubleTapTimeout);
+        await tester.pumpAndSettle();
+        expect(overlay.selection.selected, reticleTarget);
+        expect(overlay.selection.selected, isNot(friend));
+        // Friend selection keeps the material unchanged, including repeated taps.
+        overlay.selection.select(friend);
+        await tester.pumpAndSettle();
         final material = body.material;
         expect(body.selectionGlow, 0);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
-        expect(body.selectionGlow, closeTo(1, .01));
-        expect(find.byKey(const Key('selection-outline')), findsOneWidget);
-        expect(find.byKey(const Key('hover-outline')), findsNothing);
+        expect(body.selectionGlow, 0);
+        expect(find.byKey(const Key('selection-label')), findsNothing);
+        expect(find.byKey(const Key('hover-label')), findsNothing);
         expect(
-          tester
-              .widget<Text>(find.byKey(const Key('selection-outline-name')))
-              .data,
-          overlay.selection.title(world, friend).toUpperCase(),
+          tester.widget<Text>(find.byKey(const Key('properties-name'))).data,
+          contains(world.friends[friend.id]!.displayName),
         );
-        // Unrelated selection notifications must not restart the pulse.
+        // Selection notifications must not introduce a white tint.
         overlay.selection.reconcile(world);
         await tester.pump(const Duration(milliseconds: 50));
-        expect(body.selectionGlow, closeTo(.5, .01));
+        expect(body.selectionGlow, 0);
         await tester.pump(const Duration(milliseconds: 50));
         expect(body.selectionGlow, 0);
         expect(body.material, same(material));
         await tester.pumpAndSettle();
         await screenshot(tester, 'selection-label-${size.width.toInt()}');
-        // Explicitly selecting the same entity produces a fresh flash.
-        await tester.tapAt(tester.getCenter(worldView));
+        // Explicitly selecting the same friend must not flash its material.
+        overlay.selection.select(friend);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
-        expect(body.selectionGlow, closeTo(1, .01));
+        expect(body.selectionGlow, 0);
         await tester.pump(const Duration(milliseconds: 100));
         expect(body.selectionGlow, 0);
         await tester.pumpAndSettle();
         expect(overlay.selection.selected, friend);
         expect(body.selectionGlow, 0);
-        final outline = tester.widget<DecoratedBox>(
-          find.byKey(const Key('selection-outline')),
-        );
-        expect(
-          (outline.decoration as BoxDecoration).border!.top.color,
-          Colors.white,
-        );
-        expect(
-          find.byKey(const Key('assign-friend')).hitTestable(),
-          findsOneWidget,
-        );
+        expect(find.byKey(const Key('friend-stats')), findsOneWidget);
         final geometry = body.geometry, before = body.position.clone();
         final distance = navigation.distance, yaw = navigation.yaw;
         await tester.pumpWidget(app(true));
@@ -171,7 +182,7 @@ void main() {
               .length,
           lessThan(1e-6),
         );
-        await tester.tap(find.byKey(const Key('assign-friend')));
+        overlay.selection.assign();
         await tester.pumpAndSettle();
         navigation.pan(const Offset(50, 0));
         await tester.pumpAndSettle();
@@ -191,10 +202,14 @@ void main() {
               .length,
           lessThan(1e-6),
         );
-        await tester.drag(worldView, const Offset(130, 0));
+        await tester.drag(
+          worldView,
+          const Offset(130, 0),
+          kind: PointerDeviceKind.mouse,
+        );
         await tester.pumpAndSettle();
         expect(overlay.selection.selected, isNull);
-        expect(find.byKey(const Key('selection-outline')), findsNothing);
+        expect(find.byKey(const Key('selection-label')), findsNothing);
         expect(find.byKey(const Key('assign-friend')), findsNothing);
         expect(
           world.place(
@@ -211,14 +226,41 @@ void main() {
           (e) => e.item == RoomItem.desk,
         );
         final object = (kind: SelectionKind.object, id: desk.id);
-        navigation.animateLookAt(
-          overlay.selection.center(object, world, scene)!,
-          preserveHeight: true,
-        );
+        overlay.selection.select(friend);
         await tester.pumpAndSettle();
-        expect(overlay.selection.hovered, object);
+        expect(overlay.selection.selected, friend);
+        if (size.height < 500) {
+          // Keep the distant craft below the floating top HUD in landscape.
+          navigation.animateDistance(navigation.distance * 1.6);
+          await tester.pumpAndSettle();
+        }
+        final objectPoint = scene.camera!.projectToScreen(
+          overlay.selection.center(object, world, scene)!,
+          size,
+        )!;
+        expect(
+          (objectPoint - size.center(Offset.zero)).distance,
+          greaterThan(10),
+        );
+        overlay.selection.setFilter(SelectionKind.object);
+        await tester.pumpAndSettle();
+        expect(
+          overlay.selection.pick(
+            objectPoint,
+            world,
+            scene,
+            scene.camera!,
+            size,
+            overlay.simulation,
+          ),
+          object,
+        );
+        await screenshot(tester, 'craft-before-select-${size.width.toInt()}');
+        await tester.tapAt(objectPoint);
+        await tester.pump(kDoubleTapTimeout);
+        await tester.pumpAndSettle();
         expect(overlay.selection.selected, isNull);
-        await tester.tapAt(tester.getCenter(worldView));
+        overlay.selection.select(object);
         await tester.pumpAndSettle();
         expect(overlay.selection.selected, object);
         expect(
@@ -227,18 +269,42 @@ void main() {
               .length,
           lessThan(1e-6),
         );
+        // Selection stays under the reticle; dragging releases it to pan.
+        // Stay clear of the object action menu and the right-side work tabs.
+        final emptyPoint = size.width < 500
+            ? Offset(24, size.height / 2)
+            : size.center(Offset.zero) - const Offset(95, 0);
+        expect(
+          overlay.selection.pick(
+            emptyPoint,
+            world,
+            scene,
+            scene.camera!,
+            size,
+            overlay.simulation,
+          ),
+          isNull,
+        );
+        final oldTarget = scene.camera!.target.clone();
+        final oldDistance = navigation.distance, oldYaw = navigation.yaw;
+        await tester.tapAt(emptyPoint);
+        await tester.pumpAndSettle();
+        // Click location does not replace the target under the reticle.
+        expect(overlay.selection.selected, object);
+        expect((scene.camera!.target - oldTarget).length, lessThan(1e-6));
+        await tester.dragFrom(emptyPoint, const Offset(30, 0));
+        await tester.pumpAndSettle();
+        expect(overlay.selection.selected, isNull);
+        expect((scene.camera!.target - oldTarget).length, greaterThan(.001));
+        expect(navigation.distance, oldDistance);
+        expect(navigation.yaw, oldYaw);
+        overlay.selection.select(object);
+        await tester.pumpAndSettle();
         expect(world.delete(desk.id), isNull);
         await tester.pumpAndSettle();
         expect(overlay.selection.selected, isNull);
-        expect(find.byKey(const Key('selection-outline')), findsNothing);
-        final filter = tester.widget<RoomToolFilters>(
-          find.byKey(const Key('selection-filter')),
-        );
-        expect(filter.available, [
-          SelectionKind.friend,
-          SelectionKind.object,
-          SelectionKind.room,
-        ]);
+        expect(find.byKey(const Key('selection-label')), findsNothing);
+        expect(find.byKey(const Key('selection-filter')), findsNothing);
         await tester.pumpWidget(const SizedBox());
       },
     );

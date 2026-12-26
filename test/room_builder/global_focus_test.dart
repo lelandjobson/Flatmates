@@ -1,3 +1,4 @@
+import 'editing_helpers.dart';
 import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
@@ -8,7 +9,10 @@ import 'package:flatmates/gameplay/operation_event.dart';
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/focus_reticle.dart';
+import 'package:flatmates/room_builder/trash_highlight.dart';
 import 'package:flatmates/rendering/scene_view.dart';
+import 'package:flatmates/rendering/scene/map_look_camera_controller.dart';
+import 'package:flatmates/screens/room_builder_view.dart';
 import 'view_test.dart' show app, screenshot;
 import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
 
@@ -84,13 +88,16 @@ void main() {
       world.place(world.preview(RoomItem.square, const Offset(1.5, .5)));
       await tester.pumpWidget(app(world));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Edit controls'));
+      selectRoomEditTool(tester, RoomEditTool.scissors);
       await tester.pumpAndSettle();
       final view = find.byKey(const Key('room-world'));
       final origin = tester.getTopLeft(view), size = tester.getSize(view);
       final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
       final camera = scene.camera!;
-      final eye = camera.position.clone(), target = camera.target.clone();
+      final navigation =
+          (tester.state(find.byType(RoomBuilderView)) as dynamic).navigation
+              as MapLookCameraController;
+      var eye = camera.position.clone(), target = camera.target.clone();
       final walls = [
         for (final room in world.rooms)
           world.surfaces.firstWhere(
@@ -112,11 +119,23 @@ void main() {
       }
 
       for (final wall in walls) {
+        navigation.restorePose(
+          lookAt: wall.frame.point(const Offset(.5, .5)),
+          distance: navigation.distance,
+          yaw: navigation.yaw,
+        );
+        await tester.pumpAndSettle();
+        eye = camera.position.clone();
+        target = camera.target.clone();
         await pointer.moveTo(
           at(wall, const Offset(.5, .5)) + const Offset(1, 0),
         );
         await tester.pumpAndSettle();
         await doubleTap(at(wall, const Offset(.5, .5)));
+        final focusedReticle = painter(tester);
+        await pointer.moveTo(at(wall, const Offset(.25, .25)));
+        await tester.pump();
+        expect(painter(tester).shouldRepaint(focusedReticle), false);
         final contour = [
           Offset.zero,
           const Offset(.5, 0),
@@ -128,11 +147,17 @@ void main() {
         for (final p in contour.skip(1)) {
           await g.moveTo(at(wall, p));
           await tester.pump(const Duration(milliseconds: 30));
+          expect(painter(tester).shouldRepaint(focusedReticle), false);
         }
         await tester.pump();
         await g.up();
         await tester.pumpAndSettle();
-        if (wall != walls.last) await doubleTap(at(wall, const Offset(.5, .5)));
+        if (wall != walls.last) {
+          await tester.tap(find.byKey(const Key('exit-isolation')));
+          await tester.pumpAndSettle();
+        }
+        expect(camera.position, eye);
+        expect(camera.target, target);
       }
       expect(
         world.marks.map((m) => m.room).toSet(),
@@ -140,25 +165,23 @@ void main() {
       );
       expect(camera.position, eye);
       expect(camera.target, target);
-      await tester.tap(find.byTooltip('trash'));
+      selectRoomEditTool(tester, RoomEditTool.trash);
       await tester.pumpAndSettle();
       final point = at(walls.last, const Offset(.5, .6));
-      final drag = await tester.startGesture(point - const Offset(25, 0));
-      await drag.moveTo(point);
-      await tester.pump();
-      await drag.up();
+      await pointer.moveTo(point);
       await tester.pumpAndSettle();
       expect(
         scene.meshes
             .where((m) => m.id.startsWith('${walls.last.owner}/'))
-            .any((m) => m.material.color == const Color(0xffe07b70)),
+            .any((m) => m.material.color == roomTrashColor),
         isTrue,
       );
-      await tester.tapAt(point);
-      await tester.pump(const Duration(milliseconds: 350));
+      await pointer.down(point);
+      await pointer.up();
+      await tester.pump();
       await tester.pumpAndSettle();
       expect(world.rooms.length, 1);
-      expect(painter(tester).progress, 1);
+      expect(find.byType(RoomFocusReticle), findsNothing);
       expect(camera.position, eye);
       await pointer.removePointer();
       await tester.pumpWidget(const SizedBox());
@@ -171,7 +194,7 @@ void main() {
     world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
     await tester.pumpWidget(app(world));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Edit controls'));
+    selectRoomEditTool(tester, RoomEditTool.scissors);
     await tester.pumpAndSettle();
     final view = find.byKey(const Key('room-world'));
     final camera = tester
@@ -219,7 +242,7 @@ void main() {
       world.history(false);
       await tester.pumpAndSettle();
     }
-    await tester.tap(find.byTooltip('scissors'));
+    selectRoomEditTool(tester, RoomEditTool.scissors);
     await tester.pumpAndSettle();
     final points = [
       const Offset(.25, .5),
@@ -244,7 +267,7 @@ void main() {
 
   for (final size in [const Size(390, 844), const Size(844, 390)]) {
     testWidgets(
-      'focus isolates the reticle surface and pinch restores the scene without a jump at $size',
+      'isolation survives a pinch and exits with its close control at $size',
       (tester) async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
@@ -256,7 +279,7 @@ void main() {
         world.place(world.preview(RoomItem.square, const Offset(1.5, .5)));
         await tester.pumpWidget(app(world));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Edit controls'));
+        selectRoomEditTool(tester, RoomEditTool.scissors);
         await tester.pumpAndSettle();
         expect(painter(tester).progress, 0);
         final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
@@ -265,9 +288,8 @@ void main() {
         final scale = camera.orthographicScale;
         final ids = scene.meshes.map((m) => m.id).toSet();
         final view = find.byKey(const Key('room-world'));
-        final origin = tester.getTopLeft(view);
         // Touch focus selects the architecture under the center reticle.
-        final entry = origin + const Offset(25, 25);
+        final entry = tester.getCenter(view);
         await tester.tapAt(entry);
         await tester.pump(const Duration(milliseconds: 60));
         await tester.tapAt(entry);
@@ -292,32 +314,37 @@ void main() {
         expect(camera.orthographicScale, scale);
         await screenshot(tester, 'global-focus-${size.width.toInt()}');
         final at = tester.getCenter(view);
+        final focusedReticle = painter(tester);
         final first = await tester.startGesture(
           at - const Offset(50, 0),
           pointer: 1,
         );
-        await first.moveBy(const Offset(0, 25));
+        await first.moveBy(const Offset(0, -25));
         await tester.pump();
-        expect(painter(tester).pointer, at - origin + const Offset(-50, 25));
+        expect(painter(tester).shouldRepaint(focusedReticle), false);
         expect(camera.position, eye);
         final second = await tester.startGesture(
-          at + const Offset(50, 25),
+          at + const Offset(50, -25),
           pointer: 2,
         );
         await tester.pump();
-        await first.moveTo(at + const Offset(-20, 25));
-        await second.moveTo(at + const Offset(20, 25));
+        await first.moveTo(at + const Offset(-20, -25));
+        await second.moveTo(at + const Offset(20, -25));
         await tester.pump();
         await first.up();
         await second.up();
         await tester.pumpAndSettle();
-        expect(painter(tester).progress, 0);
-        expect(painter(tester).pointer, isNull);
-        expect(scene.meshes.map((m) => m.id).toSet(), ids);
+        expect(painter(tester).progress, 1);
         expect(world.marks, isEmpty);
-        expect(camera.position, eye);
-        expect(camera.target, target);
-        expect(camera.orthographicScale, scale);
+        expect(camera.orthographicScale, isNot(scale));
+        await tester.tap(find.byKey(const Key('exit-isolation')));
+        await tester.pumpAndSettle();
+        expect(painter(tester).progress, 0);
+        expect(
+          painter(tester).rectFor(tester.getSize(view)).center,
+          tester.getSize(view).center(Offset.zero),
+        );
+        expect(scene.meshes.map((m) => m.id).toSet(), ids);
         await tester.drag(view, const Offset(30, 0));
         await tester.pumpAndSettle();
         expect((camera.target - target).length, greaterThan(.01));
