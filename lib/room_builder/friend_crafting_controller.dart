@@ -163,12 +163,12 @@ extension FriendCrafting on RoomBuilderController {
   String? setActivityLocation(
     String id,
     DayPhase slot,
-    ActivityLocation location,
+    ActivityLocation? location,
   ) {
     if (productionBusy) return 'Wait for the phase to finish saving';
     final friend = friends[id];
     if (friend == null || !friend.collected) return 'Choose a collected friend';
-    if (activityLocationPoint(location) == null) {
+    if (location != null && activityLocationPoint(location) == null) {
       return 'Choose furniture or a ground location';
     }
     _change(() {

@@ -10,7 +10,7 @@ enum RoomPanelKind {
   properties('Properties menu'),
   work('Crafting menu'),
   inventory('Inventory menu'),
-  finances('Finances menu'),
+  finances('Statistics menu'),
   status('Status capsules'),
   card('Floating cards'),
   actions('3D action buttons');

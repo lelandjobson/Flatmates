@@ -70,11 +70,11 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('location-morning')));
       await tester.tap(find.byKey(const Key('location-morning')));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Cancel location'), findsOneWidget);
+      expect(find.byTooltip('Close assignments'), findsOneWidget);
       final view = find.byType(SceneView);
       final camera = tester.widget<SceneView>(view).scene.camera!;
-      camera.setPosition(Vector3(.75, 8, -.75));
-      camera.setTarget(Vector3(.75, 0, -.75));
+      camera.setPosition(Vector3(.4, 8, -.9));
+      camera.setTarget(Vector3(.4, 0, -.9));
       camera.setUp(Vector3(0, 0, -1));
       camera.orthographicScale = 1;
       final at = camera.projectToScreen(
@@ -87,6 +87,9 @@ void main() {
         w.friends['friend-1']!.schedule[DayPhase.morning]!.location!.entityId,
         desk.id,
       );
+      await tester.tap(find.byKey(const Key('close-assignments')));
+      await tester.pumpAndSettle();
+      await isolateFriend(tester);
       await tester.ensureVisible(find.byKey(const Key('pipeline-morning')));
       await tester.tap(find.byKey(const Key('pipeline-morning')));
       await tester.pumpAndSettle();

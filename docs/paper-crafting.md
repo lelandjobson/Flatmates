@@ -216,12 +216,14 @@ rent above 75% of capacity costs two happiness, alongside existing Play/Rest gai
 Housed friends pay five coins overnight, with one additional coin at happiness
 70–89 or two at 90+. Three consecutive nights below 20 cause departure. Identity
 and XP persist; after a full day away, invite the friend into an affordable home
-through Finances. Returning happiness is 40.
+through the existing invitation controller. Returning happiness is 40; the legacy
+Finances UI is currently hidden.
 
-Finances reports daily income and shades positive contributions green. Tap a room
-or object to set its rent and inspect income, paper costs, and net contribution.
-Compact world badges show rent and net income without overlapping one another. Consumed
-paper's catalog value is an expense for reporting, never a second wallet debit.
+The main toolbar now exposes Statistics in place of the room-rate UI: Noise,
+Comfort and Quality appear as world heat maps. Rate controls, financial badges
+and the old revenue tint are hidden; existing saved rates and accounting remain
+unchanged. Consumed paper's catalog value remains an expense for reporting,
+never a second wallet debit.
 Phase settlement stages the entire world and persists before publishing any
 money, XP, production, happiness, or time changes. Loading and animation never
 advance the clock. Phase boundaries clear undo history.

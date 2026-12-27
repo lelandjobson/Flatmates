@@ -8,6 +8,7 @@ import 'friend_simulation.dart';
 import 'selection.dart';
 import 'friend_work_widgets.dart';
 import 'alerts_widget.dart';
+import 'assignment_widgets.dart';
 
 class RoomDayControls extends StatelessWidget {
   const RoomDayControls({
@@ -59,8 +60,9 @@ class RoomProperties extends StatelessWidget {
     required this.world,
     required this.selection,
     this.onResidency,
+    this.onAssignments,
   });
-  final ValueChanged<RoomFriend>? onResidency;
+  final ValueChanged<RoomFriend>? onResidency, onAssignments;
   final RoomBuilderController world;
   final RoomSelection selection;
   @override
@@ -94,51 +96,66 @@ class RoomProperties extends StatelessWidget {
           ? '${e.object.region.bounds.width.toStringAsFixed(2)} × ${e.object.region.bounds.height.toStringAsFixed(2)} u'
           : '';
       if (f?.collected == true && selection.assigning == null) {
-        return SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+        final header = Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Flexible(
+              child: Text(
+                '${f!.emoji} ${f.displayName}',
+                key: const Key('properties-name'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (onResidency != null)
+              IconButton(
+                key: const Key('friend-residency'),
+                onPressed: () => onResidency!(f),
+                icon: const Icon(
+                  Icons.home_outlined,
+                  semanticLabel: 'Residency',
+                ),
+              ),
+            if (selection.selected != null)
+              IconButton(
+                key: const Key('clear-selection'),
+                tooltip: 'Stop following',
+                onPressed: () => selection.select(null),
+                icon: const Icon(Icons.close),
+              ),
+          ],
+        );
+        final stats = FriendStats(world: world, friend: f);
+        final summary = onAssignments == null
+            ? null
+            : FriendAssignmentSummary(
+                world: world,
+                friend: f,
+                onPressed: () => onAssignments!(f),
+              );
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            if (MediaQuery.sizeOf(context).height < 500 &&
+                constraints.maxWidth >= 460) {
+              return Row(
                 children: [
-                  Flexible(
-                    child: Text(
-                      '${f!.emoji} ${f.displayName}',
-                      key: const Key('properties-name'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [header, stats],
                     ),
                   ),
-                  if (onResidency != null)
-                    IconButton(
-                      key: const Key('friend-residency'),
-                      onPressed: () => onResidency!(f),
-                      icon: const Icon(
-                        Icons.home_outlined,
-                        semanticLabel: 'Residency',
-                      ),
-                    ),
-                  if (selection.selected != null)
-                    IconButton(
-                      key: const Key('clear-selection'),
-                      tooltip: 'Stop following',
-                      onPressed: () => selection.select(null),
-                      icon: const Icon(Icons.close),
-                    ),
+                  if (summary != null) ...[const SizedBox(width: 12), summary],
                 ],
+              );
+            }
+            return SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [header, stats, ?summary],
               ),
-              FriendStats(world: world, friend: f),
-              if (onResidency != null)
-                Text(
-                  'RESIDENCY · ${world.needsResidency(f)
-                      ? 'UNASSIGNED'
-                      : f.residency!.sleepsOnFloor
-                      ? 'FLOOR'
-                      : 'BED'}',
-                  style: const TextStyle(fontSize: 11, letterSpacing: .5),
-                ),
-            ],
-          ),
+            );
+          },
         );
       }
       return SingleChildScrollView(

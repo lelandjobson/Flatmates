@@ -51,11 +51,11 @@ void main() {
       await tester.tap(find.byTooltip('Inventory'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      await tester.ensureVisible(find.byTooltip('Finances'));
-      await tester.tap(find.byTooltip('Finances'));
+      await tester.ensureVisible(find.byTooltip('Statistics'));
+      await tester.tap(find.byTooltip('Statistics'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      await screenshot(tester, 'paper-finances-${size.width.toInt()}');
+      await screenshot(tester, 'paper-statistics-${size.width.toInt()}');
       await tester.tap(find.byKey(const Key('room-side-tab-store')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shop-category-blueprints')));

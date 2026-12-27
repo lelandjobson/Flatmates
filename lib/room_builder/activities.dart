@@ -1,14 +1,12 @@
 import 'dart:ui';
+import 'assignment_theme.dart';
 import '../protoplane/housing.dart' show DayPhase;
 export '../protoplane/housing.dart' show DayPhase;
 
 extension RoomDayPhase on DayPhase {
   /// Assignment colors belong to the time slot, independent of its activity.
-  Color get assignmentColor => switch (this) {
-    DayPhase.morning => const Color(0xffe6c65a),
-    DayPhase.afternoon => const Color(0xff83bf90),
-    DayPhase.evening => const Color(0xff80a9dc),
-  };
+  Color get assignmentColor =>
+      friendAssignmentTheme.color(AssignmentSlot.forPhase(this));
 
   String get label => switch (this) {
     DayPhase.morning => 'Morning',

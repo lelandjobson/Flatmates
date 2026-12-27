@@ -109,6 +109,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Total 0'), findsOneWidget);
       expect(find.text('Not enough coins'), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('shop-category-cart')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shop-category-cart')));
       await tester.pumpAndSettle();
       expect(find.text('0 items'), findsOneWidget);
@@ -175,6 +177,8 @@ void main() {
           .data,
       'Rose',
     );
+    await tester.ensureVisible(find.byKey(const Key('shop-category-cart')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('shop-category-cart')));
     await tester.pump();
     await tester.tap(find.byKey(const Key('shop-remove-paper/rose')));
@@ -313,6 +317,8 @@ void main() {
         isNull,
       );
       expect(find.text('Total 33'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('shop-category-cart')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shop-category-cart')));
       await tester.pumpAndSettle();
       expect(tester.widget<Text>(categoryTitle).data, 'Cart');

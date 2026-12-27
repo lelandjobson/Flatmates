@@ -72,11 +72,14 @@ void main() {
         await tester.tap(find.byKey(const Key('location-evening')));
         await tester.pumpAndSettle();
         expect(state.globalFocus, false);
-        expect(find.byTooltip('Cancel location'), findsOneWidget);
-        await tester.tap(find.byTooltip('Cancel location'));
+        expect(find.byTooltip('Close assignments'), findsOneWidget);
+        await tester.tap(find.byTooltip('Close assignments'));
         await tester.pumpAndSettle();
-        expect(state.globalFocus, true);
+        expect(state.globalFocus, false);
         expect(w.encode(), before);
+        await isolateFriend(tester);
+        await tester.tap(find.text('Evening'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('location-evening')));
         await tester.pumpAndSettle();
         final camera = state.camera;
@@ -86,7 +89,7 @@ void main() {
         camera.orthographicScale = 1.0;
         await tester.tapAt(size.center(Offset.zero));
         await tester.pumpAndSettle();
-        expect(state.globalFocus, true);
+        expect(state.globalFocus, false);
         expect(friend.schedule[DayPhase.evening]!.location!.isGround, true);
         expect(
           (friend.schedule[DayPhase.evening]!.location!.local -
@@ -99,8 +102,7 @@ void main() {
           ScheduledActivity.rest,
         );
         expect(friend.position, initialPosition);
-        await tester.ensureVisible(find.byKey(const Key('exit-isolation')));
-        await tester.tap(find.byKey(const Key('exit-isolation')));
+        await tester.tap(find.byKey(const Key('close-assignments')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('schedule-morning')), findsNothing);
         expect(tester.takeException(), isNull);

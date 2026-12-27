@@ -113,7 +113,7 @@ void main() {
         'Build controls',
         'Build controls',
         'Inventory',
-        'Finances',
+        'Statistics',
       ]) {
         await tester.ensureVisible(find.byTooltip(tooltip));
         await tester.tap(find.byTooltip(tooltip));
@@ -124,7 +124,7 @@ void main() {
         expect(camera.projectToScreen(Vector3(.3, 0, .2), size), at);
         expect(tester.takeException(), isNull);
       }
-      await screenshot(tester, 'floating-finances-${size.width.toInt()}');
+      await screenshot(tester, 'floating-statistics-${size.width.toInt()}');
       await tester.tap(find.text('devtools'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('UI theme'));

@@ -83,6 +83,16 @@ extension RoomResidencies on RoomBuilderController {
     return null;
   }
 
+  String? clearResidency(String friendId) {
+    if (productionBusy) return 'Wait for crafting to finish';
+    final friend = friends[friendId];
+    if (friend == null || !friend.collected)
+      return 'Choose a discovered friend';
+    if (friend.residency == null) return null;
+    _change(() => friend.residency = null, geometryChanged: false);
+    return null;
+  }
+
   // Deleting a home requires reassignment; a lost bed falls back to the floor.
   // Existing assignments get first choice before floor sleepers claim new beds.
   void _reconcileResidencies() {

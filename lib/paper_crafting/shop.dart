@@ -284,7 +284,34 @@ class _PaperShopState extends State<PaperShop> {
               ),
               LayoutBuilder(
                 builder: (context, bounds) {
-                  final scrollable = bounds.maxWidth < categories.length * 76;
+                  var tabWidth = 76.0;
+                  for (final value in categories) {
+                    final text = TextPainter(
+                      text: TextSpan(
+                        text: switch (value) {
+                          PaperShopCategory.paper => 'Paper',
+                          PaperShopCategory.blueprints => 'Blueprints',
+                          PaperShopCategory.supplies => 'Supplies',
+                          null => 'Cart',
+                        },
+                        style: const TextStyle(
+                          fontFamily: 'Roboto',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      textDirection: Directionality.of(context),
+                      textScaler: MediaQuery.textScalerOf(context),
+                    )..layout();
+                    final width =
+                        text.width +
+                        18 +
+                        (value == null && cart.quantities.isNotEmpty ? 25 : 0);
+                    if (width > tabWidth) tabWidth = width;
+                    text.dispose();
+                  }
+                  final scrollable =
+                      bounds.maxWidth < categories.length * tabWidth;
                   return DefaultTabController(
                     key: ValueKey(categories.length),
                     length: categories.length,

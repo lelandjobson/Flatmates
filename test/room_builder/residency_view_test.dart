@@ -46,10 +46,10 @@ void main() {
       final before = w.encode();
       await tester.tap(alert);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('residency-picking')), findsOneWidget);
-      expect(find.byKey(const Key('residency-tile-preview')), findsOneWidget);
+      expect(find.byKey(const Key('friend-assignment-tools')), findsOneWidget);
+      expect(find.byKey(const Key('friend-assignment-map')), findsOneWidget);
       expect(find.byKey(const Key('selection-move')), findsNothing);
-      await tester.tap(find.byKey(const Key('cancel-residency')));
+      await tester.tap(find.byKey(const Key('close-assignments')));
       await tester.pumpAndSettle();
       expect(w.encode(), before);
       await tester.tap(find.byKey(const Key('friend-residency')));
@@ -67,8 +67,10 @@ void main() {
       expect(find.byKey(const Key('room-alerts')), findsNothing);
       expect(
         (tester.state(find.byType(RoomBuilderView)) as dynamic).residencyPick,
-        isNull,
+        friend.id,
       );
+      await tester.tap(find.byKey(const Key('close-assignments')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('advance-phase')));
       await tester.pumpAndSettle();
       expect(w.phase, DayPhase.afternoon);

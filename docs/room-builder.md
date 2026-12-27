@@ -23,7 +23,7 @@ physical eye stays at least eight units from its target, outside the one-unit
 walls. The zoom range remains 0.6–30; panning uses the projection scale rather
 than physical eye distance, so close zoom does not clip through walls or jump
 when panning. CPU rendering, GPU rendering and picking share that camera pose. A persistent centered row of bottom icons switches
-between Build, Inventory, Properties, and Finances, preserving each set's selection and scroll
+between Build, Inventory, Properties, and Statistics, preserving each set's selection and scroll
 position. Store opens from its left-side tab as an inset page over the blurred
 world, with a top-left X; crafting areas keep their right-side tabs. Panels slide
 horizontally in icon order over 240 ms: later icons enter
@@ -44,11 +44,12 @@ the corner devtools control to avoid overlap. Their text and standalone icons
 use a tight dark halo and subtle downward shadow for separation from the scene;
 control tiles keep their own surfaces. Other status capsules and the main toolbar
 retain their backgrounds. Short screens scroll menu
-contents while the toolbar stays reachable. Inventory and finance cards avoid
-the HUD bands, using compact inventory badges where a full card cannot fit.
+contents while the toolbar stays reachable. Inventory cards avoid the HUD bands,
+using compact inventory badges where a full card cannot fit. Statistics labels
+stay anchored to their rooms without hiding near the HUD or other labels.
 
 Devtools → UI theme independently styles Build, Edit, Properties, Crafting,
-Inventory, Finances, Shop/dialogs, the main toolbar, status capsules, and floating
+Inventory, Statistics, Shop/dialogs, the main toolbar, status capsules, and floating
 cards. Each has color, opacity, corner radius, padding, bevel, shadow, a live
 preview, and reset. Preferences autosave with the world, travel with saved-world
 snapshots, and are independent of construction undo/redo. Older saves use the
@@ -714,10 +715,12 @@ without establishing that every possible workload is leak-free.
 spending budget, estimated daily player income, and level. There is no separate
 friend wallet; the money statistic uses the existing spending budget. Estimated
 income includes the nightly contribution and affordable scheduled rents, and
-is not a guarantee that blocked or unproductive plans will settle.
+is not a guarantee that blocked or unproductive plans will settle. A compact,
+clickable schedule summary below these statistics opens the unified assignment
+view; it is available on reticle hover as well as pinned selection.
 
 Double-tapping a collected friend opens its isolated planning view. The three
-Morning / Afternoon / Evening cards use yellow / green / blue at 20% opacity,
+Morning / Afternoon / Evening cards use yellow / orange / blue at 20% opacity,
 neutral activity icons, and a white selected outline. Initially the current phase
 is selected. Clicking a card or its world marker selects that plan and eases the
 camera to its saved location without changing time, assignments, or the friend's
@@ -725,10 +728,12 @@ position. World overlays outline the associated room, furniture, or outdoor spot
 the current friend's ring uses the active time-of-day color.
 
 Activity and location are independent. Activity icons cycle Play → Work → Rest.
-The location button temporarily restores normal world navigation and picking.
-Tap furniture, a room surface, or a ground spot; partition walls and other
-non-furniture entities cannot be assigned. Confirming or canceling returns to the
-same plan. Indoor spots use floor-local coordinates, furniture uses stable entity
+The location button opens the unified assignment view with that phase selected.
+Pan furniture, a floor tile, or an outdoor spot under the reticle, then tap the
+world to commit there; the tap position never determines the assignment.
+Partition walls and other non-furniture entities cannot be assigned. The editor
+stays open after a successful placement. Closing returns to friend selection.
+Indoor spots use floor-local coordinates, furniture uses stable entity
 IDs, and outdoor spots use world ground coordinates. Furniture implies its current
 room; spot membership is resolved from actual floor geometry. Moving furniture
 moves the assignment; deleting it leaves a reference that must be reassigned.
@@ -886,8 +891,9 @@ slots. Assigning residency does not move the friend, change any schedule, or alt
 happiness. Residency-specific sleep benefits and penalties are deliberately deferred.
 Older saves without residency load normally and request a home assignment.
 
-The home action on a friend's properties or isolated plan controls starts tile
-selection. Tapping an intact floor tile commits; tapping a bed chooses that bed.
+The home action on a friend's properties or isolated plan controls opens the
+unified assignment view with Residence selected. Panning an intact floor tile
+or bed under the reticle and tapping the world commits that location.
 A tile automatically uses an available bed or twin bed, otherwise records floor
 sleeping. Beds have one resident; new beds can accommodate existing floor sleepers.
 Removing or moving a bed away falls back to floor sleeping on the original tile.
@@ -899,11 +905,126 @@ residency is urgent: its home thought bubble and the top notification icon pulse
 between full and 40% opacity every 900 ms with 180 ms fades. Reduced motion keeps
 them static. The notification icon opens a bounded, scrollable dropdown with
 short uppercase descriptions; selecting an entry focuses that friend's residency
-picker. Escape, Back or X cancels without mutating the world. The candidate floor
-tile under the reticle has a translucent fill and white outline.
+editor with Residence selected. Escape, Back or X exits; switching slots, panning,
+and closing never change assignments. Each successful placement is saved
+immediately and remains undoable.
 
 Both direct and persisted phase advancement refuse to advance while any collected
 friend needs residency. The day control opens the alert list instead; no time,
 materials, income, schedule settlement, history or save callback is consumed by a
 blocked attempt. Alert entries are derived from current state, so assignments,
 undo, deletion and load cannot leave stale notifications behind.
+
+
+### Unified friend assignment view
+
+`FriendAssignmentTheme` defines pink Residence, yellow Morning, orange Afternoon,
+and blue Evening. One row reads Residence → Morning → Afternoon → Evening →
+Residence. Both home endpoints share the same selection and assignment. Set slots
+use colored backgrounds; unset or invalidated slots have transparent backgrounds
+and half-opacity icons. Explicit
+assignments determine this state, not the runtime home-floor fallback. The active
+phase also retains its Play / Work / Rest activity toggle beside the friend's name.
+Its space is reserved for Residence too, keeping the button row at a fixed height.
+Selection and location labels below the buttons are omitted. Tapping any assigned
+slot, including the currently selected slot or either Residence endpoint, pans to
+its saved location without changing the assignment or zoom. Unset slots select the
+tool while leaving the camera in place.
+
+The world uses a dark statistics-style presentation with exterior walls at 50%
+opacity. Assigned logical rooms tint all their floors, furniture, and interior
+partitions in the assignment palette. Assigned interior walls become fully opaque;
+contents remain solid and readable. In shared rooms the active assigned slot
+controls the contents' tint, while solid floor sections retain the other slot
+colors. Normal pan, zoom, and rotation
+work without changing the camera viewport. Existing assignments are always drawn
+in their theme colors, independently of the active tool; the reticle's candidate
+has the selected color outline or a red outline when invalid. Floors retain their
+actual cut regions and furniture uses its top surface. Outdoor locations use
+half-unit patches. Assignments sharing one surface are grouped into solid halves,
+thirds, or quadrants, clipped to the surface, with no blended gradients. The two
+residence buttons represent one spatial assignment, not two color segments.
+
+The assignment map also projects line arrows for Residence → Morning → Afternoon
+→ Evening → Residence. Each leg uses its destination color; parallel lanes keep
+shared and reverse legs readable. Routes traverse the volume graph inside rooms
+and use floor-supported doorway connections across room boundaries, with a
+waypoint at each doorway. Walls and windows never imply a connection. Missing,
+unset, outdoor-only, or disconnected endpoints do not get invented routes, and
+same-volume assignments need no travel arrow. These are topology diagrams, not
+furniture-avoidance walking paths.
+
+Assignment icons are grouped at each assigned volume's graph center, slightly
+above its floor; furniture assignments use their containing volume. Shared slots
+form a centered group with the active slot outlined. Outdoor icons stay at their
+saved ground location. `FriendAssignmentMap` computes marker anchors and routes
+without rendering; the view caches it across camera changes and invalidates it
+when assignments or world topology change, including edits and undo/redo.
+
+
+Outdoor floor tiles are independent assignment areas even when the connectivity
+graph groups them into one large logical room. Color fills and furniture tinting
+follow only the assigned tile and its actual support graph (including objects
+stacked on furniture). Adjacent outdoor tiles can carry separate slot colors.
+Reticle-based removal uses the same tile identity. Indoor assignments still cover
+the whole enclosed logical room; bare ground keeps its half-unit tile grid.
+
+Double-tapping an assigned toolbar button clears only that slot. Double-tapping
+the world also clears the active assignment when its room or outdoor location is
+under the reticle. Single button taps still pan immediately. Clearing Residence
+restores its required-home alert; clearing a time slot preserves its activity.
+Both changes use the normal save and undo paths. Toolbar backgrounds/icons, room
+colors, and the 3D assignment markers/routes fade over 240 ms, without delaying
+model changes or navigation; reduced motion applies the new state immediately.
+Outgoing colors remain available until the fade finishes, including rapid edits.
+
+The view suppresses contextual friend actions, drawing overlays, and proximity
+wall fading. Its tint and opacity are presentation-only; closing restores normal
+rendering and selects the friend. Furniture assignments retain stable object IDs,
+and all assignments continue to use the existing save, undo, invalidation, and
+residency validation paths. An occupied bed or missing floor cannot become a home.
+
+
+### Room statistics heat maps
+
+Statistics replaces the visible room-rate/Finances tool. Its icon submenu selects
+Noise, Comfort or Quality; the default is Comfort. A 220 ms screen-only tint makes
+the scene a dark, nearly monochrome purple in both renderers. A 200 ms transition
+switches the projected floor heat maps. Pale floor and physical-wall outlines keep
+structure legible. Each logical room gets one 0–100 score label in 15 px bold type.
+Labels remain visible while panning, even near another score or the HUD; only
+the viewport naturally clips them. The legend's endpoints use the room palette.
+Coral means high noise or low comfort/quality, teal means quiet or high scores.
+These are deliberate x-ray analysis overlays: furniture and walls remain dim
+context beneath the room coloring. Camera pan/orbit/zoom still work and the world
+viewport does not resize. Leaving Statistics restores the ordinary view without
+changing cached materials, paper colors, rents, inventory or gameplay state.
+
+`statistics.dart` contains provisional estimates, not simulation effects:
+
+- Noise begins at 8, adds doors (3 each, plus 4 for exterior doors), glazing (up
+  to 14), active work/play friends (12/10), desks (3), and resident density (6 per
+  resident per floor-area unit). Up to three carpets subtract 3 each. Neighboring
+  rooms transmit 12% of their local noise through doorway connections, capped at
+  24 additional points. Closed walls do not transmit this neighbor component.
+- Comfort begins at 58. Exterior glazing rises to a +20 daylight benefit at 18%
+  of exterior wall area; above 30%, excess glass costs 70 points per full ratio.
+  Extra doors beyond the first cost 7 each. The proportion of boundary adjoining
+  other interior rooms costs up to 20, so a completely embedded room fares worse.
+  Beds, chairs and carpets help; noise, excessive occupancy, clutter, damaged
+  floors and uncovered/outdoor floor space reduce the result.
+- Quality combines 40% of comfort with covered floor space, useful furniture
+  variety and floor area per resident, then subtracts clutter and floor damage.
+  All outputs are clamped to 0–100. Happiness, rent and turn settlement do not use
+  these values yet.
+
+Openings are measured from original wall material minus the current cut geometry,
+using the existing polygon difference implementation. Only missing regions above
+the floor count as windows; widening one down to the floor reclassifies it. Only
+exterior windows provide daylight, including a wall adjoining an uncovered floor
+tile. Interior windows do not. Traversable doors come from the existing doorway
+graph, including multiple openings. Cuts and their shared borders are not counted
+twice. The snapshot is invalidated by world changes and reused across camera
+frames and metric switches; rendering only projects cached floor/wall geometry.
+The former rate controls, badges and revenue tint are hidden. Their saved rates
+and economy/controller APIs remain intact for later use.
