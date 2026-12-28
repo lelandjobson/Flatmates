@@ -11,7 +11,7 @@ void main() {
     final trails = FriendTrailStore();
     final friend = FriendInstance(
       id: 'idle',
-      friend: kCubeboyFriend,
+      friend: kCubeFriend,
       position: Vector3(1, 1, 2),
     );
     trails.record(friend);
@@ -27,7 +27,7 @@ void main() {
     final stamps = trails.stampsFor(friend.id);
     expect(stamps, hasLength(1));
     expect(stamps.first.xz, const Offset(0, 0));
-    expect(stamps.first.color, kCubeboyFriend.color);
+    expect(stamps.first.color, kCubeFriend.color);
     expect(stamps.first.age, 0);
   });
 
@@ -102,8 +102,8 @@ void main() {
   });
 
   test('ink color stays the friend hue but darker', () {
-    final ink = friendTrailInkColor(kCubeboyFriend.color);
-    final src = HSLColor.fromColor(kCubeboyFriend.color);
+    final ink = friendTrailInkColor(kCubeFriend.color);
+    final src = HSLColor.fromColor(kCubeFriend.color);
     final dst = HSLColor.fromColor(ink);
     expect(
       (dst.hue - src.hue).abs() < 8 || (dst.hue - src.hue).abs() > 352,
@@ -114,13 +114,13 @@ void main() {
 
   test('separate friends keep separate strokes', () {
     final trails = FriendTrailStore();
-    final a = _walker(id: 'a', x: 0, z: 0, friend: kCubeboyFriend);
-    final b = _walker(id: 'b', x: 2, z: 4, friend: kFrogmanFriend);
+    final a = _walker(id: 'a', x: 0, z: 0, friend: kCubeFriend);
+    final b = _walker(id: 'b', x: 2, z: 4, friend: kHexPrismFriend);
     trails.record(a);
     trails.record(b);
     expect(trails.trails, hasLength(2));
-    expect(trails.stampsFor('a').single.color, kCubeboyFriend.color);
-    expect(trails.stampsFor('b').single.color, kFrogmanFriend.color);
+    expect(trails.stampsFor('a').single.color, kCubeFriend.color);
+    expect(trails.stampsFor('b').single.color, kHexPrismFriend.color);
   });
 }
 
@@ -128,7 +128,7 @@ FriendInstance _walker({
   String id = 'walk',
   double x = 0,
   double z = 0,
-  Friend friend = kCubeboyFriend,
+  Friend friend = kCubeFriend,
 }) {
   final instance = FriendInstance(
     id: id,

@@ -157,10 +157,7 @@ class RoomFriendSimulation extends ChangeNotifier {
       if (!f.collected) a.revealProgress = null;
       final room = world.friendRoom(f);
       final nav = f.collected
-          ? world.navigationForActivity(
-              f,
-              world.scheduledLocation(f, world.phase),
-            )
+          ? world.navigationForActivity(f, world.activeLocation(f))
           : null;
       if (a.activityTarget != f.activity?.target ||
           a.nav != nav ||

@@ -12,6 +12,8 @@ void main() {
     addTearDown(world.dispose);
     world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
     final friend = world.friends['friend-1']!;
+    friend.progressionLevel = 3;
+    friend.daytimeDivisions = 3;
     expect(world.scheduledLocation(friend, DayPhase.morning), isNotNull);
     expect(friendAssignmentPatches(world, friend), isEmpty);
     world.assignResidency(friend.id, world.volumes.first.id, friend.position);
@@ -26,6 +28,8 @@ void main() {
     addTearDown(world.dispose);
     world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
     final friend = world.friends['friend-1']!;
+    friend.progressionLevel = 3;
+    friend.daytimeDivisions = 3;
     final floor = world.volumes.first.id;
     world.assignResidency(friend.id, floor, const Offset(.75, .75));
     for (final phase in DayPhase.values) {
@@ -66,6 +70,8 @@ void main() {
     addTearDown(world.dispose);
     world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
     final friend = world.friends['friend-1']!;
+    friend.progressionLevel = 3;
+    friend.daytimeDivisions = 3;
     final desk = furniture(world, RoomItem.desk, const Offset(.75, .75));
     world.assignResidency(
       friend.id,
@@ -88,13 +94,13 @@ void main() {
       const ActivityLocation.ground(Offset(3.2, 3.3)),
     );
     final patches = friendAssignmentPatches(world, friend);
-    expect(patches, hasLength(3));
+    expect(patches, hasLength(4));
     expect(patches.last.key, desk.id);
     expect(patches.last.surface.key, 'top');
-    expect(patches.singleWhere((p) => p.key.startsWith('@assignment/')).slots, [
-      AssignmentSlot.afternoon,
-      AssignmentSlot.evening,
-    ]);
+    final zones = patches.where((p) => p.zoneCenter != null).toList();
+    expect(zones, hasLength(3));
+    expect(zones.map((p) => p.key).toSet(), hasLength(3));
+    expect(zones.every((p) => p.slots.length == 1), true);
     world.delete(desk.id);
     expect(
       explicitAssignment(
@@ -106,7 +112,7 @@ void main() {
     );
     expect(
       friendAssignmentPatches(world, world.friends[friend.id]!),
-      hasLength(2),
+      hasLength(3),
     );
   });
 
@@ -133,6 +139,8 @@ void main() {
       addTearDown(world.dispose);
       world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
       final friend = world.friends['friend-1']!;
+      friend.progressionLevel = 3;
+      friend.daytimeDivisions = 3;
       final location = world.locationAtGround(const Offset(.75, .75));
       world.assignResidency(
         friend.id,
@@ -142,9 +150,9 @@ void main() {
       for (final phase in DayPhase.values) {
         world.setActivityLocation(friend.id, phase, location);
       }
-      final activity = friend.schedule[DayPhase.morning]!.activity;
+      final activity = world.scheduledActivity(friend, DayPhase.morning);
       world.setActivityLocation(friend.id, DayPhase.morning, null);
-      expect(friend.schedule[DayPhase.morning]!.activity, activity);
+      expect(world.scheduledActivity(friend, DayPhase.morning), activity);
       expect(friend.schedule[DayPhase.afternoon]!.location, isNotNull);
       expect(friend.residency, isNotNull);
       world.clearResidency(friend.id);

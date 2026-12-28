@@ -324,7 +324,7 @@ void main() {
     expect(saved['housing']['vacancies']['room'], [40]);
   });
   test(
-    'Cube Boy wanders on the reachable floor without advancing time or jumping on resync',
+    'Cube friend wanders on the reachable floor without advancing time or jumping on resync',
     () {
       final c = world(), room = makeRoom(c);
       cutDoor(c, room);

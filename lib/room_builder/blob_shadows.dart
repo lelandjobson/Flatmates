@@ -8,7 +8,8 @@ import 'controller.dart';
 import 'friend_navigation.dart' show friendRadius;
 import 'friend_simulation.dart';
 import 'model.dart';
-import 'presentation.dart' show roomSurfaceDepth, roomBlobSurfaceGap;
+import 'presentation.dart'
+    show roomSurfaceDepth, roomBlobSurfaceGap, furniturePresentationLift;
 
 /// Receiver geometry is cached by surface identity. Moving actors only change
 /// ellipse uniforms; a floor crossing adds/removes the affected receiver draws.
@@ -98,6 +99,12 @@ class RoomBlobShadows {
               ),
             );
         mesh.geometry = geometry;
+        // Furniture-top receivers follow the same display lift as their host;
+        // floor receivers remain directly above the architectural floor slab.
+        final host = world.entities[receiver.owner];
+        mesh.position.y = receiver.key == 'floor' || host == null
+            ? 0
+            : furniturePresentationLift(host);
         final previous = mesh.blobShadow;
         if (previous == null ||
             previous.center != center ||
@@ -122,6 +129,8 @@ class RoomBlobShadows {
     // World X/Z displacement, keyed by entity ID or `friend/<id>`.
     // Held objects project onto the floors beneath their preview, without lift.
     Map<String, Offset> dragOffsets = const {},
+    double dragAngle = 0,
+    Offset dragPivot = Offset.zero,
   }) {
     _receivers(world);
     final next = <String, Mesh>{};
@@ -133,10 +142,13 @@ class RoomBlobShadows {
             top = double.infinity,
             bottom = -double.infinity;
         for (final p in points) {
-          left = math.min(left, p.x);
-          right = math.max(right, p.x);
-          top = math.min(top, -p.z);
-          bottom = math.max(bottom, -p.z);
+          final point = dragOffsets.containsKey(e.id)
+              ? rotatePlacementPoint(Offset(p.x, -p.z), dragPivot, 0, dragAngle)
+              : Offset(p.x, -p.z);
+          left = math.min(left, point.dx);
+          right = math.max(right, point.dx);
+          top = math.min(top, point.dy);
+          bottom = math.max(bottom, point.dy);
         }
         _add(
           next,

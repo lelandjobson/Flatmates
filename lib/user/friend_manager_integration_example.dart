@@ -56,11 +56,11 @@ import 'friend_provider.dart';
 //
 //   // Set initial friend positions
 //   _friendManager.setFriendPosition(
-//     'a7f3e8d2-4b6c-4a9f-8e2d-5c1b3a7f9e4d', // Frogman
+//     'a7f3e8d2-4b6c-4a9f-8e2d-5c1b3a7f9e4d', // hex_prism
 //     const TileCoordinate(x: 0, y: 0, z: 0, h: 0),
 //   );
 //   _friendManager.setFriendPosition(
-//     'b2c9f5e1-7a3d-4f8b-9c6e-1d4a8b2f7e3c', // Cubeboy
+//     'b2c9f5e1-7a3d-4f8b-9c6e-1d4a8b2f7e3c', // cube
 //     const TileCoordinate(x: 2, y: 2, z: 0, h: 0),
 //   );
 //
@@ -86,7 +86,7 @@ import 'friend_provider.dart';
 class FriendManagerUsageExamples {
   /// Example 1: Move a friend to a specific tile
   static void moveExample(FriendManager friendManager) {
-    // Move Frogman to tile (5, 5)
+    // Move hex_prism to tile (5, 5)
     friendManager.moveFriendTo(
       'a7f3e8d2-4b6c-4a9f-8e2d-5c1b3a7f9e4d',
       const TileCoordinate(x: 5, y: 5, z: 0, h: 0),
@@ -101,7 +101,7 @@ class FriendManagerUsageExamples {
 
   /// Example 2: Queue multiple movements (path)
   static void pathExample(FriendManager friendManager) {
-    final friendId = 'b2c9f5e1-7a3d-4f8b-9c6e-1d4a8b2f7e3c'; // Cubeboy
+    final friendId = 'b2c9f5e1-7a3d-4f8b-9c6e-1d4a8b2f7e3c'; // cube
     final state = friendManager.getFriendState(friendId);
 
     if (state != null) {
@@ -213,7 +213,7 @@ class FriendManagerUsageExamples {
   ) {
     for (final friend in friendProvider.friends) {
       final state = friendManager.getFriendState(friend.id);
-      print('${friend.name} (${friend.geometryType.name}):');
+      print('${friend.name} (${friend.typeId}):');
       print('  Speed: ${friend.stats.tileSpeed} tiles/sec');
       print('  Position: ${state?.position}');
       print('  Status: ${state?.isBusy == true ? "Busy" : "Idle"}');
@@ -272,7 +272,7 @@ class FriendControlsWidget extends StatelessWidget {
       child: Row(
         children: [
           Icon(
-            friend.geometryType == GeometryPrefabs.frog
+            friend.geometryType == GeometryPrefabs.hexPrism
                 ? Icons.pets
                 : Icons.square,
             size: 20,
@@ -338,11 +338,11 @@ class _SimpleFriendMapExampleState extends State<SimpleFriendMapExample> {
 
     // Set initial positions
     _friendManager.setFriendPosition(
-      'a7f3e8d2-4b6c-4a9f-8e2d-5c1b3a7f9e4d', // Frogman
+      'a7f3e8d2-4b6c-4a9f-8e2d-5c1b3a7f9e4d', // hex_prism
       const TileCoordinate(x: 0, y: 0, z: 0, h: 0),
     );
     _friendManager.setFriendPosition(
-      'b2c9f5e1-7a3d-4f8b-9c6e-1d4a8b2f7e3c', // Cubeboy
+      'b2c9f5e1-7a3d-4f8b-9c6e-1d4a8b2f7e3c', // cube
       const TileCoordinate(x: 3, y: 3, z: 0, h: 0),
     );
   }
@@ -369,7 +369,7 @@ class _SimpleFriendMapExampleState extends State<SimpleFriendMapExample> {
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () {
-          // Example: Move Frogman to a random position
+          // Example: Move hex_prism to a random position
           _friendManager.moveFriendTo(
             'a7f3e8d2-4b6c-4a9f-8e2d-5c1b3a7f9e4d',
             TileCoordinate(

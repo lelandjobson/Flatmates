@@ -1,6 +1,19 @@
 part of 'controller.dart';
 
 extension RoomResidencies on RoomBuilderController {
+  ActivityLocation? residencyLocation(RoomFriend friend) {
+    final home = friend.residency;
+    if (home == null || !_validHomeTile(home)) return null;
+    if (home.bedId != null && entities.containsKey(home.bedId)) {
+      return ActivityLocation(home.bedId!, Offset.zero);
+    }
+    final floor = surface(home.tileId, 'floor')!;
+    return ActivityLocation(
+      home.tileId,
+      floor.frame.local(Vector3(home.point.dx, 0, -home.point.dy)),
+    );
+  }
+
   bool _validHomeTile(FriendResidency home) {
     final tile = entities[home.tileId];
     if (tile?.item.isRoom != true) return false;
@@ -50,6 +63,7 @@ extension RoomResidencies on RoomBuilderController {
     String tileId,
     Offset point, {
     String? bedId,
+    bool floorOnly = false,
   }) {
     if (productionBusy) return 'Wait for crafting to finish';
     final friend = friends[friendId];
@@ -77,8 +91,10 @@ extension RoomResidencies on RoomBuilderController {
       friend!.residency = FriendResidency(
         tileId: tileId,
         point: point,
-        bedId: bedId ?? _availableBed(tileId, friendId),
+        bedId: floorOnly ? null : bedId ?? _availableBed(tileId, friendId),
+        floorOnly: floorOnly,
       );
+      _reconcileActivities();
     }, geometryChanged: false);
     return null;
   }
@@ -86,10 +102,14 @@ extension RoomResidencies on RoomBuilderController {
   String? clearResidency(String friendId) {
     if (productionBusy) return 'Wait for crafting to finish';
     final friend = friends[friendId];
-    if (friend == null || !friend.collected)
+    if (friend == null || !friend.collected) {
       return 'Choose a discovered friend';
+    }
     if (friend.residency == null) return null;
-    _change(() => friend.residency = null, geometryChanged: false);
+    _change(() {
+      friend.residency = null;
+      _reconcileActivities();
+    }, geometryChanged: false);
     return null;
   }
 
@@ -111,12 +131,13 @@ extension RoomResidencies on RoomBuilderController {
         friend.residency = FriendResidency(
           tileId: home.tileId,
           point: home.point,
+          floorOnly: home.floorOnly,
         );
       }
     }
     for (final friend in friends.values) {
       final home = friend.residency;
-      if (home == null || home.bedId != null) continue;
+      if (home == null || home.bedId != null || home.floorOnly) continue;
       friend.residency = FriendResidency(
         tileId: home.tileId,
         point: home.point,

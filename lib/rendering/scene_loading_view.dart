@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3, Matrix4;
 import '../geometry/prefabs/prefab_factory.dart';
 import '../tiles/tiles.dart';
-import '../gameplay/friends/friend_instance.dart' show kCubeboyFriend;
+import '../gameplay/friends/friend_instance.dart' show kCubeFriend;
 
-/// Canvas-only Cubeboy: loading never depends on the GPU being initialized.
+/// Canvas-only cube: loading never depends on the GPU being initialized.
 class SceneLoadingView extends StatefulWidget {
   const SceneLoadingView({super.key});
   @override
@@ -69,7 +69,7 @@ class _LoadingCube extends CustomPainter {
   final Animation<double> spin;
   static final cube = buildGeometry(
     GeometryFeature(
-      id: 'loading-cubeboy',
+      id: 'loading-cube',
       geometry: GeometryPrefabs.cube,
       scale: 1 / 120,
     ),
@@ -109,7 +109,7 @@ class _LoadingCube extends CustomPainter {
       final n = (b - a).cross(c - a).normalized();
       if (n.z <= 0) continue;
       final shade = (.74 + .2 * n.y + .08 * n.z).clamp(.5, 1.0);
-      final color = Color.lerp(Colors.black, kCubeboyFriend.color, shade)!;
+      final color = Color.lerp(Colors.black, kCubeFriend.color, shade)!;
       canvas.drawPath(
         Path()..addPolygon([for (final i in face) project(vertices[i])], true),
         Paint()..color = color,

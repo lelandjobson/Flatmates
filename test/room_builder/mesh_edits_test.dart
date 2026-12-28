@@ -1,3 +1,4 @@
+import 'package:flatmates/geometry/geometry.dart' show Geometry;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math_64.dart' show Matrix4;
 import 'package:flatmates/room_builder/controller.dart';
@@ -6,6 +7,19 @@ import 'package:flatmates/room_builder/mesh_edits.dart';
 import 'package:flatmates/room_builder/render_cache.dart';
 import 'package:flatmates/room_builder/friend_simulation.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
+
+double surfaceArea(Geometry geometry) =>
+    geometry.faces.fold(0.0, (total, face) {
+      final a = geometry.vertices[face.first];
+      for (var i = 1; i + 1 < face.length; i++) {
+        total +=
+            (geometry.vertices[face[i]] - a)
+                .cross(geometry.vertices[face[i + 1]] - a)
+                .length /
+            2;
+      }
+      return total;
+    });
 
 void main() {
   test(
@@ -83,10 +97,25 @@ void main() {
       final moved = cache.itemMeshes(loaded.entities[desk.id]!).first;
       edits.apply(loaded, [moved]);
       expect(moved.geometry.faces.length, updated.faces.length);
-      expect(loaded.rotateFurniture(desk.id), isNull);
+      expect(
+        loaded.moveFurniture(
+          desk.id,
+          loaded.previewMove(
+            desk.id,
+            const Offset(1, .9),
+            support: loaded.surface(loaded.volumes.single.id, 'floor'),
+            snap: false,
+            alignment: .37,
+          ),
+        ),
+        isNull,
+      );
       final rotated = cache.itemMeshes(loaded.entities[desk.id]!).first;
       edits.apply(loaded, [rotated]);
-      expect(rotated.geometry.faces.length, updated.faces.length);
+      expect(
+        surfaceArea(rotated.geometry),
+        closeTo(surfaceArea(updated), 1e-7),
+      );
 
       expect(loaded.marks.single.meshFrame, isNotNull);
     },

@@ -118,7 +118,7 @@ class BedroomResidents {
           friends.byId(tenant.id) ??
           FriendInstance(
             id: tenant.id,
-            friend: kCubeboyFriend,
+            friend: kCubeFriend,
             position: Vector3(
               at.dx,
               (_heights[at] ?? review.floor.origin.y) +
@@ -211,9 +211,9 @@ class BedroomResidents {
           friends.byId(room.residentId) ??
           FriendInstance(
             id: room.residentId,
-            friend: room.resident == ResidentKind.frogman
-                ? kFrogmanFriend
-                : kCubeboyFriend,
+            friend: room.resident == ResidentKind.hexPrism
+                ? kHexPrismFriend
+                : kCubeFriend,
             position: position,
             yaw: .35,
           );

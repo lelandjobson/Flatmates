@@ -3,6 +3,7 @@ import 'package:vector_math/vector_math_64.dart' hide Colors;
 
 import '../../geometry/prefabs/prefab_factory.dart';
 import '../../user/friend_provider.dart';
+import '../../user/friend_names.dart';
 import '../flatmates/flatmate_movement.dart';
 import 'friend_expression_player.dart';
 import 'friend_eye_profile.dart';
@@ -12,36 +13,32 @@ import 'friend_thought.dart';
 /// GameView scene object: a placed friend that walks tile routes.
 typedef Flatmate = FriendInstance;
 
-/// Cubeboy template used by GameView debug placement.
-const kCubeboyFriend = Friend(
+/// Cube template used by GameView debug placement.
+const kCubeFriend = Friend(
   id: 'b2c9f5e1-7a3d-4f8b-9c6e-1d4a8b2f7e3c',
-  name: 'Cubeboy',
+  name: 'cube',
   geometryType: GeometryPrefabs.cube,
   stats: FriendStats(tileSpeed: 2.5),
   color: Colors.lightGreenAccent,
 );
 
-const kFrogmanFriend = Friend(
+const kHexPrismFriend = Friend(
   id: 'a7f3e8d2-4b6c-4a9f-8e2d-5c1b3a7f9e4d',
-  name: 'Frogman',
-  geometryType: GeometryPrefabs.frog,
+  name: 'hex_prism',
+  geometryType: GeometryPrefabs.hexPrism,
   stats: FriendStats(tileSpeed: 2.5),
   color: Colors.lightBlueAccent,
 );
 
-const kConicoFriend = Friend(
+const kConeFriend = Friend(
   id: 'c3d0a6f2-8b4e-5a9c-0d7f-2e5b9c3a8f1d',
-  name: 'Conico',
+  name: 'cone',
   geometryType: GeometryPrefabs.cone,
   stats: FriendStats(tileSpeed: 2.5),
   color: Colors.amberAccent,
 );
 
-const kBedroomFriendTemplates = [
-  kCubeboyFriend,
-  kFrogmanFriend,
-  kConicoFriend,
-];
+const kBedroomFriendTemplates = [kCubeFriend, kHexPrismFriend, kConeFriend];
 
 const kBedroomFriendColors = [
   Colors.lightGreenAccent,
@@ -58,7 +55,7 @@ const kBedroomFriendColors = [
 class FriendInstance {
   FriendInstance({
     required this.id,
-    required this.friend,
+    required Friend friend,
     required Vector3 position,
     double yaw = 0,
     this.pitch = 0,
@@ -66,12 +63,16 @@ class FriendInstance {
     this.presenting = false,
     this.bedroomTile,
     Set<(int, int)>? bedroomTiles,
-  })  : position = Vector3.copy(position),
-        bedroomTiles =
-            bedroomTiles == null ? <(int, int)>{} : Set<(int, int)>.from(bedroomTiles),
-        expression = FriendExpressionPlayer(seed: id),
-        facing = FriendFacing(seed: id, yaw: yaw),
-        thought = FriendThought(seed: id);
+  }) : friend = friend.name == friend.typeId
+           ? friend.copyWith(name: friendNameForId(id))
+           : friend,
+       position = Vector3.copy(position),
+       bedroomTiles = bedroomTiles == null
+           ? <(int, int)>{}
+           : Set<(int, int)>.from(bedroomTiles),
+       expression = FriendExpressionPlayer(seed: id),
+       facing = FriendFacing(seed: id, yaw: yaw),
+       thought = FriendThought(seed: id);
 
   final String id;
   final Friend friend;
@@ -109,12 +110,12 @@ class FriendInstance {
   }
 }
 
-/// Templates placeable in GameView. Unknown ids fall back to Cubeboy.
+/// Templates placeable in GameView. Unknown ids fall back to cube.
 Friend friendTemplateById(String id) {
   for (final friend in kBedroomFriendTemplates) {
     if (friend.id == id) return friend;
   }
-  return kCubeboyFriend;
+  return kCubeFriend;
 }
 
 /// Template id used to store / look up an eye profile.
@@ -122,5 +123,5 @@ String eyeProfileKey(Friend friend) {
   for (final template in kBedroomFriendTemplates) {
     if (template.geometryType == friend.geometryType) return template.id;
   }
-  return kCubeboyFriend.id;
+  return kCubeFriend.id;
 }

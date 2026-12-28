@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'editing_helpers.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -91,6 +92,67 @@ void main() {
             .distance,
         lessThan(1e-8),
       );
+    },
+  );
+
+  test(
+    'free rotation can relocate a bed with its pillow and survives history',
+    () {
+      final w = world();
+      final bed = furniture(w, RoomItem.bed, const Offset(.22, .9));
+      final pillow = furniture(
+        w,
+        RoomItem.pillow,
+        const Offset(.22, 1.1),
+        support: w.surface(bed.id, 'top'),
+      );
+      final before = w.encode(), stock = Map.of(w.stock);
+      final invalid = w.previewMove(
+        bed.id,
+        const Offset(.22, .9),
+        support: w.surface(w.volumes.first.id, 'floor'),
+        snap: false,
+        alignment: math.pi / 2,
+      );
+      expect(invalid.valid, false);
+      expect(w.moveFurniture(bed.id, invalid), isNotNull);
+      expect(w.encode(), before);
+      const angle = .6544984694978736; // 37.5 degrees.
+      final proposal = w.previewMove(
+        bed.id,
+        const Offset(2.2, .9),
+        support: w.surface(w.volumes.last.id, 'floor'),
+        snap: false,
+        alignment: angle,
+      );
+      expect(proposal.valid, true, reason: proposal.issue);
+      expect(w.encode(), before);
+      expect(w.moveFurniture(bed.id, proposal), isNull);
+      expect(w.entities[bed.id]!.alignment, angle);
+      final child = w.entities[pillow.id]!;
+      expect(child.alignment, angle);
+      final expected =
+          const Offset(2.2, .9) +
+          Offset(-.2 * math.sin(angle), .2 * math.cos(angle));
+      expect(
+        (child.frame.local(
+                  child.frame.point(child.object.region.bounds.center),
+                ) -
+                (expected - const Offset(1.98, 0)))
+            .distance,
+        lessThan(1e-8),
+      );
+      final actual = child.frame.point(child.object.region.bounds.center);
+      expect((Offset(actual.x, -actual.z) - expected).distance, lessThan(1e-8));
+      expect(w.stock, stock);
+      final after = w.encode();
+      final loaded = RoomBuilderController.fromJson(jsonDecode(after));
+      addTearDown(loaded.dispose);
+      expect(loaded.encode(), after);
+      w.history(false);
+      expect(w.encode(), before);
+      w.history(true);
+      expect(w.encode(), after);
     },
   );
 

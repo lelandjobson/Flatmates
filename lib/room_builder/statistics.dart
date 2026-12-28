@@ -168,11 +168,11 @@ Map<String, RoomStatistics> calculateRoomStatistics(
         inputs[rooms.roomOfVolume[friend.residency?.tileId] ??
             world.friendRoom(friend)];
     if (home != null) home.residents++;
-    final location = world.scheduledLocation(friend, world.phase);
+    final location = world.activeLocation(friend);
     final active =
         inputs[world.locationRoom(location) ?? world.friendRoom(friend)];
     if (active == null) continue;
-    switch (friend.schedule[world.phase]!.activity) {
+    switch (world.activeActivity(friend)) {
       case ScheduledActivity.work:
         active.work++;
       case ScheduledActivity.play:

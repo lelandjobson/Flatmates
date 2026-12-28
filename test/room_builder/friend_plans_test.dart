@@ -8,7 +8,7 @@ import 'move_test.dart' show furniture;
 
 void main() {
   test(
-    'locations and activities are independent; outdoor spots persist and partitions are rejected',
+    'locations define activities; outdoor spots persist and partitions are rejected',
     () {
       final w = scheduleWorld(), f = w.friends['friend-1']!;
       final bed = furniture(w, RoomItem.bed, const Offset(1.1, .7));
@@ -17,10 +17,7 @@ void main() {
       final outside = w.locationAtGround(const Offset(-2, -2));
       expect(outside.isGround, true);
       expect(w.setActivityLocation(f.id, DayPhase.morning, outside), isNull);
-      expect(
-        w.setFriendActivity(f.id, DayPhase.morning, ScheduledActivity.rest),
-        isNull,
-      );
+      expect(w.scheduledActivity(f, DayPhase.morning), ScheduledActivity.play);
       expect(f.schedule[DayPhase.morning]!.location, same(outside));
       final onBed = ActivityLocation(bed.id, Offset.zero);
       expect(w.setActivityLocation(f.id, DayPhase.evening, onBed), isNull);

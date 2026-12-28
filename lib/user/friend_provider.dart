@@ -3,14 +3,12 @@ import 'dart:ui' show Color;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Colors;
 import '../geometry/prefabs/prefab_factory.dart';
+import 'friend_names.dart';
 import '../rendering/iso/friend_expression.dart';
 
 /// Stats for a friend
 class FriendStats {
-  const FriendStats({
-    required this.tileSpeed,
-    this.viewRadius = 2,
-  });
+  const FriendStats({required this.tileSpeed, this.viewRadius = 2});
 
   /// How many tiles per second the friend can move
   final double tileSpeed;
@@ -51,6 +49,7 @@ class Friend {
   final String id;
   final String name;
   final GeometryPrefabs geometryType;
+  String get typeId => geometryType.typeId;
   final FriendStats stats;
 
   /// Display colour for this friend (used for sprite tint, path colour, etc.)
@@ -166,21 +165,21 @@ class MockFriendProvider extends FriendProvider {
     return [
       Friend(
         id: 'a7f3e8d2-4b6c-4a9f-8e2d-5c1b3a7f9e4d',
-        name: 'Frogman',
-        geometryType: GeometryPrefabs.frog,
+        name: friendNameForId('a7f3e8d2-4b6c-4a9f-8e2d-5c1b3a7f9e4d'),
+        geometryType: GeometryPrefabs.hexPrism,
         stats: const FriendStats(tileSpeed: 10.0),
         color: Colors.lightBlueAccent,
       ),
       Friend(
         id: 'b2c9f5e1-7a3d-4f8b-9c6e-1d4a8b2f7e3c',
-        name: 'Cubeboy',
+        name: friendNameForId('b2c9f5e1-7a3d-4f8b-9c6e-1d4a8b2f7e3c'),
         geometryType: GeometryPrefabs.cube,
         stats: const FriendStats(tileSpeed: 10.0),
         color: Colors.lightGreenAccent,
       ),
       Friend(
         id: 'c3d0a6f2-8b4e-5g9c-0d7f-2e5b9c3a8f1d',
-        name: 'Conico',
+        name: friendNameForId('c3d0a6f2-8b4e-5g9c-0d7f-2e5b9c3a8f1d'),
         geometryType: GeometryPrefabs.cone,
         stats: const FriendStats(tileSpeed: 10.0),
         color: Colors.amberAccent,

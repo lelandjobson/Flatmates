@@ -16,6 +16,8 @@ RoomBuilderController assignmentRouteWorld() {
     expect(world.place(world.preview(RoomItem.square, at)), isNull);
   }
   final friend = world.friends['friend-1']!;
+  friend.progressionLevel = 3;
+  friend.daytimeDivisions = 3;
   world.assignResidency(
     friend.id,
     world.volumes.first.id,
@@ -61,7 +63,13 @@ void main() {
     expect(map.markers, hasLength(3));
     expect(map.markers.last.slots, [AssignmentSlot.afternoon]);
     for (final marker in map.markers) {
-      final center = world.volumeGraph.positions[marker.key]!;
+      final center = world.activityLocationPoint(
+        explicitAssignment(
+          world,
+          world.friends['friend-1']!,
+          marker.slots.first,
+        ),
+      )!;
       expect(marker.position.x, center.x);
       expect(marker.position.z, center.z);
       expect(marker.position.y, greaterThan(center.y));
@@ -74,6 +82,8 @@ void main() {
     () {
       final world = assignmentRouteWorld();
       final friend = world.friends['friend-1']!;
+      friend.progressionLevel = 3;
+      friend.daytimeDivisions = 3;
       final target = const Offset(2.25, 1.5);
       expect(world.place(world.preview(RoomItem.partition, target)), isNull);
       final wall = world.entities.values.last;
@@ -117,38 +127,40 @@ void main() {
     },
   );
 
-  test(
-    'furniture anchors to its volume; shared assignments have one centered group',
-    () {
-      final world = assignmentRouteWorld();
-      final friend = world.friends['friend-1']!;
-      final desk = furniture(world, RoomItem.desk, const Offset(.4, .6));
-      for (final phase in DayPhase.values) {
-        world.setActivityLocation(
-          friend.id,
-          phase,
-          ActivityLocation(desk.id, Offset.zero),
-        );
-      }
-      final map = FriendAssignmentMap.build(world, friend);
-      expect(map.markers.single.slots, AssignmentSlot.values);
-      expect(map.markers.single.key, world.volumes.first.id);
-      expect(map.markers.single.position.x, .75);
-      expect(map.routes, isEmpty);
-      world.delete(desk.id);
-      expect(
-        FriendAssignmentMap.build(
-          world,
-          world.friends[friend.id]!,
-        ).markers.single.slots,
-        [AssignmentSlot.residency],
+  test('furniture anchors to its exact object; floor zones stay distinct', () {
+    final world = assignmentRouteWorld();
+    final friend = world.friends['friend-1']!;
+    friend.progressionLevel = 3;
+    friend.daytimeDivisions = 3;
+    final desk = furniture(world, RoomItem.desk, const Offset(.4, .6));
+    for (final phase in DayPhase.values) {
+      world.setActivityLocation(
+        friend.id,
+        phase,
+        ActivityLocation(desk.id, Offset.zero),
       );
-    },
-  );
+    }
+    final map = FriendAssignmentMap.build(world, friend);
+    expect(map.markers, hasLength(2));
+    final marker = map.markers.singleWhere((m) => m.key == desk.id);
+    expect(marker.slots, AssignmentSlot.values.skip(1).toList());
+    expect(marker.position.x, closeTo(.4, .001));
+    expect(map.routes, isEmpty);
+    world.delete(desk.id);
+    expect(
+      FriendAssignmentMap.build(
+        world,
+        world.friends[friend.id]!,
+      ).markers.single.slots,
+      [AssignmentSlot.residency],
+    );
+  });
 
   test('unset and outdoor slots never produce invented connections', () {
     final world = assignmentRouteWorld();
     final friend = world.friends['friend-1']!;
+    friend.progressionLevel = 3;
+    friend.daytimeDivisions = 3;
     final desk = furniture(world, RoomItem.desk, const Offset(.4, .6));
     world.setActivityLocation(
       friend.id,
@@ -175,7 +187,10 @@ void main() {
     map = FriendAssignmentMap.build(world, friend);
     expect(map.routes, isEmpty);
     expect(
-      map.markers.where((m) => m.key.startsWith('@outside/')).single.slots,
+      map.markers
+          .where((m) => m.key.startsWith('@assignment/@ground/'))
+          .single
+          .slots,
       [AssignmentSlot.morning, AssignmentSlot.evening],
     );
   });

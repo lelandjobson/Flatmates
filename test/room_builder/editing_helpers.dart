@@ -1,7 +1,7 @@
+import 'package:flutter/material.dart';
+import 'package:flatmates/room_builder/friend_widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/screens/room_builder_view.dart';
-import 'package:flatmates/room_builder/selection.dart';
-import 'dart:math' as math;
 
 export 'package:flatmates/screens/room_builder_view.dart' show RoomEditTool;
 
@@ -26,23 +26,43 @@ Future<void> selectCutTool(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> isolateFriend(
+Future<void> openFriendCard(
   WidgetTester tester, {
   String id = 'friend-1',
 }) async {
-  final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
-  state.navigation.configureView(orthographic: true, pitch: math.pi / 2);
-  state.selection.select((kind: SelectionKind.friend, id: id));
+  if (find.byKey(const Key('close-friend-card')).evaluate().isEmpty) {
+    final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
+    tester
+        .widget<RoomFriendOverlay>(find.byType(RoomFriendOverlay))
+        .onFriend(state.world.friends[id]);
+    await tester.pumpAndSettle();
+  }
+}
+
+Future<void> openFriendResidence(
+  WidgetTester tester, {
+  String id = 'friend-1',
+}) async {
+  await openFriendCard(tester, id: id);
+  final button = find.byKey(const Key('friend-card-residence'));
+  await tester.ensureVisible(button);
+  await tester.tap(button);
+  await tester.pump(const Duration(milliseconds: 350));
   await tester.pumpAndSettle();
-  final center = state.selection.center(
-    (kind: SelectionKind.friend, id: id),
-    state.world,
-    state.scene,
+}
+
+Future<void> openFriendAssignments(
+  WidgetTester tester, {
+  String id = 'friend-1',
+}) => openFriendCard(tester, id: id);
+
+Future<void> pickFriendSlot(WidgetTester tester, String slot, int index) async {
+  await openFriendAssignments(tester);
+  final button = find.byKey(
+    ValueKey('friend-card-${slot == 'residency' ? 'residence' : slot}'),
   );
-  final at = state.camera.projectToScreen(center, state.viewport);
-  await tester.tapAt(at);
-  await tester.pump(const Duration(milliseconds: 60));
-  await tester.tapAt(at);
+  await tester.ensureVisible(button);
+  await tester.tap(button);
+  await tester.pump(const Duration(milliseconds: 350));
   await tester.pumpAndSettle();
-  expect(state.globalFocus, true);
 }

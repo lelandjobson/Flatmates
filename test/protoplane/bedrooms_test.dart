@@ -58,7 +58,7 @@ void main() {
       final room = f.c.bedrooms.single;
       expect(room.missing, isEmpty);
       expect(room.usable, isTrue);
-      expect(room.resident, anyOf(ResidentKind.frogman, ResidentKind.cubeBoy));
+      expect(room.resident, anyOf(ResidentKind.hexPrism, ResidentKind.cube));
       expect(room.comfort, 40);
       expect(f.floor.region.contains(room.position!), isTrue);
       expect(f.bed.region.contains(room.position!), isFalse);

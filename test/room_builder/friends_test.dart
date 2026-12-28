@@ -1,3 +1,4 @@
+import 'package:flatmates/room_builder/friend_card.dart';
 import 'residency_helpers.dart';
 import 'dart:convert';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
@@ -285,10 +286,11 @@ void main() {
       // Explicit schedules supply the destination; simulation still owns motion.
       assignFixtureResidencies(w);
       w.advancePhase();
+      w.advancePhase();
       expect(
         w.setActivityLocation(
           'friend-1',
-          w.phase,
+          w.activeDaytimeSlot(w.friends['friend-1']!),
           ActivityLocation(home, const Offset(.3, 1.1)),
         ),
         isNull,
@@ -332,7 +334,7 @@ void main() {
     expect(restored.stock, w.stock);
     expect(restored.friends.length, 2);
     expect(restored.friends['friend-1']!.collected, true);
-    expect(restored.toJson()['version'], 7);
+    expect(restored.toJson()['version'], 9);
   });
   test('collected friends remain assignable when there is no free floor', () {
     final w = RoomBuilderController(roomSide: .2);
@@ -389,12 +391,9 @@ void main() {
       final scale = old.camera.orthographicScale;
       await tester.tap(markers.first);
       await tester.pumpAndSettle();
-      final properties = tester.widget<RoomProperties>(
-        find.byType(RoomProperties),
-      );
-      expect(properties.selection.selected?.kind, SelectionKind.friend);
-      expect(old.camera.orthographicScale, scale);
-      expect(find.byKey(const Key('friend-stats')), findsOneWidget);
+      expect(old.selection.selected?.kind, SelectionKind.friend);
+      expect(old.camera.orthographicScale, lessThan(scale));
+      expect(find.byType(RoomFriendCard), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -486,12 +485,13 @@ void main() {
           .widget<RoomFriendOverlay>(find.byType(RoomFriendOverlay))
           .onFriend(w.friends['friend-1']!);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('friend-stats')), findsOneWidget);
-      panel.selection.assign();
+      expect(find.byType(RoomFriendCard), findsOneWidget);
+      final residence = find.byKey(const Key('friend-card-residence'));
+      await tester.ensureVisible(residence);
+      await tester.tap(residence);
       await tester.pumpAndSettle();
-      expect(panel.selection.assigning, 'friend-1');
-      expect(find.byKey(const Key('selection-filter')), findsNothing);
-      await tester.tap(find.byKey(const Key('cancel-assignment')));
+      expect(find.byKey(const Key('picker-confirm')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker-cancel')));
       await tester.pumpAndSettle();
       expect(panel.selection.selected, (
         kind: SelectionKind.friend,

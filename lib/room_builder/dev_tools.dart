@@ -6,6 +6,9 @@ import 'cut_effect.dart';
 import 'model.dart';
 import 'demos.dart';
 import 'ui_theme.dart';
+import 'dev_settings.dart';
+import 'dev_settings_store.dart';
+import 'dev_settings_save_button.dart';
 import '../protoplane/stroke_color_picker.dart';
 
 /// Shares Protoplane's 75% control scale, material shell and scrollable tabs.
@@ -21,6 +24,7 @@ class RoomBuilderDevTools extends StatelessWidget {
     this.demo,
     this.savedWorlds,
     this.craftSettings,
+    this.onSaveSettings,
   });
   final RoomBuilderController world;
   final SceneRendererController? renderer;
@@ -29,6 +33,7 @@ class RoomBuilderDevTools extends StatelessWidget {
   final VoidCallback? onReturnToWorld;
   final RoomDemo? demo;
   final Widget? savedWorlds, craftSettings;
+  final Future<void> Function()? onSaveSettings;
 
   Widget _stat(String label, String value) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
@@ -404,6 +409,18 @@ class RoomBuilderDevTools extends StatelessWidget {
                           child: Text('Devtools'),
                         ),
                       ),
+                      DevSettingsSaveButton(
+                        onSave:
+                            onSaveSettings ??
+                            () async {
+                              final snapshot = RoomDevSettings.capture(
+                                world,
+                                renderer,
+                              );
+                              final store = await RoomDevSettingsStore.open();
+                              await store.save(snapshot);
+                            },
+                      ),
                       IconButton(
                         tooltip: 'Close devtools',
                         onPressed: onClose,
@@ -485,6 +502,16 @@ class RoomBuilderDevTools extends StatelessWidget {
                                   ),
                                   label: const Text('Clear world'),
                                 ),
+                              ),
+                            ),
+                            ValueListenableBuilder<bool>(
+                              valueListenable: world.wallAlignment,
+                              builder: (context, value, _) => SwitchListTile(
+                                key: const Key('wall-alignment'),
+                                dense: true,
+                                title: const Text('Wall alignment'),
+                                value: value,
+                                onChanged: (v) => world.wallAlignment.value = v,
                               ),
                             ),
                             ValueListenableBuilder<double>(
@@ -594,6 +621,33 @@ class RoomBuilderDevTools extends StatelessWidget {
                                 value: value,
                                 onChanged: (v) =>
                                     world.showRoomColors.value = v,
+                              ),
+                            ),
+                            ValueListenableBuilder<bool>(
+                              valueListenable: world.showAssignmentIcons,
+                              builder: (context, value, _) => SwitchListTile(
+                                key: const Key('room-occupant-icons'),
+                                dense: true,
+                                title: const Text('Occupant dots'),
+                                value: value,
+                                onChanged: (v) =>
+                                    world.showAssignmentIcons.value = v,
+                              ),
+                            ),
+                            ValueListenableBuilder<double>(
+                              valueListenable: world.assignmentIconSize,
+                              builder: (context, value, _) => _slider(
+                                'Occupant dot size',
+                                '${value.round()} px',
+                                Slider(
+                                  key: const Key('room-occupant-icon-size'),
+                                  value: value,
+                                  min: 6,
+                                  max: 20,
+                                  divisions: 14,
+                                  onChanged: (v) =>
+                                      world.assignmentIconSize.value = v,
+                                ),
                               ),
                             ),
                             ValueListenableBuilder<bool>(

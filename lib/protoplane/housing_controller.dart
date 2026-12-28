@@ -220,7 +220,7 @@ extension Housing on ProtoplaneController {
         );
         housing.tenants[id] = tenant;
         current.add(tenant);
-        housing.result = 'Cube Boy arrived';
+        housing.result = '${friendNameForId(tenant.id)} arrived';
       }
       for (final tenant in current) {
         final place = review.sleepingPlaces

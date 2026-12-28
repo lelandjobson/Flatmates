@@ -1,10 +1,10 @@
+import 'package:flatmates/ui/rotation_gizmo.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/room_builder/catalog.dart';
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
-import 'package:flatmates/room_builder/placement_overlay.dart';
 import 'package:flatmates/room_builder/presentation.dart';
 import 'view_test.dart' show app, screenshot;
 import 'package:flatmates/rendering/scene_view.dart';
@@ -156,14 +156,16 @@ void main() {
         await tester.tap(rotate);
         await tester.pumpAndSettle();
         expect(world.entities, isEmpty);
+        expect(find.byType(RotationGizmo), findsOneWidget);
+        tester
+            .widget<RotationGizmo>(find.byType(RotationGizmo))
+            .onRotationChanged(23.5);
+        await tester.pump();
         expect(
-          tester
-              .widget<RoomPlacementOverlay>(find.byType(RoomPlacementOverlay))
-              .placement
-              .entity!
-              .quarterTurns,
-          1,
+          tester.widget<RotationGizmo>(find.byType(RotationGizmo)).rotationDeg,
+          closeTo(23.5, 1e-8),
         );
+        expect(world.entities, isEmpty);
         await screenshot(tester, 'invalid-placement-${size.width.toInt()}');
         select(RoomItem.window);
         await tester.pumpAndSettle();

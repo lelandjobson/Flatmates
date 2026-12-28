@@ -63,45 +63,65 @@ void main() {
     },
   );
 
-  testWidgets('invalid world tap pulses red without a bottom alert', (
-    tester,
-  ) async {
-    final world = RoomBuilderController(roomSide: 1);
-    addTearDown(world.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: RoomBuilderView(controller: world, animateFriends: false),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('catalog-partition')));
-    await tester.pumpAndSettle();
-    final before = world.encode();
-    Color color() =>
-        (tester
-                    .widget<CustomPaint>(
-                      find.byWidgetPredicate(
-                        (w) =>
-                            w is CustomPaint &&
-                            w.painter is RoomFocusReticlePainter,
-                      ),
-                    )
-                    .painter!
-                as RoomFocusReticlePainter)
-            .color;
-    final normal = color();
-    await tester.tap(find.byKey(const Key('room-world')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 220));
-    final active = color();
-    expect(active, isNot(normal));
-    expect(active.r, greaterThan(active.g));
-    expect(find.byType(SnackBar), findsNothing);
-    expect(world.encode(), before);
-    await tester.pumpAndSettle();
-    expect(color(), normal);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'invalid world tap pulses red with a timed alert above the toolbar',
+    (tester) async {
+      final world = RoomBuilderController(roomSide: 1);
+      addTearDown(world.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RoomBuilderView(controller: world, animateFriends: false),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('catalog-partition')));
+      await tester.pumpAndSettle();
+      final before = world.encode();
+      Color color() =>
+          (tester
+                      .widget<CustomPaint>(
+                        find.byWidgetPredicate(
+                          (w) =>
+                              w is CustomPaint &&
+                              w.painter is RoomFocusReticlePainter,
+                        ),
+                      )
+                      .painter!
+                  as RoomFocusReticlePainter)
+              .color;
+      final normal = color();
+      await tester.tap(find.byKey(const Key('room-world')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      final active = color();
+      expect(active, isNot(normal));
+      expect(active.r, greaterThan(active.g));
+      expect(find.byType(SnackBar), findsNothing);
+      expect(world.encode(), before);
+      final alert = find.byKey(const Key('room-action-alert'));
+      expect(alert, findsOneWidget);
+      expect(
+        tester.getBottomLeft(alert).dy,
+        lessThan(
+          tester.getTopLeft(find.byKey(const ValueKey('catalog-partition'))).dy,
+        ),
+      );
+      final style = tester.widget<Text>(alert).style!;
+      expect(style.color!.r, greaterThan(style.color!.g));
+      expect(style.shadows, isNotEmpty);
+      await tester.pump(const Duration(seconds: 2));
+      expect(alert, findsOneWidget);
+      world.place(world.preview(RoomItem.door, Offset.zero));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(alert, findsOneWidget); // A new alert resets the full timeout.
+      await tester.pump(const Duration(seconds: 1));
+      expect(alert, findsNothing);
+      await tester.pumpAndSettle();
+      expect(color(), normal);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'listener restarts repeated feedback, swaps streams and disposes cleanly',

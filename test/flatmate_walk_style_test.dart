@@ -27,7 +27,7 @@ void main() {
         [(0, 0), (1, 0)],
         grid: grid,
         profile: hopProfile(hopHeight: hopHeight),
-        seed: 'cubeboy',
+        seed: 'cube',
         flourish: false,
       );
   }

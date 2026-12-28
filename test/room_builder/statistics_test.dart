@@ -1,3 +1,4 @@
+import 'assignment_helpers.dart';
 import 'dart:ui' show Rect;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/room_builder/controller.dart';
@@ -134,11 +135,11 @@ void main() {
         ),
         isNull,
       );
-      w.setFriendActivity(friend.id, DayPhase.morning, ScheduledActivity.rest);
+      assignFixtureFurniture(w, friend.id, DayPhase.morning, RoomItem.bed);
       final quiet = calculateRoomStatistics(
         w,
       )[w.roomGraph.roomOfVolume[second.id]]!.noise;
-      w.setFriendActivity(friend.id, DayPhase.morning, ScheduledActivity.work);
+      assignFixtureFurniture(w, friend.id, DayPhase.morning, RoomItem.desk);
       expect(
         calculateRoomStatistics(w)[w.roomGraph.roomOfVolume[second.id]]!.noise,
         quiet,
@@ -147,7 +148,7 @@ void main() {
       final loud = calculateRoomStatistics(
         w,
       )[w.roomGraph.roomOfVolume[second.id]]!.noise;
-      w.setFriendActivity(friend.id, DayPhase.morning, ScheduledActivity.rest);
+      assignFixtureFurniture(w, friend.id, DayPhase.morning, RoomItem.bed);
       final resting = calculateRoomStatistics(
         w,
       )[w.roomGraph.roomOfVolume[second.id]]!.noise;
@@ -168,9 +169,9 @@ void main() {
       final friend = w.friends['friend-1']!;
       friend.collected = true;
       friend.homeVolume = w.volumes.first.id;
-      w.setFriendActivity(friend.id, DayPhase.morning, ScheduledActivity.rest);
+      assignFixtureFurniture(w, friend.id, DayPhase.morning, RoomItem.bed);
       final rest = calculateRoomStatistics(w).values.single;
-      w.setFriendActivity(friend.id, DayPhase.morning, ScheduledActivity.work);
+      assignFixtureFurniture(w, friend.id, DayPhase.morning, RoomItem.desk);
       final before = w.encode();
       final work = calculateRoomStatistics(w).values.single;
       expect(work.noise, greaterThan(rest.noise));

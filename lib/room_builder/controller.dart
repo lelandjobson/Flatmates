@@ -26,6 +26,7 @@ import 'doorways.dart';
 import 'wall_visibility.dart' show PanShakeDetector;
 export 'doorways.dart';
 import 'activities.dart';
+import 'assignment_behavior.dart';
 export 'graphs.dart';
 export 'activities.dart';
 
@@ -74,6 +75,9 @@ class RoomBuilderController extends ChangeNotifier {
     focusBackgroundSaturation.dispose();
     showRoomColors.dispose();
     showGraph.dispose();
+    showAssignmentIcons.dispose();
+    assignmentIconSize.dispose();
+    wallAlignment.dispose();
     showFriendWaypoints.dispose();
     uiTheme.dispose();
     super.dispose();
@@ -107,8 +111,52 @@ class RoomBuilderController extends ChangeNotifier {
   int level = 1, _serial = 0;
   final Map<String, RoomFriend> friends = {};
   int day = 1;
-  DayPhase phase = DayPhase.morning;
-  int get phaseNumber => (day - 1) * DayPhase.values.length + phase.index;
+  // Sixths represent both halves and thirds exactly. Tick 6 is home/sleep.
+  int dayTick = 0;
+  bool get isNight => dayTick == 6;
+  DayPhase get phase => isNight
+      ? DayPhase.evening
+      : dayTick == 0
+      ? DayPhase.morning
+      : DayPhase.afternoon;
+  set phase(DayPhase value) => dayTick = switch (value) {
+    DayPhase.morning => 0,
+    DayPhase.afternoon => 3,
+    DayPhase.evening => 6,
+  };
+  int get phaseNumber => (day - 1) * 7 + dayTick;
+  int get nextDayTick {
+    var next = 6;
+    for (final friend in friends.values.where((f) => f.collected)) {
+      final length = 6 ~/ friend.daytimeCount;
+      final boundary = (dayTick ~/ length + 1) * length;
+      if (boundary > dayTick && boundary < next) next = boundary;
+    }
+    return next;
+  }
+
+  int get elapsedSixths => isNight ? 6 : nextDayTick - dayTick;
+  DayPhase activeDaytimeSlot(RoomFriend friend) =>
+      DayPhase.values[isNight
+          ? 0
+          : (dayTick * friend.daytimeCount ~/ 6).clamp(
+              0,
+              friend.daytimeCount - 1,
+            )];
+  ScheduledActivity activeActivity(RoomFriend friend) => isNight
+      ? ScheduledActivity.rest
+      : scheduledActivity(friend, activeDaytimeSlot(friend));
+  ActivityLocation? activeLocation(RoomFriend friend) => isNight
+      ? residencyLocation(friend)
+      : scheduledLocation(friend, activeDaytimeSlot(friend));
+  void _advanceClock(int duration) {
+    if (isNight) {
+      day++;
+      dayTick = 0;
+    } else {
+      dayTick += duration;
+    }
+  }
 
   void advancePhase() {
     if (!canAdvancePhase) return;
@@ -195,7 +243,7 @@ class RoomBuilderController extends ChangeNotifier {
         final a3 = wall.frame.point(Offset(start, bounds.top));
         final b3 = wall.frame.point(Offset(end, bounds.top));
         final a = Offset(a3.x, -a3.z), b = Offset(b3.x, -b3.z), v = b - a;
-        final n = Offset(-v.dy, v.dx) / v.distance * .005;
+        final n = Offset(-v.dy, v.dx) / v.distance * friendWallHalfThickness;
         obstacles.add(Region([a + n, b + n, b - n, a - n]));
       }
     }
@@ -256,8 +304,8 @@ class RoomBuilderController extends ChangeNotifier {
       area = area.expandToInclude(
         Rect.fromCircle(center: f.position, radius: 1),
       );
-      for (final slot in f.schedule.values) {
-        final p = activityLocationPoint(slot.location);
+      for (final slot in f.daytimeSlots) {
+        final p = activityLocationPoint(f.schedule[slot]!.location);
         if (p != null) {
           area = area.expandToInclude(
             Rect.fromCircle(center: Offset(p.x, -p.z), radius: 1),
@@ -418,7 +466,7 @@ class RoomBuilderController extends ChangeNotifier {
   /// The default reaches 0.85 world units, independently of room size.
   static const roomSnapDistance = .85;
 
-  /// Session-only tuning; changing this does not create history or save writes.
+  /// Live tuning, committed by the Devtools Save button outside world history.
   final roomSnapTolerance = ValueNotifier<double>(roomSnapDistance);
   final shakeTravelFraction = ValueNotifier<double>(
     PanShakeDetector.defaultTravelFraction,
@@ -431,6 +479,10 @@ class RoomBuilderController extends ChangeNotifier {
   final focusBackgroundSaturation = ValueNotifier<double>(1);
   final showRoomColors = ValueNotifier<bool>(true);
   final showGraph = ValueNotifier<bool>(true);
+  final showAssignmentIcons = ValueNotifier<bool>(true);
+  final wallAlignment = ValueNotifier<bool>(true);
+  // Room graph nodes are 8 px across; occupancy dots are slightly larger.
+  final assignmentIconSize = ValueNotifier<double>(10);
   final showFriendWaypoints = ValueNotifier<bool>(false);
   final uiTheme = RoomUiTheme();
   VolumeGraph? _volumeGraph;
@@ -849,19 +901,45 @@ class RoomBuilderController extends ChangeNotifier {
     if (!wall.wall || item.isWallStructure || item.isOpening) {
       return const RoomPlacement(null, 'Choose a floor item');
     }
+    final target = wallFloorTarget(
+      wall,
+      along,
+      eye,
+      halfAlong: (quarterTurns.isOdd ? item.size.height : item.size.width) / 2,
+      halfDepth: (quarterTurns.isOdd ? item.size.width : item.size.height) / 2,
+    );
+    if (target == null) {
+      return const RoomPlacement(null, 'Choose a supporting floor');
+    }
+    return preview(
+      item,
+      target.point,
+      support: target.floor,
+      quarterTurns: quarterTurns,
+      alignment: target.alignment,
+      snap: false,
+    );
+  }
+
+  /// Project vertically to the wall base, offset by the footprint's clearance.
+  /// Prefer the camera-facing floor, even when an obstacle makes it invalid.
+  ({RoomSurface floor, Offset point, double alignment})? wallFloorTarget(
+    RoomSurface wall,
+    double along,
+    Vector3 eye, {
+    required double halfAlong,
+    required double halfDepth,
+  }) {
+    if (!wall.wall) return null;
     final side = (eye - wall.frame.origin).dot(wall.frame.normal) >= 0
         ? 1.0
         : -1.0;
-    final halfAlong =
-        (quarterTurns.isOdd ? item.size.height : item.size.width) / 2;
-    final halfDepth =
-        (quarterTurns.isOdd ? item.size.width : item.size.height) / 2;
-    final width = wall.frame.region.bounds.width;
-    final x = width < 2 * (halfAlong + roomThickness)
-        ? width / 2
+    final bounds = wall.frame.region.bounds;
+    final x = bounds.width < 2 * (halfAlong + roomThickness)
+        ? bounds.center.dx
         : along.clamp(
-            halfAlong + roomThickness,
-            width - halfAlong - roomThickness,
+            bounds.left + halfAlong + roomThickness,
+            bounds.right - halfAlong - roomThickness,
           );
     for (final direction in [side, -side]) {
       final center = wall.frame.point(
@@ -870,22 +948,13 @@ class RoomBuilderController extends ChangeNotifier {
       );
       for (final floor in surfaces.where((s) => s.key == 'floor')) {
         final local = floor.frame.local(center);
-        // Exterior walls only have floor on one side. On an internal wall,
-        // retain the camera-facing side even if furniture makes it invalid.
         if (!floor.frame.region.contains(local)) continue;
         final u = floor.frame.local(center + wall.frame.u) - local;
         final angle = math.atan2(u.dy, u.dx) + (direction > 0 ? math.pi : 0);
-        return preview(
-          item,
-          local,
-          support: floor,
-          quarterTurns: quarterTurns,
-          alignment: angle,
-          snap: false,
-        );
+        return (floor: floor, point: local, alignment: angle);
       }
     }
-    return const RoomPlacement(null, 'Choose a supporting floor');
+    return null;
   }
 
   Iterable<Offset> _contactOffsets(
@@ -1322,6 +1391,18 @@ class RoomBuilderController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void renameFriend(String id, String name) {
+    final friend = friends[id];
+    final trimmed = name.trim();
+    if (friend == null ||
+        !friend.collected ||
+        trimmed.isEmpty ||
+        trimmed == friend.name) {
+      return;
+    }
+    _change(() => friend.name = trimmed, geometryChanged: false);
+  }
+
   void _change(
     VoidCallback body, {
     bool volumesChanged = false,
@@ -1375,9 +1456,10 @@ class RoomBuilderController extends ChangeNotifier {
     'friends': friends.values.map((f) => f.toJson()).toList(),
     'day': day,
     'phase': phase.name,
+    'dayTick': dayTick,
   };
   Map<String, dynamic> toJson() => {
-    'version': 7,
+    'version': 9,
     'uiTheme': uiTheme.toJson(),
     'lastCraftArea': lastCraftArea,
     'roomSide': roomSide,
@@ -1420,6 +1502,12 @@ class RoomBuilderController extends ChangeNotifier {
       throw const FormatException('Invalid day phase');
     }
     phase = DayPhase.values.byName(savedPhase);
+    if (j['dayTick'] != null) {
+      if (j['dayTick'] is! int || j['dayTick'] < 0 || j['dayTick'] > 6) {
+        throw const FormatException('Invalid daytime position');
+      }
+      dayTick = j['dayTick'];
+    }
     friends.clear();
     for (final raw in (j['friends'] as List? ?? [])) {
       final f = RoomFriend.fromJson(Map<String, dynamic>.from(raw));
@@ -1506,7 +1594,7 @@ class RoomBuilderController extends ChangeNotifier {
     Map<String, dynamic> j, {
     bool expandedDemoInventory = false,
   }) {
-    if (![1, 2, 3, 4, 5, 6, 7].contains(j['version'])) {
+    if (![1, 2, 3, 4, 5, 6, 7, 8, 9].contains(j['version'])) {
       throw const FormatException('Unsupported room world');
     }
     final side = j['version'] == 1
@@ -1583,7 +1671,7 @@ class RoomBuilderController extends ChangeNotifier {
   String encode() => jsonEncode(toJson());
 
   /// Adopt a separately decoded, validated save while retaining view listeners
-  /// and session-only Dev Tools tuning. No mutable scene data is shared.
+  /// and live Devtools tuning. No mutable scene data is shared.
   void restoreSavedWorld(RoomBuilderController saved) {
     if (productionBusy) {
       throw StateError('Finish the current production step first.');

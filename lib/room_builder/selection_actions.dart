@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'ui_theme.dart';
-import 'context_control.dart';
 
 /// Screen-space actions stay beside the selected geometry and clear of the HUD.
 class RoomSelectionActions extends StatelessWidget {
@@ -20,9 +19,9 @@ class RoomSelectionActions extends StatelessWidget {
     this.onMoveCancel,
     this.menuKey,
     this.thought,
-    this.showActions = true,
   });
 
+  static const radialDistance = 56.0;
   final Rect bounds, availableBounds;
   final VoidCallback? onMove, onDelete, onRotate;
   final bool moveActive;
@@ -31,7 +30,6 @@ class RoomSelectionActions extends StatelessWidget {
   final ValueChanged<Offset>? onMoveStart, onMoveUpdate;
   final Key? menuKey;
   final Widget? thought;
-  final bool showActions;
 
   @override
   Widget build(BuildContext context) {
@@ -42,18 +40,19 @@ class RoomSelectionActions extends StatelessWidget {
     }
     final radial = onRotate != null || onDelete != null;
     // Keep the clock positions together when the object meets a screen edge.
-    final rx = math.min(
-      math.max(50.0, bounds.width / 2 + 32),
-      math.max(0.0, safe.width / 2 - half),
+    final radius = math.min(
+      radialDistance,
+      math.max(0.0, math.min(safe.width, safe.height) / 2 - half),
     );
-    final ry = math.min(
-      math.max(50.0, bounds.height / 2 + 32),
-      math.max(0.0, safe.height / 2 - half),
-    );
-    final center = Offset(
-      bounds.center.dx.clamp(safe.left + rx + half, safe.right - rx - half),
-      bounds.center.dy.clamp(safe.top + ry + half, safe.bottom - ry - half),
-    );
+    final rx = radius, ry = radius;
+    final slackX = math.max(0.0, safe.width / 2 - rx - half);
+    final slackY = math.max(0.0, safe.height / 2 - ry - half);
+    final center =
+        safe.center +
+        Offset(
+          (bounds.center.dx - safe.center.dx).clamp(-slackX, slackX),
+          (bounds.center.dy - safe.center.dy).clamp(-slackY, slackY),
+        );
     final moveAt = radial
         ? center - Offset(0, ry)
         : Offset(
@@ -117,21 +116,26 @@ class RoomSelectionActions extends StatelessWidget {
         children: [
           position(
             moveAt,
-            GestureDetector(
-              onPanStart: onMoveStart == null
-                  ? null
-                  : (d) => onMoveStart!(d.globalPosition),
-              onPanUpdate: onMoveUpdate == null
-                  ? null
-                  : (d) => onMoveUpdate!(d.globalPosition),
-              onPanEnd: onMoveEnd == null ? null : (_) => onMoveEnd!(),
-              onPanCancel: onMoveCancel,
-              child: action(
-                'selection-move',
-                'Move',
-                Icons.open_with,
-                onMove,
-                style.foreground,
+            Listener(
+              // Accepted drag recognizers can report an end on cancellation.
+              // Roll back at the pointer layer before that end can commit.
+              onPointerCancel: (_) => onMoveCancel?.call(),
+              child: GestureDetector(
+                onPanStart: onMoveStart == null
+                    ? null
+                    : (d) => onMoveStart!(d.globalPosition),
+                onPanUpdate: onMoveUpdate == null
+                    ? null
+                    : (d) => onMoveUpdate!(d.globalPosition),
+                onPanEnd: onMoveEnd == null ? null : (_) => onMoveEnd!(),
+                onPanCancel: onMoveCancel,
+                child: action(
+                  'selection-move',
+                  'Move',
+                  Icons.open_with,
+                  onMove,
+                  style.foreground,
+                ),
               ),
             ),
           ),
@@ -166,16 +170,19 @@ class RoomSelectionActions extends StatelessWidget {
         opacity: moveActive ? 0 : 1,
         child: Stack(
           children: [
-            Positioned.fromRect(
-              rect: menu,
-              child: thought == null
-                  ? actions
-                  : RoomContextControl(
-                      showActions: showActions,
-                      thought: thought!,
-                      actions: actions,
-                    ),
-            ),
+            Positioned.fromRect(rect: menu, child: actions),
+            if (thought != null)
+              Positioned(
+                left: (moveAt.dx + half + 8).clamp(
+                  safe.left,
+                  math.max(safe.left, safe.right - 58),
+                ),
+                top: (moveAt.dy - 10).clamp(
+                  safe.top,
+                  math.max(safe.top, safe.bottom - 52),
+                ),
+                child: thought!,
+              ),
           ],
         ),
       ),

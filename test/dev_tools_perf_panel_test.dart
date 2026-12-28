@@ -35,7 +35,7 @@ void main() {
           body: DevToolsPanel(
             showGizmos: false,
             onShowGizmosChanged: (_) {},
-            onPlaceCubeboy: () {},
+            onPlaceCube: () {},
             gaitId: 'hop',
             onGaitChanged: (_) {},
             nightSwatchId: NightSwatch.invertedTwilight.id,
@@ -102,7 +102,7 @@ void main() {
     expect(find.text('Reset sun / shade'), findsOneWidget);
     expect(find.text('Gait'), findsOneWidget);
     expect(find.text('Hop'), findsOneWidget);
-    expect(find.text('Cubeboy'), findsOneWidget);
+    expect(find.text('cube'), findsOneWidget);
   });
 
   testWidgets('frame hud starts collapsed on a dash fps', (tester) async {

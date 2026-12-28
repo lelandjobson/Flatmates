@@ -6,138 +6,8 @@ import 'assignment_map.dart';
 export 'assignment_map.dart' show explicitAssignment;
 import 'controller.dart';
 import 'friends.dart';
-import 'friend_work_widgets.dart' show ScheduledActivityDisplay;
+import 'friend_work_widgets.dart' show assignmentLocationIcon;
 import 'model.dart';
-
-class FriendAssignmentTools extends StatelessWidget {
-  const FriendAssignmentTools({
-    super.key,
-    required this.world,
-    required this.friend,
-    required this.selected,
-    required this.onSelected,
-  });
-  final RoomBuilderController world;
-  final RoomFriend friend;
-  final AssignmentSlot selected;
-  final void Function(AssignmentSlot, int) onSelected;
-  @override
-  Widget build(BuildContext context) {
-    final phase = selected.phase;
-    final header = Row(
-      children: [
-        const SizedBox(width: 44),
-        Expanded(
-          child: Text(
-            friend.displayName,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, color: Colors.white),
-          ),
-        ),
-        // Reserve the activity control's space for Residence as well, so
-        // selecting another slot never moves the assignment buttons.
-        SizedBox(
-          width: 44,
-          height: 44,
-          child: phase == null
-              ? null
-              : IconButton(
-                  key: ValueKey('assignment-activity-${phase.name}'),
-                  tooltip: friend.schedule[phase]!.activity.name,
-                  onPressed: () => world.setFriendActivity(
-                    friend.id,
-                    phase,
-                    ScheduledActivity
-                        .values[(friend.schedule[phase]!.activity.index + 1) %
-                        ScheduledActivity.values.length],
-                  ),
-                  icon: Icon(friend.schedule[phase]!.activity.icon, size: 20),
-                  padding: EdgeInsets.zero,
-                ),
-        ),
-      ],
-    );
-    final buttons = LayoutBuilder(
-      builder: (context, box) {
-        final diameter = math.min(48.0, (box.maxWidth - 40) / 5);
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            for (final (index, slot)
-                in FriendAssignmentTheme.sequence.indexed) ...[
-              if (index > 0)
-                const Icon(
-                  Icons.arrow_right_alt,
-                  size: 10,
-                  color: Colors.white54,
-                ),
-              SizedBox(
-                width: diameter,
-                height: 44,
-                child: TweenAnimationBuilder<double>(
-                  key: ValueKey('assignment-fade-${slot.name}-$index'),
-                  tween: Tween(
-                    end: explicitAssignment(world, friend, slot) == null
-                        ? 0.0
-                        : 1.0,
-                  ),
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 240),
-                  curve: Curves.easeInOut,
-                  builder: (context, opacity, _) => IconButton(
-                    key: ValueKey('assignment-${slot.name}-$index'),
-                    tooltip: slot.label,
-                    isSelected: selected == slot,
-                    onPressed: () => onSelected(slot, index),
-                    style: IconButton.styleFrom(
-                      backgroundColor: friendAssignmentTheme
-                          .color(slot)
-                          .withValues(alpha: opacity * .85),
-                      foregroundColor: Colors.white.withValues(
-                        alpha: .5 + opacity * .5,
-                      ),
-                      padding: EdgeInsets.zero,
-                      shape: CircleBorder(
-                        side: BorderSide(
-                          color: selected == slot
-                              ? Colors.white
-                              : Colors.transparent,
-                          width: 2,
-                        ),
-                      ),
-                    ),
-                    icon: Icon(slot.icon, size: 23),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        );
-      },
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (MediaQuery.sizeOf(context).height < 500 &&
-            constraints.maxWidth >= 460) {
-          return Row(
-            children: [
-              Expanded(child: header),
-              const SizedBox(width: 8),
-              SizedBox(width: 280, child: buttons),
-            ],
-          );
-        }
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [header, const SizedBox(height: 6), buttons],
-        );
-      },
-    );
-  }
-}
 
 class FriendAssignmentSummary extends StatelessWidget {
   const FriendAssignmentSummary({
@@ -164,8 +34,9 @@ class FriendAssignmentSummary extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final (index, slot)
-                  in FriendAssignmentTheme.sequence.indexed) ...[
+              for (final (index, slot) in FriendAssignmentTheme.sequenceFor(
+                friend.daytimeCount,
+              ).indexed) ...[
                 if (index > 0)
                   const Icon(
                     Icons.arrow_right_alt,
@@ -178,7 +49,7 @@ class FriendAssignmentSummary extends StatelessWidget {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: friendAssignmentTheme
-                        .color(slot)
+                        .color(slot, divisions: friend.daytimeCount)
                         .withValues(
                           alpha: explicitAssignment(world, friend, slot) == null
                               ? 0
@@ -188,7 +59,10 @@ class FriendAssignmentSummary extends StatelessWidget {
                   child: Icon(
                     slot.phase == null
                         ? slot.icon
-                        : friend.schedule[slot.phase!]!.activity.icon,
+                        : assignmentLocationIcon(
+                            world,
+                            explicitAssignment(world, friend, slot),
+                          ),
                     size: 17,
                     color: Colors.white.withValues(
                       alpha: explicitAssignment(world, friend, slot) == null
@@ -207,52 +81,68 @@ class FriendAssignmentSummary extends StatelessWidget {
 }
 
 class AssignmentPatch {
-  AssignmentPatch(this.key, this.surface, this.slots);
+  AssignmentPatch(
+    this.key,
+    this.surface,
+    this.slots, {
+    this.divisions = 3,
+    this.zoneCenter,
+  });
+  static const occupationRadius = .3;
+  final Offset? zoneCenter;
+  final int divisions;
   final String key;
   final RoomSurface surface;
   final List<AssignmentSlot> slots;
-  Rect get bounds => surface.regions
-      .map((r) => r.bounds)
-      .reduce((a, b) => a.expandToInclude(b));
+  Rect get bounds => zoneCenter != null
+      ? Rect.fromCircle(center: zoneCenter!, radius: occupationRadius)
+      : surface.regions
+            .map((r) => r.bounds)
+            .reduce((a, b) => a.expandToInclude(b));
 }
 
 AssignmentPatch? assignmentPatch(
   RoomBuilderController world,
   ActivityLocation location,
-  AssignmentSlot slot,
-) {
-  if (location.isGround) {
-    final x = (location.local.dx / .5).floor() * .5,
-        y = (location.local.dy / .5).floor() * .5;
-    final key = '@assignment/$x/$y';
-    return AssignmentPatch(
-      key,
-      RoomSurface(key, 'floor', groundFrame(key), [
-        rectangle(.5, .5, origin: Offset(x, y)),
-      ]),
-      [slot],
-    );
-  }
+  AssignmentSlot slot, {
+  int divisions = 3,
+}) {
   final entity = world.entities[location.entityId];
-  if (entity == null) return null;
-  final surface = world.surface(
-    entity.id,
-    entity.item.isRoom ? 'floor' : 'top',
-  );
+  final isZone = location.isGround || entity?.item.isRoom == true;
+  final key = isZone ? occupationZoneKey(location) : location.entityId;
+  final surface = location.isGround
+      ? RoomSurface(key, 'floor', groundFrame(key), [
+          rectangle(.6, .6, origin: location.local - const Offset(.3, .3)),
+        ])
+      : entity == null
+      ? null
+      : world.surface(entity.id, isZone ? 'floor' : 'top');
   return surface == null || surface.regions.isEmpty
       ? null
-      : AssignmentPatch(entity.id, surface, [slot]);
+      : AssignmentPatch(
+          key,
+          surface,
+          [slot],
+          divisions: divisions,
+          zoneCenter: isZone ? location.local : null,
+        );
 }
 
 List<AssignmentPatch> friendAssignmentPatches(
   RoomBuilderController world,
-  RoomFriend friend,
-) {
+  RoomFriend friend, {
+  Map<AssignmentSlot, ActivityLocation> overrides = const {},
+}) {
   final groups = <String, AssignmentPatch>{};
   for (final slot in AssignmentSlot.values) {
-    final location = explicitAssignment(world, friend, slot);
+    final location = overrides[slot] ?? explicitAssignment(world, friend, slot);
     if (location == null) continue;
-    final patch = assignmentPatch(world, location, slot);
+    final patch = assignmentPatch(
+      world,
+      location,
+      slot,
+      divisions: friend.daytimeCount,
+    );
     if (patch == null) continue;
     if (groups[patch.key] case final existing?) {
       existing.slots.add(slot);
@@ -298,6 +188,8 @@ class FriendAssignmentPainter extends CustomPainter {
     required this.selected,
     this.candidate,
     this.valid = true,
+    this.overview = false,
+    this.showConnections = true,
   });
   final Camera camera;
   final List<AssignmentPatch> patches;
@@ -305,7 +197,11 @@ class FriendAssignmentPainter extends CustomPainter {
   final FriendAssignmentMap? previousMap;
   final List<AssignmentPatch> previousPatches;
   final double transition;
-  final AssignmentSlot selected;
+  final AssignmentSlot? selected;
+
+  /// Friend selection context, without editing markers or directional arrows.
+  final bool overview;
+  final bool showConnections;
   final AssignmentPatch? candidate;
   final bool valid;
   @override
@@ -324,7 +220,7 @@ class FriendAssignmentPainter extends CustomPainter {
           : (Path()..addPolygon(points.cast<Offset>(), true));
     }
 
-    Path shape(AssignmentPatch patch) {
+    Path floorShape(AssignmentPatch patch) {
       final path = Path()..fillType = PathFillType.evenOdd;
       for (final region in patch.surface.regions) {
         for (final ring in region.rings) {
@@ -334,6 +230,18 @@ class FriendAssignmentPainter extends CustomPainter {
       return path;
     }
 
+    Path shape(AssignmentPatch patch) => patch.zoneCenter == null
+        ? floorShape(patch)
+        : polygon(patch, [
+            for (var i = 0; i < 64; i++)
+              patch.zoneCenter! +
+                  Offset(
+                        math.cos(i * math.pi / 32),
+                        math.sin(i * math.pi / 32),
+                      ) *
+                      AssignmentPatch.occupationRadius,
+          ]);
+
     void paintPatches(List<AssignmentPatch> items, double opacity) {
       if (opacity <= 0) return;
       canvas.saveLayer(
@@ -341,7 +249,11 @@ class FriendAssignmentPainter extends CustomPainter {
         Paint()..color = Colors.white.withValues(alpha: opacity),
       );
       for (final patch in items) {
+        // Furniture uses its full mesh silhouette.
+        if (patch.zoneCenter == null) continue;
         final path = shape(patch);
+        canvas.save();
+        canvas.clipPath(floorShape(patch));
         canvas.save();
         canvas.clipPath(path);
         final sections = assignmentSections(patch.bounds, patch.slots.length);
@@ -356,43 +268,71 @@ class FriendAssignmentPainter extends CustomPainter {
             segment,
             Paint()
               ..color = friendAssignmentTheme
-                  .color(patch.slots[index])
-                  .withValues(alpha: .32),
-          );
-          canvas.drawPath(
-            segment,
-            Paint()
-              ..color = const Color(0x99ffffff)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1,
+                  .color(patch.slots[index], divisions: patch.divisions)
+                  .withValues(alpha: .28),
           );
         }
         canvas.restore();
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = patch.slots.contains(selected)
-                ? Colors.white
-                : const Color(0x99ffffff)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = patch.slots.contains(selected) ? 2 : 1,
-        );
+        // Thick colored arcs are clipped into discrete sections for shared spots.
+        for (final (index, rect) in sections.indexed) {
+          canvas.save();
+          // Extend only outer edges so the full stroke fits; keep shared
+          // section boundaries exact, including quarters.
+          final clip = Rect.fromLTRB(
+            rect.left - (rect.left == patch.bounds.left ? .1 : 0),
+            rect.top - (rect.top == patch.bounds.top ? .1 : 0),
+            rect.right + (rect.right == patch.bounds.right ? .1 : 0),
+            rect.bottom + (rect.bottom == patch.bounds.bottom ? .1 : 0),
+          );
+          canvas.clipPath(
+            polygon(patch, [
+              clip.topLeft,
+              clip.topRight,
+              clip.bottomRight,
+              clip.bottomLeft,
+            ]),
+          );
+          final color = friendAssignmentTheme.color(
+            patch.slots[index],
+            divisions: patch.divisions,
+          );
+          canvas.drawPath(
+            path,
+            Paint()
+              ..color = color.withValues(alpha: .22)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 12,
+          );
+          canvas.drawPath(
+            path,
+            Paint()
+              ..color = color
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 5,
+          );
+          canvas.restore();
+        }
+        canvas.restore();
       }
       canvas.restore();
     }
 
     paintPatches(previousPatches, 1 - transition);
     paintPatches(patches, transition);
-    _paintRoutes(canvas, size, outgoing: true);
-    _paintRoutes(canvas, size);
-    _paintMarkers(canvas, size, outgoing: true);
-    _paintMarkers(canvas, size);
+    if (showConnections) {
+      _paintRoutes(canvas, size, outgoing: true);
+      _paintRoutes(canvas, size);
+    }
+    if (!overview && showConnections) {
+      _paintMarkers(canvas, size, outgoing: true);
+      _paintMarkers(canvas, size);
+    }
     if (candidate case final patch?) {
       canvas.drawPath(
         shape(patch),
         Paint()
           ..color = valid
-              ? friendAssignmentTheme.color(selected)
+              ? friendAssignmentTheme.color(selected!, divisions: map.divisions)
               : const Color(0xffff554f)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 3,
@@ -420,18 +360,12 @@ class FriendAssignmentPainter extends CustomPainter {
           : transition;
       if (opacity <= 0) continue;
       final color = friendAssignmentTheme
-          .color(route.to)
-          .withValues(alpha: opacity);
+          .color(route.to, divisions: source!.divisions)
+          .withValues(alpha: opacity * (overview ? .65 : 1));
       final line = Paint()
         ..color = color
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round;
-      final halo = Paint()
-        ..color = const Color(0xff141020).withValues(alpha: .8 * opacity)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 4
+        ..strokeWidth = overview ? 1.2 : 1.5
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round;
       final projected = route.points
@@ -455,7 +389,7 @@ class FriendAssignmentPainter extends CustomPainter {
         final path = Path()
           ..moveTo(start.dx, start.dy)
           ..lineTo(end.dx, end.dy);
-        if (length > 22) {
+        if (!overview && length > 22) {
           final tip = start + direction * (length * .72);
           final back = tip - direction * 7;
           final left = back + normal * 4, right = back - normal * 4;
@@ -464,8 +398,10 @@ class FriendAssignmentPainter extends CustomPainter {
             ..lineTo(tip.dx, tip.dy)
             ..lineTo(right.dx, right.dy);
         }
-        canvas.drawPath(path, halo);
         canvas.drawPath(path, line);
+        final dot = Paint()..color = color;
+        if (i == 1) canvas.drawCircle(start, 2.5, dot);
+        if (i == projected.length - 1) canvas.drawCircle(end, 2.5, dot);
       }
     }
   }
@@ -516,7 +452,10 @@ class FriendAssignmentPainter extends CustomPainter {
             ..color =
                 (slot == selected
                         ? Colors.white
-                        : friendAssignmentTheme.color(slot))
+                        : friendAssignmentTheme.color(
+                            slot,
+                            divisions: source!.divisions,
+                          ))
                     .withValues(alpha: opacity)
             ..style = PaintingStyle.stroke
             ..strokeWidth = slot == selected ? 2 : 1,
@@ -530,7 +469,7 @@ class FriendAssignmentPainter extends CustomPainter {
               package: icon.fontPackage,
               fontSize: 17,
               color: friendAssignmentTheme
-                  .color(slot)
+                  .color(slot, divisions: source!.divisions)
                   .withValues(alpha: opacity),
             ),
           ),

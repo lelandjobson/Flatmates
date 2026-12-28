@@ -8,13 +8,23 @@ import '../svg_path_parser.dart';
 import '../../tiles/tiles.dart';
 
 /// Available geometry prefabs that can be instantiated in the scene
-enum GeometryPrefabs { house, cube, tallHouse, frog, cone, tree }
+enum GeometryPrefabs {
+  house('house'),
+  cube('cube'),
+  tallHouse('tall_house'),
+  hexPrism('hex_prism'),
+  cone('cone'),
+  tree('tree');
+
+  const GeometryPrefabs(this.typeId);
+  final String typeId;
+}
 
 /// Base sizes of geometry prefabs at scale 1.0
 /// These define the largest dimension (width or diameter) of each geometry
 const Map<GeometryPrefabs, double> geometryBaseSizes = {
   GeometryPrefabs.cube: 120.0, // 120 units wide
-  GeometryPrefabs.frog: 160.0, // 160 units diameter (2 * 80 radius)
+  GeometryPrefabs.hexPrism: 160.0, // 160 units diameter (2 * 80 radius)
   GeometryPrefabs.cone: 160.0, // 160 units diameter (2 * 80 radius)
   GeometryPrefabs.house: 512.0, // 512 units (512x512 base)
   GeometryPrefabs.tallHouse: 512.0, // 512 units (512x512 base, twice as tall)
@@ -52,8 +62,8 @@ Geometry buildGeometry(
       return _buildTallHouseGeometry(feature.scale, colorSeed: colorSeed);
     case GeometryPrefabs.cube:
       return _buildCubeGeometry(feature.scale, colorSeed: colorSeed);
-    case GeometryPrefabs.frog:
-      return _buildFrogGeometry(feature.scale, colorSeed: colorSeed);
+    case GeometryPrefabs.hexPrism:
+      return _buildHexPrismGeometry(feature.scale, colorSeed: colorSeed);
     case GeometryPrefabs.cone:
       return _buildConeGeometry(feature.scale, colorSeed: colorSeed);
     case GeometryPrefabs.tree:
@@ -178,7 +188,7 @@ Geometry _buildTallHouseGeometry(double scale, {int? colorSeed}) {
   return ensureOutwardFacingGeometry(geometry);
 }
 
-Geometry _buildFrogGeometry(double scale, {int? colorSeed}) {
+Geometry _buildHexPrismGeometry(double scale, {int? colorSeed}) {
   final radius = 80 * scale;
   final height = 160 * scale;
 
@@ -205,8 +215,8 @@ Geometry _buildFrogGeometry(double scale, {int? colorSeed}) {
   ];
 
   final geometry = Geometry(
-    id: 'geometryFrog',
-    name: 'Frog Geometry',
+    id: 'geometryHexPrism',
+    name: 'Hexagonal Prism Geometry',
     vertices: vertices,
     faces: faces,
     colorSeed: colorSeed,
@@ -278,8 +288,7 @@ const String _treeSvgPath =
     if (curr.x <= 0) left.add(curr);
     if (curr.x >= 0) right.add(curr);
 
-    final crosses =
-        (curr.x < 0 && next.x > 0) || (curr.x > 0 && next.x < 0);
+    final crosses = (curr.x < 0 && next.x > 0) || (curr.x > 0 && next.x < 0);
     if (crosses) {
       final t = -curr.x / (next.x - curr.x);
       final ix = Vector3(
@@ -344,7 +353,7 @@ Geometry _buildTreeGeometry(
   final faceColors = <Color>[
     for (var i = 0; i < faces.length; i++)
       i < 2
-          ? const Color(0xFFFFFFFF)  // Plane 1: neutral
+          ? const Color(0xFFFFFFFF) // Plane 1: neutral
           : const Color(0xFFE8E8F0), // Plane 2: slightly cool / darker
   ];
 

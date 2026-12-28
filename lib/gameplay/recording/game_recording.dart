@@ -53,8 +53,8 @@ class GameRecording {
   /// Old 0-based 48-wide maps stored the center tile as (24, 24).
   static const int v1OriginTile = 24;
 
-  /// Stable instance id for the sample Cubeboy.
-  static const String sampleCubeboyId = 'rec-cubeboy-1';
+  /// Stable instance id for the sample cube (the persisted ID remains unchanged).
+  static const String sampleCubeId = 'rec-cubeboy-1';
 
   final int version;
   final int nextVolumeId;
@@ -580,6 +580,7 @@ class GameRecording {
             {
               'id': instance.id,
               'friendId': instance.friend.id,
+              'name': instance.friend.name,
               'position': [
                 instance.position.x,
                 instance.position.y,
@@ -820,8 +821,9 @@ Map<String, dynamic> _volumeToJson(Volume volume) => {
 FriendInstance _friendFromJson(Map<String, dynamic> json) {
   final pos = _asList(json['position']);
   return FriendInstance(
-    id: json['id'] as String? ?? GameRecording.sampleCubeboyId,
-    friend: friendTemplateById(json['friendId'] as String? ?? kCubeboyFriend.id),
+    id: json['id'] as String? ?? GameRecording.sampleCubeId,
+    friend: friendTemplateById(json['friendId'] as String? ?? kCubeFriend.id)
+        .copyWith(name: json['name'] as String?),
     position: Vector3(
       _double(pos.isNotEmpty ? pos[0] : 0) ?? 0,
       _double(pos.length > 1 ? pos[1] : 0) ?? 0,

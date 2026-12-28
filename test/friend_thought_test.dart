@@ -13,12 +13,12 @@ void main() {
   test('new friends get a seed-stable demo thought', () {
     final a = FriendInstance(
       id: 'same',
-      friend: kCubeboyFriend,
+      friend: kCubeFriend,
       position: Vector3.zero(),
     );
     final b = FriendInstance(
       id: 'same',
-      friend: kCubeboyFriend,
+      friend: kCubeFriend,
       position: Vector3.zero(),
     );
     expect(a.thought.feeling, isNotNull);
@@ -90,7 +90,7 @@ void main() {
     const tileSize = 8.0;
     final friend = FriendInstance(
       id: 'head',
-      friend: kCubeboyFriend,
+      friend: kCubeFriend,
       position: Vector3(0, FriendMeshLayout.sitOnGroundY(tileSize: tileSize), 0),
     );
     final low = friend.position.y +
@@ -110,7 +110,7 @@ void main() {
   test('clone keeps the assigned feeling and desire', () {
     final src = FriendInstance(
       id: 'clone',
-      friend: kCubeboyFriend,
+      friend: kCubeFriend,
       position: Vector3.zero(),
     )..thought.setFeeling(feelingById('love'))
       ..thought.setDesire(desireById('music'));

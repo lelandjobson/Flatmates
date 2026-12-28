@@ -1,3 +1,4 @@
+import 'assignment_helpers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/room_builder/controller.dart';
@@ -62,11 +63,7 @@ void main() {
         await tester.tapAt(size.center(Offset.zero));
         await tester.pumpAndSettle();
         expect(w.encode(), before);
-        w.setFriendActivity(
-          'friend-1',
-          DayPhase.morning,
-          ScheduledActivity.rest,
-        );
+        assignFixtureFurniture(w, 'friend-1', DayPhase.morning, RoomItem.bed);
         await tester.pumpAndSettle();
         expect(identical(painter().values, values), false);
         await tester.tap(find.byTooltip('Statistics'));

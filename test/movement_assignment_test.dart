@@ -6,32 +6,32 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('assigning a friend replaces their previous pattern', () {
     final first = MovementAssignments.empty.assign(
-      friendId: kCubeboyFriend.id,
+      friendId: kCubeFriend.id,
       patternId: 'smooth1',
     );
     final second = first.assign(
-      friendId: kCubeboyFriend.id,
+      friendId: kCubeFriend.id,
       patternId: 'slow1',
     );
-    expect(second.patternIdFor(kCubeboyFriend.id), 'slow1');
+    expect(second.patternIdFor(kCubeFriend.id), 'slow1');
     expect(second.friendIdsFor('smooth1'), isEmpty);
-    expect(second.friendIdsFor('slow1'), [kCubeboyFriend.id]);
+    expect(second.friendIdsFor('slow1'), [kCubeFriend.id]);
   });
 
   test('two friends can share a pattern, but a friend has only one', () {
     final map = MovementAssignments.empty
-        .assign(friendId: kCubeboyFriend.id, patternId: 'smooth1')
-        .assign(friendId: kFrogmanFriend.id, patternId: 'smooth1')
-        .assign(friendId: kFrogmanFriend.id, patternId: 'slow1');
-    expect(map.patternIdFor(kCubeboyFriend.id), 'smooth1');
-    expect(map.patternIdFor(kFrogmanFriend.id), 'slow1');
-    expect(map.friendIdsFor('smooth1'), [kCubeboyFriend.id]);
+        .assign(friendId: kCubeFriend.id, patternId: 'smooth1')
+        .assign(friendId: kHexPrismFriend.id, patternId: 'smooth1')
+        .assign(friendId: kHexPrismFriend.id, patternId: 'slow1');
+    expect(map.patternIdFor(kCubeFriend.id), 'smooth1');
+    expect(map.patternIdFor(kHexPrismFriend.id), 'slow1');
+    expect(map.friendIdsFor('smooth1'), [kCubeFriend.id]);
   });
 
   test('JSON round-trips assignments', () {
     final original = MovementAssignments({
-      kCubeboyFriend.id: 'smooth1',
-      kConicoFriend.id: 'slow1',
+      kCubeFriend.id: 'smooth1',
+      kConeFriend.id: 'slow1',
     });
     expect(MovementAssignments.fromJson(original.toJson()), original);
   });
@@ -47,10 +47,10 @@ void main() {
 
   test('duplicate leaves the original friend assignment on the source pattern', () {
     final assignments = MovementAssignments({
-      kCubeboyFriend.id: 'smooth1',
+      kCubeFriend.id: 'smooth1',
     });
     final copyId = movementPatternCopyId('smooth1', ['smooth1']);
-    expect(assignments.patternIdFor(kCubeboyFriend.id), 'smooth1');
+    expect(assignments.patternIdFor(kCubeFriend.id), 'smooth1');
     expect(assignments.friendIdsFor(copyId), isEmpty);
   });
 
@@ -59,14 +59,14 @@ void main() {
     const fallback = MovementProfile(id: 'default', name: 'Default');
     final mapped = movementPatternsByFriend(
       assignments: MovementAssignments({
-        kCubeboyFriend.id: 'smooth1',
-        kFrogmanFriend.id: 'missing',
+        kCubeFriend.id: 'smooth1',
+        kHexPrismFriend.id: 'missing',
       }),
       catalog: const [smooth, fallback],
       fallback: fallback,
     );
-    expect(mapped[kCubeboyFriend.id], smooth);
-    expect(mapped[kFrogmanFriend.id], fallback);
-    expect(mapped[kConicoFriend.id], fallback);
+    expect(mapped[kCubeFriend.id], smooth);
+    expect(mapped[kHexPrismFriend.id], fallback);
+    expect(mapped[kConeFriend.id], fallback);
   });
 }

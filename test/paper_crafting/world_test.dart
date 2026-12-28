@@ -1,3 +1,4 @@
+import '../room_builder/assignment_helpers.dart';
 import '../room_builder/residency_helpers.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/room_builder/controller.dart';
@@ -167,7 +168,6 @@ void main() {
       addTearDown(w.dispose);
       w.place(w.preview(RoomItem.floor, Offset.zero));
       final f = w.friends['friend-1']!, room = w.friendRoom(f)!;
-      w.setFriendActivity(f.id, DayPhase.afternoon, ScheduledActivity.play);
       w.setRent(room, 1);
       assignFixtureResidencies(w);
       final before = w.toJson();
@@ -181,13 +181,12 @@ void main() {
       expect(w.paper!.coins, 21);
       expect(w.friends[f.id]!.experience, 10);
       w.advancePhase();
-      w.advancePhase();
-      expect(w.paper!.coins, 28);
+      expect(w.paper!.coins, 27);
       expect(w.paper!.work, 1200);
       expect(w.day, 2);
       final copy = RoomBuilderController.fromJson(w.toJson());
       addTearDown(copy.dispose);
-      expect(copy.paper!.coins, 28);
+      expect(copy.paper!.coins, 27);
     },
   );
   test(
@@ -229,7 +228,7 @@ void main() {
       g.addSheet('white', Offset.zero);
       g.addPattern('leg', const Offset(5, 5));
       final f = w.friends.values.firstWhere((f) => f.collected);
-      w.setFriendActivity(f.id, DayPhase.morning, ScheduledActivity.work);
+      assignFixtureFurniture(w, f.id, DayPhase.morning, RoomItem.desk);
       expect(
         w.setActivityLocation(
           f.id,

@@ -40,19 +40,19 @@ void main() {
     );
     final again = FriendEyeProfile.fromJson(profile.toJson());
     expect(again, profile);
-    expect(eyeProfileKey(kCubeboyFriend), kCubeboyFriend.id);
-    expect(eyeProfileKey(kFrogmanFriend), kFrogmanFriend.id);
-    expect(eyeProfileKey(kConicoFriend), kConicoFriend.id);
+    expect(eyeProfileKey(kCubeFriend), kCubeFriend.id);
+    expect(eyeProfileKey(kHexPrismFriend), kHexPrismFriend.id);
+    expect(eyeProfileKey(kConeFriend), kConeFriend.id);
   });
 
   test('assignment catalog stores per friend', () {
     final catalog = FriendEyeProfiles.empty.withProfile(
-      kCubeboyFriend.id,
+      kCubeFriend.id,
       const FriendEyeProfile(size: 1.4),
     );
-    expect(catalog.forFriend(kCubeboyFriend).size, 1.4);
-    expect(catalog.forFriend(kFrogmanFriend), FriendEyeProfile.defaults);
+    expect(catalog.forFriend(kCubeFriend).size, 1.4);
+    expect(catalog.forFriend(kHexPrismFriend), FriendEyeProfile.defaults);
     final json = FriendEyeProfiles.fromJson(catalog.toJson());
-    expect(json.forKey(kCubeboyFriend.id).size, 1.4);
+    expect(json.forKey(kCubeFriend.id).size, 1.4);
   });
 }

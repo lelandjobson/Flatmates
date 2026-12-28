@@ -10,14 +10,35 @@ class FriendPortrait extends StatelessWidget {
     required this.friend,
     this.size = 44,
     this.selected = false,
+    this.silhouette = false,
   });
 
   final Friend friend;
   final double size;
   final bool selected;
+  final bool silhouette;
 
   @override
   Widget build(BuildContext context) {
+    if (silhouette) {
+      return SizedBox.square(
+        dimension: size,
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.white,
+            boxShadow: [
+              BoxShadow(
+                color: Color(0x24000000),
+                offset: Offset(0, 1),
+                blurRadius: 4,
+              ),
+            ],
+          ),
+          child: CustomPaint(painter: _SilhouettePainter(friend)),
+        ),
+      );
+    }
     return SizedBox(
       width: size,
       height: size,
@@ -33,13 +54,57 @@ class FriendPortrait extends StatelessWidget {
           ),
         ),
         child: ClipOval(
-          child: CustomPaint(
-            painter: _PortraitPainter(friend: friend),
-          ),
+          child: CustomPaint(painter: _PortraitPainter(friend: friend)),
         ),
       ),
     );
   }
+}
+
+/// Flat, single-color geometry without facial features or shaded faces.
+class _SilhouettePainter extends CustomPainter {
+  _SilhouettePainter(this.friend);
+  final Friend friend;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.scale(size.width * .28, size.height * .28);
+    final fill = Paint()..color = friend.color.withValues(alpha: 1);
+    switch (friend.geometryType) {
+      case GeometryPrefabs.cone:
+        canvas.drawPath(
+          Path()
+            ..moveTo(0, -1)
+            ..lineTo(.95, .85)
+            ..lineTo(-.95, .85)
+            ..close(),
+          fill,
+        );
+      case GeometryPrefabs.hexPrism:
+        canvas.drawOval(const Rect.fromLTWH(-1.05, -.65, 2.1, 1.5), fill);
+        canvas.drawCircle(const Offset(-.55, -.55), .4, fill);
+        canvas.drawCircle(const Offset(.55, -.55), .4, fill);
+      default:
+        canvas.drawPath(
+          Path()
+            ..moveTo(0, -1)
+            ..lineTo(.95, -.5)
+            ..lineTo(.95, .5)
+            ..lineTo(0, 1)
+            ..lineTo(-.95, .5)
+            ..lineTo(-.95, -.5)
+            ..close(),
+          fill,
+        );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _SilhouettePainter oldDelegate) =>
+      friend != oldDelegate.friend;
 }
 
 class _PortraitPainter extends CustomPainter {
@@ -61,8 +126,8 @@ class _PortraitPainter extends CustomPainter {
     switch (friend.geometryType) {
       case GeometryPrefabs.cone:
         _cone(canvas, cx, cy, s, fill, edge);
-      case GeometryPrefabs.frog:
-        _frog(canvas, cx, cy, s, fill, edge);
+      case GeometryPrefabs.hexPrism:
+        _hexPrism(canvas, cx, cy, s, fill, edge);
       default:
         _cube(canvas, cx, cy, s, fill, edge);
     }
@@ -143,7 +208,7 @@ class _PortraitPainter extends CustomPainter {
     );
   }
 
-  void _frog(
+  void _hexPrism(
     Canvas canvas,
     double cx,
     double cy,

@@ -24,9 +24,9 @@ enum FriendEyeGeometry3d {
   }
 
   String toJsonValue() => switch (this) {
-        FriendEyeGeometry3d.sphere => 'sphere',
-        FriendEyeGeometry3d.cylinder => 'cylinder',
-      };
+    FriendEyeGeometry3d.sphere => 'sphere',
+    FriendEyeGeometry3d.cylinder => 'cylinder',
+  };
 }
 
 /// Configuration for friend "expression" overlays (eyes) rendered into sprites.
@@ -139,7 +139,7 @@ class FriendExpressionConfig {
     eyeForwardOffset: 62,
   );
 
-  static const FriendExpressionConfig frog = FriendExpressionConfig(
+  static const FriendExpressionConfig hexPrism = FriendExpressionConfig(
     eyeHeight: 100,
     eyeSpacing: 40,
     eyeRadiusX: 10,
@@ -158,7 +158,7 @@ class FriendExpressionConfig {
   /// Defaults keyed by geometry type.
   static const Map<GeometryPrefabs, FriendExpressionConfig> defaults = {
     GeometryPrefabs.cube: cube,
-    GeometryPrefabs.frog: frog,
+    GeometryPrefabs.hexPrism: hexPrism,
     GeometryPrefabs.cone: cone,
   };
 
@@ -217,8 +217,10 @@ class FriendExpressionState {
   }
 
   /// Default state: neutral, eyes open.
-  static const FriendExpressionState neutral =
-      FriendExpressionState(expressionType: ExpressionType.neutral, blinkOpen: 1.0);
+  static const FriendExpressionState neutral = FriendExpressionState(
+    expressionType: ExpressionType.neutral,
+    blinkOpen: 1.0,
+  );
 }
 
 /// Squint multipliers (horizontal, vertical) for 3D eye ellipsoids by expression.
@@ -283,16 +285,17 @@ class ExpressionRegistry {
   static bool remove(String name) => _entries.remove(name) != null;
 
   /// Look up an expression by name. Returns `null` if not found.
-  static FriendExpressionConfig? get(String name) => _entries[name];
+  static FriendExpressionConfig? get(String name) =>
+      _entries[name] ?? (name == 'frog' ? _entries['hex_prism'] : null);
 
   /// Whether a name is already registered.
-  static bool contains(String name) => _entries.containsKey(name);
+  static bool contains(String name) => get(name) != null;
 
   /// Register all built-in geometry-type defaults under their type name
-  /// (e.g. "cube", "frog", "cone").
+  /// (e.g. "cube", "hex_prism", "cone").
   static void registerDefaults() {
     for (final entry in FriendExpressionConfig.defaults.entries) {
-      _entries[entry.key.name] = entry.value;
+      _entries[entry.key.typeId] = entry.value;
     }
   }
 

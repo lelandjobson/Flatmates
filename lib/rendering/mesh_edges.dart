@@ -16,7 +16,7 @@ enum MeshEdgeCategory {
   final String label;
 }
 
-/// Session-only appearance; widths are logical pixels in the room's ortho view.
+/// Devtools appearance; widths are logical pixels in the room's ortho view.
 class MeshEdgeSettings {
   const MeshEdgeSettings({
     this.enabled = true,

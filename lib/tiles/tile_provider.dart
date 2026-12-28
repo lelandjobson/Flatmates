@@ -288,7 +288,7 @@ class MockStructureTileProvider implements TileProvider {
     ),
     _StructureDefinition(
       coordinate: TileCoordinate(x: 2, y: 3, z: 0),
-      geometry: GeometryPrefabs.frog,
+      geometry: GeometryPrefabs.hexPrism,
       scale: 0.85,
       color: Colors.lightGreenAccent,
     ),

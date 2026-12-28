@@ -41,7 +41,7 @@ class RoomFriendHoverOutlinePainter extends CustomPainter {
       _geometry = body.geometry;
       _projection = projection;
       _size = size;
-      _silhouette = _project(body.geometry, projection, size);
+      _silhouette = projectSilhouette(body.geometry, projection, size);
     }
     final bounds = _silhouette.getBounds().inflate(width + 2);
     if (!bounds.overlaps(Offset.zero & size)) return;
@@ -67,7 +67,11 @@ class RoomFriendHoverOutlinePainter extends CustomPainter {
     canvas.restore();
   }
 
-  static Path _project(Geometry geometry, Matrix4 projection, Size size) {
+  static Path projectSilhouette(
+    Geometry geometry,
+    Matrix4 projection,
+    Size size,
+  ) {
     final points = [
       for (final vertex in geometry.vertices)
         projection.transformed(Vector4(vertex.x, vertex.y, vertex.z, 1)),

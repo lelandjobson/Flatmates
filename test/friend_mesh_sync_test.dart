@@ -25,7 +25,7 @@ void main() {
     final store = FriendInstanceStore();
     final instance = FriendInstance(
       id: 'cube-1',
-      friend: kCubeboyFriend,
+      friend: kCubeFriend,
       position: Vector3(1, FriendMeshLayout.sitOnGroundY(tileSize: tileSize), 3),
     );
     store.add(instance);
@@ -45,7 +45,7 @@ void main() {
       isEmpty,
     );
 
-    final expr = kCubeboyFriend.expression!;
+    final expr = kCubeFriend.expression!;
     final scaled = FriendMeshLayout.scaledExpression(
       expr,
       tileSize: tileSize,
@@ -76,7 +76,7 @@ void main() {
   test('expression face sits on the body front, not above the mesh', () {
     final instance = FriendInstance(
       id: 'face-1',
-      friend: kCubeboyFriend,
+      friend: kCubeFriend,
       position: Vector3(0, FriendMeshLayout.sitOnGroundY(tileSize: tileSize), 0),
     );
     final left = FriendMeshLayout.eyeWorld(
@@ -110,7 +110,7 @@ void main() {
     store.add(
       FriendInstance(
         id: 'gone',
-        friend: kCubeboyFriend,
+        friend: kCubeFriend,
         position: Vector3(0, 1, 0),
       ),
     );

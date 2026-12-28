@@ -10,56 +10,16 @@ ActivityLocation? explicitAssignment(
   AssignmentSlot slot,
 ) {
   if (slot.phase case final phase?) {
+    if (!friend.daytimeSlots.contains(phase)) return null;
     final location = friend.schedule[phase]!.location;
     return world.activityLocationPoint(location) == null ? null : location;
   }
-  if (world.needsResidency(friend)) return null;
-  final home = friend.residency!;
-  if (home.bedId != null) return ActivityLocation(home.bedId!, Offset.zero);
-  final floor = world.surface(home.tileId, 'floor')!;
-  return ActivityLocation(
-    home.tileId,
-    floor.frame.local(Vector3(home.point.dx, 0, -home.point.dy)),
-  );
+  return world.residencyLocation(friend);
 }
 
-/// Interior assignments cover a logical room; outdoor floor assignments cover
-/// only the actual tile, even when the graph groups many tiles into one room.
-Set<String> assignmentVolumes(
-  RoomBuilderController world,
-  ActivityLocation? location,
-) {
-  final point = world.activityLocationPoint(location);
-  if (point == null) return {};
-  final floor = world.locationAtGround(Offset(point.x, -point.z));
-  if (floor.isGround) return {};
-  final entity = world.entities[floor.entityId]!;
-  if (!entity.item.isVolume) return {entity.id};
-  return world
-          .roomGraph
-          .rooms[world.roomGraph.roomOfVolume[entity.id]]
-          ?.volumes ??
-      {};
-}
-
-/// Shared identity for coloring and reticle-based removal. Bare ground already
-/// uses half-unit tiles, matching the assignment patch grid.
-String? assignmentAreaKey(
-  RoomBuilderController world,
-  ActivityLocation? location,
-) {
-  final point = world.activityLocationPoint(location);
-  if (point == null) return null;
-  final floor = world.locationAtGround(Offset(point.x, -point.z));
-  if (floor.isGround) {
-    final x = (floor.local.dx / .5).floor() * .5;
-    final y = (floor.local.dy / .5).floor() * .5;
-    return '@assignment/$x/$y';
-  }
-  return world.entities[floor.entityId]!.item.isVolume
-      ? world.roomGraph.roomOfVolume[floor.entityId]
-      : floor.entityId;
-}
+/// Stable point identity: ignore projection noise without merging nearby zones.
+String occupationZoneKey(ActivityLocation location) =>
+    '@assignment/${location.entityId}/${(location.local.dx * 10000).round()}/${(location.local.dy * 10000).round()}';
 
 /// Saved assignments and graph routes, independent of camera and rendering.
 class AssignmentMarker {
@@ -77,29 +37,36 @@ class AssignmentRoute {
 }
 
 class FriendAssignmentMap {
-  FriendAssignmentMap(this.markers, this.routes);
+  FriendAssignmentMap(this.markers, this.routes, {this.divisions = 3});
+  final int divisions;
   final List<AssignmentMarker> markers;
   final List<AssignmentRoute> routes;
 
   factory FriendAssignmentMap.build(
     RoomBuilderController world,
-    RoomFriend friend,
-  ) {
+    RoomFriend friend, {
+    Map<AssignmentSlot, ActivityLocation> overrides = const {},
+  }) {
     const lift = .16;
     Vector3 raised(Vector3 point) => Vector3(point.x, point.y + lift, point.z);
     final markers = <String, AssignmentMarker>{};
     final volumeOf = <AssignmentSlot, String>{};
+    final pointOf = <AssignmentSlot, Vector3>{};
     for (final slot in AssignmentSlot.values) {
-      final location = explicitAssignment(world, friend, slot);
+      final location =
+          overrides[slot] ?? explicitAssignment(world, friend, slot);
       final point = world.activityLocationPoint(location);
       if (point == null) continue;
       final floor = world.locationAtGround(Offset(point.x, -point.z));
       final volume = floor.isGround ? null : floor.entityId;
       if (volume != null) volumeOf[slot] = volume;
-      final key = volume ?? '@outside/${point.x}/${point.z}';
-      final center = volume == null
-          ? point
-          : world.volumeGraph.positions[volume]!;
+      pointOf[slot] = point;
+      final key =
+          location!.isGround ||
+              world.entities[location.entityId]?.item.isRoom == true
+          ? occupationZoneKey(location)
+          : location.entityId;
+      final center = point;
       markers
           .putIfAbsent(key, () => AssignmentMarker(key, raised(center), []))
           .slots
@@ -157,20 +124,30 @@ class FriendAssignmentMap {
     }
 
     final routes = <AssignmentRoute>[];
-    final sequence = FriendAssignmentTheme.sequence;
+    final sequence = FriendAssignmentTheme.sequenceFor(friend.daytimeCount);
     for (var i = 1; i < sequence.length; i++) {
       final from = sequence[i - 1], to = sequence[i];
       final start = volumeOf[from], end = volumeOf[to];
       if (start == null || end == null || start == end) continue;
       final volumes = path(start, end);
       if (volumes.isEmpty) continue;
-      final points = <Vector3>[raised(world.volumeGraph.positions[start]!)];
+      final points = <Vector3>[raised(pointOf[from]!)];
       for (var j = 1; j < volumes.length; j++) {
         points.add(crossings[orderedEdge(volumes[j - 1], volumes[j])]!);
-        points.add(raised(world.volumeGraph.positions[volumes[j]]!));
+        points.add(
+          raised(
+            j == volumes.length - 1
+                ? pointOf[to]!
+                : world.volumeGraph.positions[volumes[j]]!,
+          ),
+        );
       }
       routes.add(AssignmentRoute(from, to, volumes, points));
     }
-    return FriendAssignmentMap(markers.values.toList(), routes);
+    return FriendAssignmentMap(
+      markers.values.toList(),
+      routes,
+      divisions: friend.daytimeCount,
+    );
   }
 }

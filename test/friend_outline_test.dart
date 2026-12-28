@@ -10,10 +10,10 @@ import 'package:vector_math/vector_math_64.dart';
 void main() {
   const tileSize = 8.0;
 
-  test('a cubeboy has twelve outer body edges', () {
+  test('a cube has twelve outer body edges', () {
     final instance = FriendInstance(
       id: 'cube-1',
-      friend: kCubeboyFriend,
+      friend: kCubeFriend,
       position: Vector3(0, FriendMeshLayout.sitOnGroundY(tileSize: tileSize), 0),
     );
     final edges = buildFriendOutline(instance: instance, tileSize: tileSize);
@@ -23,7 +23,7 @@ void main() {
   test('front-facing cube edges stay; back edges hide', () {
     final instance = FriendInstance(
       id: 'cube-1',
-      friend: kCubeboyFriend,
+      friend: kCubeFriend,
       position: Vector3(0, FriendMeshLayout.sitOnGroundY(tileSize: tileSize), 0),
     );
     final edges = buildFriendOutline(instance: instance, tileSize: tileSize);
@@ -38,14 +38,14 @@ void main() {
       ..add(
         FriendInstance(
           id: 'a',
-          friend: kCubeboyFriend,
+          friend: kCubeFriend,
           position: Vector3(0, 1, 0),
         ),
       )
       ..add(
         FriendInstance(
           id: 'b',
-          friend: kCubeboyFriend,
+          friend: kCubeFriend,
           position: Vector3(20, 1, 0),
         ),
       );
@@ -70,10 +70,10 @@ void main() {
 
     final friends = FriendInstanceStore()
       ..add(
-        FriendInstance(id: 'in', friend: kCubeboyFriend, position: inside),
+        FriendInstance(id: 'in', friend: kCubeFriend, position: inside),
       )
       ..add(
-        FriendInstance(id: 'out', friend: kCubeboyFriend, position: outside),
+        FriendInstance(id: 'out', friend: kCubeFriend, position: outside),
       );
     expect(
       buildFriendOutlines(
@@ -111,7 +111,7 @@ void main() {
       ..add(
         FriendInstance(
           id: 'beside',
-          friend: kCubeboyFriend,
+          friend: kCubeFriend,
           position: atTileCenter,
         ),
       );

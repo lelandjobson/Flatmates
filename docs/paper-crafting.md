@@ -125,8 +125,12 @@ space is 10×10 sheets with 16 item slots. Paper counts have separate unlimited
 storage. A slot holds 100 identical items; color composition and legacy variation
 signatures distinguish stacks.
 
-Assign friends through their existing Work schedules. At phase completion they
-pool 600 work units each in their assigned area. A sheet batch consumes one sheet
+Assign friends to desks in their daytime schedules; the destination implies work
+without an activity toggle. Chairs and open regions currently imply relaxing,
+and beds imply rest; these initial meanings live in one contextual policy. Each friend has a shared
+600-unit daily work allowance, divided proportionally among their enabled
+assignments. At each time boundary workers pool the elapsed fraction in their
+assigned area; adding slots never multiplies the allowance. A sheet batch consumes one sheet
 from that area's stock, cuts its patterns in stable order, folds automatically,
 and routes outputs. Unrouted outputs use inventory; full destinations retain
 products and block subsequent batches. Partial cuts and assemblies survive phase
@@ -203,16 +207,22 @@ the starter supplies again.
 A stranded world with no paying resident, coins, or white paper can refill one
 emergency sheet; repeated claims cannot accumulate stock.
 
-Friends receive 10 XP for a successful scheduled activity. Working must advance
+Friends receive up to 10 XP for successful daytime activities, proportional to
+time spent, and another 10 for successful home/sleep. Fractional XP persists
+until a whole point accrues. Working must advance
 production to qualify. The next progression level costs 50 × current level XP.
 Progression level is separate from encounter unlock level and archived pipeline
-skill. Spending capacity is:
+skill. Reaching levels 2 and 3 appends a daytime assignment card directly on the
+friend card, copying the preceding location into an independent slot. Each card
+opens the world Picker. Spending capacity is:
 
 `floor((3 + 2 × (progression level − 1)) × (0.5 + happiness / 100))`
 
 Room and object rents add together, each configurable from zero to 20. A refused
-visit costs five happiness and gives no location income, XP, or work. Accepted
-rent above 75% of capacity costs two happiness, alongside existing Play/Rest gains.
+visit costs five happiness per full period and gives no location income, XP, or
+work. Accepted rent above 75% of capacity costs two happiness per full period,
+alongside contextual relaxing/rest gains. Daytime rents and happiness effects also scale
+with elapsed time, retaining integer remainders across subdivisions and saves.
 Housed friends pay five coins overnight, with one additional coin at happiness
 70–89 or two at 90+. Three consecutive nights below 20 cause departure. Identity
 and XP persist; after a full day away, invite the friend into an affordable home
@@ -230,10 +240,11 @@ advance the clock. Phase boundaries clear undo history.
 
 ## Persistence and compatibility
 
-World JSON version 7 includes `paperEconomy`: spaces, sheets/cuts, routes,
+World JSON version 9 includes `paperEconomy`: spaces, sheets/cuts, routes,
 ingredients, pending outputs, inventories, paper, balance settings, rents,
-placement provenance, income, costs, and settlement records. Friend progression
-and departure state accompany existing identity and schedules. Named Saved worlds
+placement provenance, income, costs, and settlement records. Friend progression, daytime subdivision count, fractional reward remainders,
+and departure state accompany identity and schedules; `dayTick` stores exact
+sixths of daytime and a separate sleep boundary. Named Saved worlds
 snapshots use the same serialization.
 
 Versions 1–6 upgrade after existing geometry migrations. Preserve placed objects,
@@ -241,8 +252,9 @@ friends, wallet, drafts, and earned inventory. Archive friend programs without
 running them. Convert unplaced architecture stock to white-paper credit and move
 furniture into item slots. Migration overflow is withdrawal-only, preserving all
 items beyond the normal slot limit. Save-file backups precede upgraded autosaves;
-named snapshots remain independently readable. Repeated version-7 loads do not
-repeat migration rewards.
+named snapshots remain independently readable. Versions 7–9 do not repeat economy migration rewards. Version-7 schedules upgrade
+to one active daytime assignment while retaining inactive slots for expansion.
+Home/sleep uses residency. See [Room builder](room-builder.md#friend-schedules-and-day-phases).
 
 `RoomBuilderController(paperGame: true)` creates a fresh paper world. The default
 constructor remains a sandbox fixture for the existing renderer/geometry demos;

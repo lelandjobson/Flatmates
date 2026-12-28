@@ -5,10 +5,10 @@ import 'dart:ui';
 import 'geometry.dart';
 import 'models.dart';
 
-enum ResidentKind { frogman, cubeBoy }
+enum ResidentKind { hexPrism, cube }
 
-extension ResidentName on ResidentKind {
-  String get label => this == ResidentKind.frogman ? 'Frogman' : 'Cube Boy';
+extension ResidentType on ResidentKind {
+  String get typeId => this == ResidentKind.hexPrism ? 'hex_prism' : 'cube';
 }
 
 class Bedroom {

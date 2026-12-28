@@ -228,22 +228,27 @@ extension PaperWorld on RoomBuilderController {
 
   void _paperPhase() {
     final e = paper!;
-    final key = '$day/${phase.name}';
+    final key = '$day/time/$dayTick';
+    final duration = elapsedSixths;
+    final night = isNight;
     if (e.settled.contains(key)) return;
     syncWorkAreas();
     _reconcileActivities();
     final workers = <String, List<RoomFriend>>{};
     final accepted = <RoomFriend, ActivityLocation>{};
     for (final f in friends.values.where((f) => f.collected)) {
-      final location = scheduledLocation(f, phase);
+      final location = activeLocation(f);
       if (location == null || _scheduledDestination(f, location) == null) {
         continue;
       }
       if (locationRent(location) > f.spendingLimit) {
-        f.happiness = math.max(0, f.happiness - 5);
+        f.happiness = math.max(
+          0,
+          f.happiness - f.timedAmount('unaffordable', 5, duration),
+        );
         continue;
       }
-      if (f.schedule[phase]!.activity == ScheduledActivity.work) {
+      if (activeActivity(f) == ScheduledActivity.work) {
         if (!e.spaces.containsKey(location.entityId)) continue;
         workers.putIfAbsent(location.entityId, () => []).add(f);
       }
@@ -255,35 +260,51 @@ extension PaperWorld on RoomBuilderController {
         e,
         e.spaces[entry.key]!,
         day: day,
-      ).produce(e.balance.friendWork * entry.value.length);
+      ).produce(e.balance.friendWork * entry.value.length * duration / 6);
       if (used > 0) worked.add(entry.key);
     }
     for (final entry in accepted.entries) {
-      final f = entry.key,
-          location = entry.value,
-          activity = f.schedule[phase]!.activity;
+      final f = entry.key, location = entry.value, activity = activeActivity(f);
       if (activity == ScheduledActivity.work &&
           !worked.contains(location.entityId)) {
         continue;
       }
       final rent = locationRent(location), limit = f.spendingLimit;
       final room = locationRoom(location);
-      if (room != null) _income(room, e.rents[room] ?? 0);
-      _income(location.entityId, e.rents[location.entityId] ?? 0);
-      f.position = _scheduledDestination(f, location)!;
+      if (room != null) {
+        _income(
+          room,
+          f.timedAmount('rent/$room', e.rents[room] ?? 0, duration),
+        );
+      }
+      _income(
+        location.entityId,
+        f.timedAmount(
+          'rent/${location.entityId}',
+          e.rents[location.entityId] ?? 0,
+          duration,
+        ),
+      );
+      f.position =
+          _scheduledDestination(f, location, requireFree: true) ?? f.position;
       final happy = switch (activity) {
         ScheduledActivity.play => 2,
         ScheduledActivity.rest => restBenefit(location),
         _ => 0,
       };
-      f.happiness = (f.happiness + happy - (rent > limit * .75 ? 2 : 0)).clamp(
-        0,
-        100,
-      );
-      f.gainXp();
+      f.happiness =
+          (f.happiness +
+                  f.timedAmount('happiness', happy, duration) -
+                  f.timedAmount(
+                    'rentPenalty',
+                    rent > limit * .75 ? 2 : 0,
+                    duration,
+                  ))
+              .clamp(0, 100);
+      f.gainXp(f.timedAmount('experience', 10, duration));
     }
     e.settled.add(key);
-    if (phase == DayPhase.evening) {
+    if (night) {
       for (final f in friends.values.where((f) => f.collected)) {
         f.badNights = f.happiness < 20 ? f.badNights + 1 : 0;
         if (f.badNights >= 3) {
@@ -298,13 +319,10 @@ extension PaperWorld on RoomBuilderController {
           _income(home, dailyFriendIncome(f));
         }
       }
-      day++;
-      phase = DayPhase.morning;
       e.work = e.balance.personalWork;
       PaperCraftEngine(e, e.personal).completePersonalAssemblies();
-    } else {
-      phase = DayPhase.values[phase.index + 1];
     }
+    _advanceClock(duration);
     _chooseActivities();
     _undo.clear();
     _redo.clear();

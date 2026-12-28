@@ -10,7 +10,7 @@ enum CutEffectStyle {
   final String label;
 }
 
-/// Session-only presentation settings, independent of saves and undo history.
+/// Presentation settings committed by Devtools, independent of world undo.
 class CutEffectSettings extends ChangeNotifier {
   CutEffectStyle _style = CutEffectStyle.pop;
   final _durations = {for (final style in CutEffectStyle.values) style: 250};

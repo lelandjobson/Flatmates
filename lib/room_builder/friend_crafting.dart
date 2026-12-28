@@ -3,6 +3,7 @@ import '../pipeline/model.dart';
 import '../pipeline/engine.dart';
 import 'activities.dart' show DayPhase;
 
+/// Derived runtime effects, not a separately saved assignment choice.
 enum ScheduledActivity { play, work, rest }
 
 /// Indoor points use floor-local coordinates; outdoor points use world ground XY.
@@ -21,15 +22,12 @@ class ActivityLocation {
 }
 
 class FriendSlot {
-  FriendSlot(this.activity, {this.location});
-  ScheduledActivity activity;
+  FriendSlot({this.location});
   ActivityLocation? location;
   Map<String, dynamic> toJson() => {
-    'activity': activity.name,
     'location': location?.toJson(),
   };
   factory FriendSlot.fromJson(dynamic j) => FriendSlot(
-    ScheduledActivity.values.byName(j['activity']),
     location: j['location'] == null
         ? null
         : ActivityLocation.fromJson(j['location']),

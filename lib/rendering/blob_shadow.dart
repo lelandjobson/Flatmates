@@ -12,7 +12,7 @@ class BlobShadow {
   final double blur;
 }
 
-/// Session-only controls, independent of the directional light.
+/// Devtools controls, independent of the directional light.
 class BlobShadowSettings {
   const BlobShadowSettings({
     this.enabled = true,

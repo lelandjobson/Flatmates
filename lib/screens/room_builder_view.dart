@@ -1,3 +1,10 @@
+import '../ui/rotation_gizmo.dart';
+import '../room_builder/assignment_links.dart';
+import '../room_builder/assignment_links_overlay.dart';
+import '../room_builder/assignment_outline.dart';
+import '../ui/game/world_picker.dart';
+import '../ui/game/vertical_split_view.dart';
+import '../room_builder/friend_card.dart';
 import '../rendering/scene_loading_view.dart';
 import '../room_builder/blob_shadows.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
@@ -73,6 +80,9 @@ import '../room_builder/cut_animation.dart';
 import '../room_builder/cut_effect.dart';
 import '../room_builder/paper_atlas.dart';
 import '../room_builder/placement_overlay.dart';
+import '../room_builder/friend_navigation.dart' show friendWallClearance;
+import '../room_builder/dev_settings.dart';
+import '../room_builder/dev_settings_store.dart';
 import '../room_builder/graph_display.dart';
 import '../gameplay/operation_event.dart';
 import 'pipeline_node_editor.dart';
@@ -84,9 +94,9 @@ enum _RoomSidePage { store }
 
 // Edit remains an internal interaction mode; scissors live in the Build catalog.
 const _toolbarModes = [
+  _Mode.properties,
   _Mode.build,
   _Mode.inventory,
-  _Mode.properties,
   _Mode.statistics,
 ];
 
@@ -97,6 +107,7 @@ class RoomBuilderView extends StatefulWidget {
     super.key,
     this.controller,
     this.store,
+    this.devSettingsStore,
     this.animateFriends = true,
     this.demo,
   }) : assert(demo == null || (controller == null && store == null));
@@ -104,6 +115,7 @@ class RoomBuilderView extends StatefulWidget {
   final RoomDemo? demo;
   final RoomBuilderController? controller;
   final RoomBuilderStore? store;
+  final RoomDevSettingsStore? devSettingsStore;
   @override
   State<RoomBuilderView> createState() => _RoomBuilderViewState();
 }
@@ -111,6 +123,7 @@ class RoomBuilderView extends StatefulWidget {
 class _RoomBuilderViewState extends State<RoomBuilderView>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   late RoomBuilderController world;
+  RoomDevSettingsStore? _devSettingsStore;
   final friendSimulation = RoomFriendSimulation();
   final friendSound = FriendCollectionSound();
   final friendReveals = <String, AnimationController>{};
@@ -130,11 +143,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     _assignmentBaseFilters.clear();
   }
 
-  Timer? _assignmentTapWindow, _assignmentWorldTapWindow;
-  (AssignmentSlot, int)? _lastAssignmentTap;
-  Offset? _lastAssignmentWorldTap;
   void _assignmentAppearanceTick() {
-    if (!mounted || loading || !_assigningLocations) return;
+    if (!mounted || loading || (!_assigningLocations && _cardFriend == null)) {
+      return;
+    }
     _applyVisibility(scene.meshes);
     _applyAssignmentAppearance(scene.meshes);
     scene.markMeshesChanged(scene.meshes.toSet());
@@ -142,7 +154,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _applyAssignmentAppearance(Iterable<Mesh> meshes) {
-    if (!_assigningLocations) return;
+    if (!_assigningLocations && _cardFriend == null) return;
     for (final mesh in meshes) {
       final owner = meshOwner(mesh), entity = world.entities[owner];
       final floorOrContents =
@@ -150,12 +162,20 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           (!entity.item.isRoom ||
               mesh.id.split('/').elementAtOrNull(1) == 'floor');
       final color = floorOrContents ? _assignmentAppearance.color(owner) : null;
+      if (!_assigningLocations) {
+        // Preserve architecture/material opacity and only tint assigned contents.
+        if (color != null) {
+          mesh.selectionGlow = .6 * color.a;
+          mesh.selectionColor = color.withValues(alpha: 1);
+        }
+        continue;
+      }
       _assignmentBaseFilters.putIfAbsent(mesh, () => mesh.appearanceFilter);
       final strength = color?.a ?? 0;
       mesh.appearanceFilter = strength >= .999
           ? _assignmentBaseFilters[mesh]
-          : ColorFilter.matrix(statisticsTint(1 - strength));
-      mesh.selectionGlow = color == null ? .95 : .82;
+          : ColorFilter.matrix(statisticsTint(.18 * (1 - strength)));
+      mesh.selectionGlow = color == null ? 0 : .6 * color.a;
       mesh.selectionColor = color == null
           ? statisticsBackground
           : Color.lerp(
@@ -170,11 +190,24 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   String? _assignmentMapFriend;
   FriendAssignmentMap _mapForAssignments(RoomFriend friend) {
     if (_assignmentMap == null || _assignmentMapFriend != friend.id) {
-      _assignmentMap = FriendAssignmentMap.build(world, friend);
+      _assignmentMap = FriendAssignmentMap.build(
+        world,
+        friend,
+        overrides: _assignmentOverrides,
+      );
       _assignmentMapFriend = friend.id;
     }
     return _assignmentMap!;
   }
+
+  // Picker taps update only this preview; accept makes one world/history change.
+  ActivityLocation? _assignmentDraft;
+  Map<AssignmentSlot, ActivityLocation> get _assignmentOverrides =>
+      _assigningLocations && _assignmentDraft != null
+      ? {_assignmentSlot: _assignmentDraft!}
+      : const {};
+  ActivityLocation? get _assignmentChoice =>
+      _assigningLocations ? (_assignmentDraft ?? _assignmentAtReticle()) : null;
 
   bool get _assigningLocations => residencyPick != null || schedulePick != null;
   RoomFriend? get _assignmentFriend =>
@@ -218,6 +251,50 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   final _worldSurfaceKey = GlobalKey();
   final _selectionActionsKey = GlobalKey();
   final _topControlsKey = GlobalKey();
+
+  String? _friendCardId;
+  String? _assignmentReturnFriend;
+  ({_Mode? mode, RoomTarget? target, Vector3 at, double distance})?
+  _pickerReturnWorld;
+  ({Vector3 at, double distance})? _beforeFriendCard;
+  RoomFriend? get _cardFriend => world.friends[_friendCardId];
+
+  void _openFriendCard(RoomFriend friend) {
+    if (!friend.collected || !mounted) return;
+    _resetSelectTap();
+    _cancelMove();
+    if (globalFocus) _leaveFocus();
+    _beforeFriendCard ??= (
+      at: camera.target.clone(),
+      distance: navigation.distance,
+    );
+    _setMode(_Mode.properties);
+    setState(() {
+      _friendCardId = friend.id;
+      residencyPick = null;
+      schedulePick = null;
+    });
+    selection.cancel();
+    selection.select((kind: SelectionKind.friend, id: friend.id));
+    _syncTracking();
+    navigation.animateDistance(1.25);
+    _refresh();
+  }
+
+  void _closeFriendCard({bool restoreCamera = true}) {
+    if (_friendCardId == null) return;
+    setState(() => _friendCardId = null);
+    selection.select(null);
+    if (restoreCamera) {
+      final pose = _beforeFriendCard;
+      _beforeFriendCard = null;
+      if (pose != null) {
+        navigation.animateLookAt(pose.at, preserveHeight: true);
+        navigation.animateDistance(pose.distance);
+      }
+    }
+    _refresh();
+  }
 
   void _syncTracking() {
     final target =
@@ -274,7 +351,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         ? selection.hovered
         : null;
     scene.markMeshesChanged(selectionGlow.apply(world, scene.meshes));
-    if (_assigningLocations) {
+    if (_assigningLocations || _cardFriend != null) {
       _applyAssignmentAppearance(scene.meshes);
       scene.markMeshesChanged(scene.meshes.toSet());
     }
@@ -292,7 +369,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         ? selection.hovered
         : null;
     scene.markMeshesChanged(selectionGlow.apply(world, scene.meshes));
-    if (_assigningLocations) {
+    if (_assigningLocations || _cardFriend != null) {
       _applyAssignmentAppearance(scene.meshes);
       scene.markMeshesChanged(scene.meshes.toSet());
     }
@@ -597,7 +674,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     if (_friendPlanning) {
       if (mesh.id.startsWith('@friend/$_isolatedFriendId/')) return true;
       final owner = meshOwner(mesh);
-      for (final phase in DayPhase.values) {
+      for (final phase in _isolatedFriend!.daytimeSlots) {
         final location = world.scheduledLocation(_isolatedFriend!, phase);
         if (location?.entityId == owner) return true;
         final room = world.roomGraph.rooms[world.locationRoom(location)];
@@ -790,6 +867,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _visitFriend(RoomFriend friend) {
+    if (friend.collected) {
+      _openFriendCard(friend);
+      return;
+    }
     _setMode(_Mode.properties);
     if (friend.collected && friend.homeVolume == null) {
       selection.assign((kind: SelectionKind.friend, id: friend.id));
@@ -873,6 +954,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   final placementTurns = <RoomItem, int>{};
   _Mode? mode = _Mode.build;
   RoomEditTool tool = RoomEditTool.scissors;
+  double? _moveRotation, _placementRotation;
+  bool get _rotating => _moveRotation != null || _placementRotation != null;
   RoomTarget? _moving;
   Set<String> _movingIds = {};
   Vector3? _moveOrigin, _moveGrabOffset, _moveDelta;
@@ -923,7 +1006,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         widget.controller ??
         widget.demo?.createWorld() ??
         RoomBuilderController();
-    if (world.paper != null) selected = RoomItem.floor;
+    if (world.paper != null && world.entities.isNotEmpty) {
+      selected = RoomItem.floor;
+    }
     if (widget.demo?.properties == true) _modeForDemo();
     camera = Camera(
       name: 'Room builder',
@@ -983,14 +1068,38 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         }
         world.dispose();
         world = loaded;
-        if (world.paper != null) selected = RoomItem.floor;
+        selected = world.paper != null && world.entities.isNotEmpty
+            ? RoomItem.floor
+            : RoomItem.square;
       } else {
         store = widget.store;
+      }
+      if (widget.devSettingsStore != null || widget.controller == null) {
+        try {
+          _devSettingsStore =
+              widget.devSettingsStore ?? await RoomDevSettingsStore.open();
+          final settings = await _devSettingsStore!.load();
+          if (!mounted) return;
+          if (settings != null) {
+            RoomDevSettings.apply(settings, world, renderer);
+          }
+        } catch (_) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              _showActionAlert(
+                'Could not load Devtools settings. Save settings to replace them.',
+              );
+            }
+          });
+        }
       }
       world.addListener(_worldChanged);
       world.uiTheme.addListener(_uiThemeChanged);
       world.roomSnapTolerance.addListener(_previewSettingsChanged);
       world.showGraph.addListener(_previewSettingsChanged);
+      world.showAssignmentIcons.addListener(_previewSettingsChanged);
+      world.assignmentIconSize.addListener(_previewSettingsChanged);
+      world.wallAlignment.addListener(_wallAlignmentChanged);
       world.fadeNearbyObjects.addListener(_previewSettingsChanged);
       world.focusBackgroundOpacity.addListener(_previewSettingsChanged);
       world.focusBackgroundSaturation.addListener(_previewSettingsChanged);
@@ -1013,7 +1122,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   void _uiThemeChanged() {
     if (!mounted) return;
     scene.markMeshesChanged(selectionGlow.apply(world, scene.meshes));
-    if (_assigningLocations) {
+    if (_assigningLocations || _cardFriend != null) {
       _applyAssignmentAppearance(scene.meshes);
       scene.markMeshesChanged(scene.meshes.toSet());
     }
@@ -1055,6 +1164,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   void dispose() {
     _resetSelectTap();
     _friendPickup.dispose();
+    _actionAlertAnimation.dispose();
+    _actionAlertTimer?.cancel();
     _inventoryPop.dispose();
     _inventoryHologram.dispose();
     _paperEntrance.dispose();
@@ -1066,8 +1177,6 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     visibilityTicker.dispose();
     gridTicker.dispose();
     _assignmentAppearance.dispose();
-    _assignmentTapWindow?.cancel();
-    _assignmentWorldTapWindow?.cancel();
     gridDots.dispose();
     selection.removeListener(_selectionChanged);
     friendSimulation.dispose();
@@ -1091,6 +1200,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     previewFade.dispose();
     world.roomSnapTolerance.removeListener(_previewSettingsChanged);
     world.showGraph.removeListener(_previewSettingsChanged);
+    world.showAssignmentIcons.removeListener(_previewSettingsChanged);
+    world.assignmentIconSize.removeListener(_previewSettingsChanged);
+    world.wallAlignment.removeListener(_wallAlignmentChanged);
     world.fadeNearbyObjects.removeListener(_previewSettingsChanged);
     world.focusBackgroundOpacity.removeListener(_previewSettingsChanged);
     world.focusBackgroundSaturation.removeListener(_previewSettingsChanged);
@@ -1127,7 +1239,59 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     );
   }
 
+  String? _actionAlert;
+  Timer? _actionAlertTimer;
+  late final _actionAlertAnimation = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  void _showActionAlert(String message) {
+    if (!mounted) return;
+    _actionAlertTimer?.cancel();
+    setState(() => _actionAlert = message);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _actionAlertAnimation.value = 1;
+    } else {
+      _actionAlertAnimation.forward(from: 0);
+    }
+    _actionAlertTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _actionAlert = null);
+    });
+  }
+
+  Widget _actionAlertText() => IgnorePointer(
+    child: Semantics(
+      liveRegion: true,
+      child: AnimatedBuilder(
+        animation: _actionAlertAnimation,
+        builder: (context, child) {
+          final t = _actionAlertAnimation.value;
+          final reduced = MediaQuery.disableAnimationsOf(context);
+          final opacity = reduced
+              ? 1.0
+              : .6 + .4 * math.cos(t * math.pi * 2).abs();
+          return Opacity(opacity: opacity.clamp(0, 1), child: child);
+        },
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            _actionAlert!,
+            key: const Key('room-action-alert'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Color(0xffff6862),
+              fontWeight: FontWeight.w600,
+              shadows: floatingGameShadows,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
   void _operationEvent(OperationEvent event) {
+    if (event.reason.isNotEmpty && mounted) _showActionAlert(event.reason);
     if (event.opcode == OperationOpcode.friendCollected) {
       // Collection is emitted inside reconciliation; wait for its final home
       // and position and for _worldChanged to sync the actor before revealing.
@@ -1165,6 +1329,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   void _revealFriend(String id) {
     unawaited(friendSound.play());
     HapticFeedback.lightImpact();
+    final friend = world.friends[id];
+    if (friend != null) _openFriendCard(friend);
     if (MediaQuery.disableAnimationsOf(context)) return;
     friendReveals.remove(id)?.dispose();
     final animation = AnimationController(
@@ -1179,6 +1345,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       final changed = friendSimulation.reveal(world, id, animation.value);
       if (_isolatingArchitecture) _applyIsolation(scene.meshes);
       scene.markMeshesChanged(changed);
+      _followSelected();
     }
 
     animation.addListener(update);
@@ -1205,10 +1372,24 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       residencyPick = null;
       schedulePick = null;
     }
+    if (schedulePick case final pick?) {
+      final friend = world.friends[pick.friend]!;
+      if (!friend.daytimeSlots.contains(pick.phase)) {
+        schedulePick = (friend: friend.id, phase: friend.daytimeSlots.last);
+      }
+    }
+    if (_isolatedFriend case final friend?) {
+      if (_planPhase != null && !friend.daytimeSlots.contains(_planPhase)) {
+        _planPhase = friend.daytimeSlots.last;
+      }
+    }
     for (final id in friendReveals.keys.toList()) {
       if (world.friends[id]?.collected != true) {
         friendReveals.remove(id)?.dispose();
       }
+    }
+    if (_friendCardId != null && _cardFriend?.collected != true) {
+      _closeFriendCard();
     }
     selection.reconcile(world);
     for (final id in creationAnimations.keys.toList()) {
@@ -1253,6 +1434,26 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     setState(() {});
   }
 
+  Future<void> _saveDevSettings() async {
+    final snapshot = RoomDevSettings.capture(world, renderer);
+    _devSettingsStore ??=
+        widget.devSettingsStore ?? await RoomDevSettingsStore.open();
+    await _devSettingsStore!.save(snapshot);
+  }
+
+  void _wallAlignmentChanged() {
+    if (!mounted) return;
+    if (_moving != null) {
+      _updateMove(
+        _moveWithCamera
+            ? viewport.center(Offset.zero)
+            : operationAt ?? viewport.center(Offset.zero),
+      );
+    } else {
+      _previewSettingsChanged();
+    }
+  }
+
   void _cameraChanged() {
     if (mounted && !overlay) {
       if (_moving != null && _moveWithCamera) {
@@ -1291,9 +1492,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   ({RoomSurface surface, Offset point})? _surfaceHit(
     Offset at, {
     bool architectureOnly = false,
+    Set<String> ignoredOwners = const {},
   }) {
     final hits = <({RoomSurface surface, Offset point, double distance})>[];
     for (final s in world.surfaces) {
+      if (ignoredOwners.contains(s.owner)) continue;
       if (architectureOnly &&
           (!world.entities[s.owner]!.item.isWallStructure ||
               (!s.wall && s.key != 'floor'))) {
@@ -1324,7 +1527,13 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   ({RoomSurface surface, Offset point})? _placementHit(Offset at) {
-    final direct = _surfaceHit(at);
+    var direct = _surfaceHit(at);
+    if (!selected.isOpening &&
+        (_placementRotation != null || !world.wallAlignment.value) &&
+        direct?.surface.wall == true) {
+      direct = null;
+    }
+    if (direct?.surface.wall == true) return direct;
     var result = direct;
     var distance = direct == null
         ? double.infinity
@@ -1364,8 +1573,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     _restoreTrashMaterials();
     _assignmentAppearance.update(
       world,
-      _assignmentFriend,
+      _assignmentFriend ?? _cardFriend,
       _assigningLocations ? _assignmentSlot : null,
+      overrides: _assignmentOverrides,
       reducedMotion: MediaQuery.disableAnimationsOf(context),
     );
     var bounds = world.bounds;
@@ -1490,7 +1700,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                   strokeEdges: true,
                 ),
                 scale: Vector3.all(scale),
-                position: pivot * (1 - scale),
+                position: source.position + pivot * (1 - scale),
                 gpuUnlit: true,
                 castsShadow: false,
               ),
@@ -1528,6 +1738,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       world,
       friendSimulation,
       renderer.blobShadows,
+      dragAngle: _moveRotationDelta,
+      dragPivot: _moveOrigin == null
+          ? Offset.zero
+          : Offset(_moveOrigin!.x, -_moveOrigin!.z),
       dragOffsets: {
         if (delta != null) ...{
           for (final id in _movingIds) id: Offset(delta.x, -delta.z),
@@ -1619,6 +1833,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     _closeDevTools();
     _leaveFocus();
     world.clear();
+    selected = RoomItem.square;
+    _setMode(_Mode.build);
     navigation.restorePose(
       lookAt: Vector3(world.roomSide / 2, 0, -world.roomSide / 2),
       distance: 4.8,
@@ -1667,6 +1883,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           child: RoomBuilderDevTools(
             world: world,
             renderer: renderer,
+            onSaveSettings: _saveDevSettings,
             onClose: _closeDevTools,
             onClear: _clearWorld,
             craftSettings: world.paper == null
@@ -1959,6 +2176,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   // These bounds constrain world-attached UI only; the camera always uses the
   // entire viewport. Compact layouts fall back to inventory badges.
   Rect get _floatingBounds {
+    if (_friendCardId != null || _assigningLocations) {
+      return (Offset.zero & viewport).deflate(12);
+    }
     final safe = MediaQuery.paddingOf(context);
     final hud = _topControlsKey.currentContext?.findRenderObject();
     final top =
@@ -2051,7 +2271,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             hit?.point ??
                 (ground == null ? Offset.zero : Offset(ground.x, -ground.z)),
             support: hit?.surface,
-            quarterTurns: placementTurns[selected] ?? 0,
+            quarterTurns: _placementRotation == null
+                ? placementTurns[selected] ?? 0
+                : 0,
+            alignment: _placementRotation ?? 0,
           );
   }
 
@@ -2112,6 +2335,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _clearInventoryPlacement({bool refresh = true}) {
     if (!mounted) return;
+    _placementRotation = null;
     _inventoryDrag = null;
     _inventoryDragAt = null;
     _inventoryHologram.value = false;
@@ -2133,9 +2357,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       operationAt = at;
       final issue = world.place(proposal);
       if (issue != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(issue)));
+        _showActionAlert(issue);
       }
     }
     _clearInventoryPlacement();
@@ -2154,7 +2376,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     residencyPick = null;
     world.placementItem = null;
     world.placementInventory = 'personal';
-    if (saved.paper != null) selected = RoomItem.floor;
+    selected = saved.paper != null && saved.entities.isNotEmpty
+        ? RoomItem.floor
+        : RoomItem.square;
     _hoverAt = null;
     panShake.reset();
     _shakeTarget = null;
@@ -2234,7 +2458,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     }
     switch (action) {
       case PlacementAction.rotate:
-        placementTurns[selected] = ((placementTurns[selected] ?? 0) + 1) % 4;
+        final entity = preview?.entity;
+        _placementRotation = entity == null
+            ? 0
+            : entity.quarterTurns * math.pi / 2 + entity.alignment;
     }
     HapticFeedback.selectionClick();
     _refresh();
@@ -2266,6 +2493,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _select(RoomItem item) {
+    _placementRotation = null;
     setState(() => selected = item);
     if (mode == _Mode.edit) _setMode(_Mode.build);
     _refresh();
@@ -2282,11 +2510,13 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       final target =
           _moveActionTarget ?? selection.selected ?? selection.hovered;
       if (mode != _Mode.properties ||
+          _friendCardId != null ||
           globalFocus ||
           target == null ||
           selection.assigning != null ||
           schedulePick != null ||
           residencyPick != null ||
+          _moveRotation != null ||
           (_moving != null && _moveActionTarget == null) ||
           overlay ||
           loading) {
@@ -2310,13 +2540,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       final canMove = entity != null ? world.canPickUp(entity.id) : true;
       return RoomSelectionActions(
         key: ValueKey(target),
-        showActions:
-            friend == null ||
-            selection.selected == target ||
-            _moveActionTarget == target,
         thought: friend == null
             ? null
             : RoomFriendThought(
+                caretAlignment: Alignment.bottomLeft,
                 friend: friend,
                 feeling:
                     friendSimulation.actors[friend.id]?.thought.feeling?.icon ??
@@ -2362,17 +2589,53 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         (selection.selected != target && selection.hovered != target)) {
       return;
     }
-    selection.select(target);
-    final issue = world.rotateFurniture(target.id);
-    if (issue == null) {
-      HapticFeedback.selectionClick();
-    } else {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(issue)));
+    final entity = world.entities[target.id];
+    if (entity == null || !world.canPickUp(target.id)) return;
+    if (world.productionBusy) {
+      _showActionAlert('Wait for crafting to finish');
+      return;
     }
-    setState(() {});
+    _moveRotation = entity.quarterTurns * math.pi / 2 + entity.alignment;
+    _moveActionTarget = target;
+    _pickupMove(
+      target,
+      viewport.center(Offset.zero),
+      centered: true,
+      carry: true,
+    );
   }
+
+  Widget _rotationGizmo() => RotationGizmo(
+    key: const Key('room-rotation-gizmo'),
+    center: viewport.center(Offset.zero),
+    rotationDeg: (_moveRotation ?? _placementRotation!) * 180 / math.pi,
+    objectName: _moving == null
+        ? selected.label
+        : world.entities[_moving!.id]!.item.label,
+    screenRefAngle: 0,
+    rotationSign: 1,
+    ringRadius: math.min(76, viewport.shortestSide * .18),
+    snapDegrees: 0,
+    onRotationChanged: (degrees) {
+      if (_moving != null) {
+        _moveRotation = degrees * math.pi / 180;
+        _updateMove(viewport.center(Offset.zero));
+      } else {
+        _placementRotation = degrees * math.pi / 180;
+        _refresh();
+        setState(() {});
+      }
+    },
+    onDismiss: () {
+      if (_moving != null) {
+        _cancelMove(restoreSelection: true);
+      } else {
+        _placementRotation = null;
+        _refresh();
+        setState(() {});
+      }
+    },
+  );
 
   void _deleteSelection(RoomTarget target) {
     if (overlay ||
@@ -2385,9 +2648,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       selection.select(null);
       HapticFeedback.lightImpact();
     } else {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(issue)));
+      _showActionAlert(issue);
     }
     setState(() {});
   }
@@ -2485,7 +2746,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         : world.entities[target.id]!.frame;
     final hit = _onPlane(at, plane);
     _moveGrabOffset =
-        (centered && target.kind == SelectionKind.friend) || hit == null
+        (centered &&
+                (target.kind == SelectionKind.friend ||
+                    _moveRotation != null)) ||
+            hit == null
         ? Vector3.zero()
         : _moveOrigin! - hit;
     if (centered &&
@@ -2538,6 +2802,33 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         ? null
         : groundHit - Vector3(0, aimHeight, 0);
     if (point == null && ground != null) point = ground + grabOffset;
+    final wallHit = world.wallAlignment.value && _moveRotation == null
+        ? _surfaceHit(at, ignoredOwners: _movingIds)
+        : null;
+    final wall = wallHit?.surface.wall == true ? wallHit : null;
+    RoomPlacement? wallPlacement;
+    if (wall != null) {
+      if (target.kind == SelectionKind.friend) {
+        final anchor = world.wallFloorTarget(
+          wall.surface,
+          wall.point.dx,
+          camera.position,
+          halfAlong: friendWallClearance,
+          halfDepth: friendWallClearance,
+        );
+        support = anchor?.floor;
+        point = anchor?.floor.frame.point(anchor.point);
+      } else {
+        wallPlacement = world.previewMoveAgainstWall(
+          target.id,
+          wall.surface,
+          wall.point.dx,
+          camera.position,
+        );
+        final entity = wallPlacement.entity;
+        point = entity?.frame.point(entity.object.region.bounds.center);
+      }
+    }
     if (point == null) {
       _moveValid = false;
       _movePlacement = const RoomPlacement(null, 'Choose a supporting surface');
@@ -2573,12 +2864,16 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       );
       _moveDelta = Vector3(point.x, 0, point.z) - _moveOrigin!;
     } else {
-      _movePlacement = world.previewMove(
-        target.id,
-        support?.frame.local(point) ?? Offset(point.x, -point.z),
-        support: support,
-        snap: false,
-      );
+      _movePlacement =
+          wallPlacement ??
+          world.previewMove(
+            target.id,
+            support?.frame.local(point) ?? Offset(point.x, -point.z),
+            support: support,
+            snap: false,
+            quarterTurns: _moveRotation == null ? null : 0,
+            alignment: _moveRotation,
+          );
       _moveValid = _movePlacement!.valid;
       final e = _movePlacement!.entity;
       _moveDelta = e == null
@@ -2587,6 +2882,17 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     }
     _refresh();
     setState(() {});
+  }
+
+  double get _moveRotationDelta {
+    final original = world.entities[_moving?.id];
+    final placed = _movePlacement?.entity;
+    return placed == null || original == null
+        ? 0
+        : placed.quarterTurns * math.pi / 2 +
+              placed.alignment -
+              original.quarterTurns * math.pi / 2 -
+              original.alignment;
   }
 
   Iterable<Mesh> _moveMeshes() sync* {
@@ -2606,13 +2912,19 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     final visualDelta = target.kind == SelectionKind.friend
         ? (delta + Vector3(0, .16, 0)) * lift
         : delta;
+    final angle = _moveRotationDelta;
+    final turn = Matrix3.rotationY(angle);
     for (final source in sources) {
       yield Mesh(
         id: '@move/${source.id}',
         name: source.name,
         geometry: source.geometry,
-        position: source.position + visualDelta,
-        rotation: source.rotation.clone(),
+        position: angle == 0
+            ? source.position + visualDelta
+            : turn * (source.position - _moveOrigin!) +
+                  _moveOrigin! +
+                  visualDelta,
+        rotation: source.rotation + Vector3(0, angle, 0),
         scale: source.scale.clone(),
         material: MaterialModel(
           color: _moveValid ? source.material.color : const Color(0xffed8277),
@@ -2621,8 +2933,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           strokeEdges: false,
         ),
         gpuUnlit: source.gpuUnlit,
-        textureUp: source.textureUp,
+        textureUp: source.textureUp == null ? null : turn * source.textureUp!,
         shadeEdges: source.shadeEdges,
+        creaseEdges: source.creaseEdges,
+        edgeCategory: source.edgeCategory,
         planarTexture: source.planarTexture,
         castsShadow: false,
       );
@@ -2636,6 +2950,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   void _dropMove() {
     final target = _moving, placement = _movePlacement, point = _friendDrop;
     final fromSelection = target != null && _moveActionTarget == target;
+    if (_moveRotation != null && placement?.valid != true) {
+      _showActionAlert(placement?.issue ?? 'Choose a supporting surface');
+      return;
+    }
     _cancelMove(refresh: false);
     if (target == null) return;
     final issue = target.kind == SelectionKind.friend
@@ -2648,6 +2966,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                 const RoomPlacement(null, 'Choose a supporting surface'),
           );
     if (issue == null) HapticFeedback.lightImpact();
+    if (issue != null) _showActionAlert(issue);
     if (fromSelection && mode == _Mode.properties) selection.select(target);
     _refresh();
     setState(() {});
@@ -2658,6 +2977,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     final actionTarget = _moveActionTarget;
     _moveActionTarget = null;
     _moveActionBounds = null;
+    _moveRotation = null;
+    _placementRotation = null;
     _moveWithCamera = false;
     _moveAimHeight = 0;
     if (_moving == null) {
@@ -2679,6 +3000,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     }
   }
 
+  ActivityLocation? _pickerAcceptChoice;
   Timer? _selectTapWindow;
   Offset? _lastSelectTap;
   bool get _immediateSelectTap =>
@@ -2694,36 +3016,13 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     _selectTapWindow?.cancel();
     _selectTapWindow = null;
     _lastSelectTap = null;
+    _pickerAcceptChoice = null;
   }
 
   void _worldTap(Offset at) {
+    if (_friendCardId != null) return;
     if (_assigningLocations) {
-      _assignmentTapWindow?.cancel();
-      final repeated =
-          (_assignmentWorldTapWindow?.isActive ?? false) &&
-          _lastAssignmentWorldTap != null &&
-          (at - _lastAssignmentWorldTap!).distance <= kDoubleTapSlop;
-      _assignmentWorldTapWindow?.cancel();
-      if (repeated) {
-        final saved = explicitAssignment(
-          world,
-          _assignmentFriend!,
-          _assignmentSlot,
-        );
-        final candidate = _assignmentAtReticle();
-        final area = assignmentAreaKey(world, saved);
-        if (area != null && area == assignmentAreaKey(world, candidate)) {
-          _removeAssignment(_assignmentSlot);
-        }
-        _lastAssignmentWorldTap = null;
-      } else {
-        _commitAssignment();
-        _lastAssignmentWorldTap = at;
-        _assignmentWorldTapWindow = Timer(
-          kDoubleTapTimeout,
-          () => _lastAssignmentWorldTap = null,
-        );
-      }
+      _pickAssignmentTap(at);
       return;
     }
     if (!_immediateSelectTap) {
@@ -2749,6 +3048,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         friendSimulation,
         acceptsMesh: _acceptsMesh,
       );
+      if (target?.kind == SelectionKind.friend &&
+          world.friends[target!.id]?.collected == true) {
+        _openFriendCard(world.friends[target.id]!);
+        return;
+      }
       if (target == null) _tap(at);
       _lastSelectTap = at;
       _selectTapWindow = Timer(kDoubleTapTimeout, () {
@@ -2776,9 +3080,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         if (issue == null) {
           HapticFeedback.lightImpact();
         } else {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(issue)));
+          _showActionAlert(issue);
         }
       }
       return;
@@ -2821,11 +3123,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           acceptsMesh: _acceptsMesh,
         );
         if (picked != null) {
-          selection.select(
-            picked.kind == SelectionKind.friend && selection.selected == picked
-                ? null
-                : picked,
-          );
+          if (picked.kind == SelectionKind.friend &&
+              world.friends[picked.id]?.collected == true) {
+            _openFriendCard(world.friends[picked.id]!);
+          } else {
+            selection.select(picked);
+          }
           HapticFeedback.selectionClick();
           return;
         }
@@ -3097,6 +3400,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _update(ScaleUpdateDetails d) {
+    if (_friendCardId != null) {
+      // Pan cannot detach the selected friend; pinch only changes magnification.
+      if (d.pointerCount > 1) navigation.zoomByScale(d.scale / lastScale);
+      lastScale = d.scale;
+      return;
+    }
     if (exitedFocusGesture) return;
     if (d.pointerCount > 1) {
       if (_moveGesture) {
@@ -3178,7 +3487,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _scroll(PointerSignalEvent e) {
     if (e is! PointerScrollEvent) return;
-    if (!globalFocus && e.scrollDelta.dy > 0) _restoreAtZoomLimit();
+    if (_friendCardId == null && !globalFocus && e.scrollDelta.dy > 0) {
+      _restoreAtZoomLimit();
+    }
     navigation.zoomByScroll(e.scrollDelta.dy);
   }
 
@@ -3197,11 +3508,48 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   void _pickResidency(RoomFriend friend) =>
       _openAssignments(friend, AssignmentSlot.residency);
 
+  void _pickAssignmentTap(Offset at) {
+    final doubleTap =
+        (_selectTapWindow?.isActive ?? false) &&
+        _lastSelectTap != null &&
+        (at - _lastSelectTap!).distance <= kDoubleTapSlop;
+    final accept = _pickerAcceptChoice;
+    _resetSelectTap();
+    if (doubleTap) {
+      // Accept the choice from before the first tap, even if that tap previewed
+      // a different location. A double tap remains accept-and-dismiss.
+      if (accept != null) _commitAssignment(choice: accept);
+      return;
+    }
+    _pickerAcceptChoice = _assignmentChoice;
+    _lastSelectTap = at;
+    _selectTapWindow = Timer(kDoubleTapTimeout, _resetSelectTap);
+    _previewAssignment();
+  }
+
+  void _previewAssignment() {
+    final location = _assignmentAtReticle();
+    if (!_assignmentValid(location)) return;
+    setState(() {
+      _assignmentDraft = location;
+      _assignmentMap = null;
+    });
+    _refresh();
+    HapticFeedback.selectionClick();
+  }
+
   void _openAssignments(RoomFriend friend, AssignmentSlot slot) {
     if (!friend.collected || overlay || loading) return;
-    _assignmentTapWindow?.cancel();
-    _assignmentWorldTapWindow?.cancel();
-    _lastAssignmentTap = null;
+    _pickerReturnWorld = _friendCardId == null
+        ? (
+            mode: mode,
+            target: selection.selected,
+            at: camera.target.clone(),
+            distance: navigation.distance,
+          )
+        : null;
+    _assignmentReturnFriend = _friendCardId;
+    _closeFriendCard(restoreCamera: false);
     _alertsMenu.close();
     _cancelMove();
     if (globalFocus || _isolatedFriendId != null) _leaveFocus();
@@ -3211,6 +3559,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     selection.select(null);
     navigation.pauseForHandoff();
     _chooseAssignment(friend.id, slot);
+    if (_beforeFriendCard case final pose?) {
+      navigation.animateDistance(pose.distance);
+    }
     if (explicitAssignment(world, friend, slot) == null) {
       navigation.animateLookAt(
         Vector3(friend.position.dx, 0, -friend.position.dy),
@@ -3220,8 +3571,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _chooseAssignment(String friend, AssignmentSlot slot) {
-    _assignmentWorldTapWindow?.cancel();
     setState(() {
+      _assignmentDraft = null;
+      _assignmentMap = null;
       residencyPick = slot == AssignmentSlot.residency ? friend : null;
       schedulePick = slot.phase == null
           ? null
@@ -3237,26 +3589,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     }
   }
 
-  void _tapAssignment(AssignmentSlot slot, int index) {
-    final repeated =
-        _lastAssignmentTap == (slot, index) &&
-        (_assignmentTapWindow?.isActive ?? false);
-    _assignmentTapWindow?.cancel();
-    if (repeated) {
-      _lastAssignmentTap = null;
-      _removeAssignment(slot);
-      return;
-    }
-    _lastAssignmentTap = (slot, index);
-    _assignmentTapWindow = Timer(
-      kDoubleTapTimeout,
-      () => _lastAssignmentTap = null,
-    );
-    _chooseAssignment(_assignmentFriend!.id, slot);
-  }
-
   void _removeAssignment(AssignmentSlot slot) {
-    final friend = _assignmentFriend;
+    final friend = _assignmentFriend ?? _cardFriend;
     if (friend == null || explicitAssignment(world, friend, slot) == null) {
       return;
     }
@@ -3264,26 +3598,33 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         ? world.clearResidency(friend.id)
         : world.setActivityLocation(friend.id, slot.phase!, null);
     if (issue != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(issue)));
+      _showActionAlert(issue);
     } else {
       HapticFeedback.selectionClick();
     }
   }
 
   void _closeAssignments() {
+    _resetSelectTap();
     final id = _assignmentFriend?.id;
-    _assignmentTapWindow?.cancel();
-    _assignmentWorldTapWindow?.cancel();
-    _lastAssignmentTap = null;
     setState(() {
+      _assignmentDraft = null;
+      _assignmentMap = null;
       residencyPick = null;
       schedulePick = null;
     });
-    if (id != null && world.friends[id]?.collected == true) {
-      selection.select((kind: SelectionKind.friend, id: id));
+    if (id != null &&
+        world.friends[id]?.collected == true &&
+        _assignmentReturnFriend == id) {
+      _openFriendCard(world.friends[id]!);
+    } else if (_pickerReturnWorld case final previous?) {
+      _setMode(previous.mode);
+      selection.select(previous.target);
+      navigation.animateLookAt(previous.at, preserveHeight: true);
+      navigation.animateDistance(previous.distance);
     }
+    _pickerReturnWorld = null;
+    _assignmentReturnFriend = null;
     _refresh();
   }
 
@@ -3321,7 +3662,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   bool _assignmentValid(ActivityLocation? location) {
-    if (location == null) return false;
+    if (location == null || world.activityLocationPoint(location) == null) {
+      return false;
+    }
     if (_assignmentSlot != AssignmentSlot.residency) return true;
     if (location.isGround) return false;
     final entity = world.entities[location.entityId];
@@ -3335,10 +3678,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         );
   }
 
-  void _commitAssignment() {
+  void _commitAssignment({ActivityLocation? choice}) {
     final friend = _assignmentFriend;
     if (friend == null) return;
-    final location = _assignmentAtReticle();
+    final location = choice ?? _assignmentChoice;
+    if (!_assignmentValid(location)) return;
     String? issue;
     if (_assignmentSlot == AssignmentSlot.residency) {
       final entity = world.entities[location?.entityId];
@@ -3357,6 +3701,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
               floorLocation.entityId,
               Offset(point.x, -point.z),
               bedId: bed?.id,
+              floorOnly: bed == null,
             );
     } else {
       issue = location == null
@@ -3368,17 +3713,14 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             );
     }
     if (issue != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(issue)));
+      _showActionAlert(issue);
     } else {
       HapticFeedback.selectionClick();
-      _refresh();
-      setState(() {});
+      _closeAssignments();
     }
   }
 
-  void _setResidencyAt(Offset at) => _commitAssignment();
+  void _setResidencyAt(Offset at) => _previewAssignment();
 
   void _selectPlanPhase(DayPhase phase) {
     final friend = _isolatedFriend;
@@ -3394,11 +3736,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   void _pickActivityLocation(RoomFriend friend, DayPhase phase) =>
       _openAssignments(friend, AssignmentSlot.forPhase(phase));
   void _finishActivityLocation() => _closeAssignments();
-  void _setActivityLocationAt(Offset at) => _commitAssignment();
+  void _setActivityLocationAt(Offset at) => _previewAssignment();
 
   Widget _friendPlanTools() {
     final friend = _isolatedFriend!;
-    final phase = _planPhase ?? world.phase;
+    final phase = _planPhase ?? world.activeDaytimeSlot(friend);
     final cards = FriendScheduleCards(
       world: world,
       friend: friend,
@@ -3426,7 +3768,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           _refresh();
           navigation.animateLookAt(mesh.position, preserveHeight: true);
         }, key: const Key('isolation-cut')),
-        if (friend.schedule[phase]!.activity == ScheduledActivity.work)
+        if (world.scheduledActivity(friend, phase) == ScheduledActivity.work)
           IconButton(
             key: ValueKey('pipeline-${phase.name}'),
             tooltip: 'Work area',
@@ -3618,9 +3960,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                     });
                   } catch (error) {
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Could not save day: $error')),
-                      );
+                      _showActionAlert('Could not save day: $error');
                     }
                   }
                 },
@@ -3775,14 +4115,16 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             behavior: HitTestBehavior.opaque,
             onTapUp: (d) => _worldTap(d.localPosition),
             // Build taps must not wait for the double-tap timeout.
-            // Selection double taps isolate editable geometry.
+            // Double taps close the friend card or isolate editable geometry.
             onDoubleTapDown: _canDoubleTapFocus
                 ? (d) => _doubleTapAt = d.localPosition
                 : null,
             onDoubleTapCancel: _canDoubleTapFocus
                 ? () => _doubleTapAt = null
                 : null,
-            onDoubleTap: _canDoubleTapFocus
+            onDoubleTap: _friendCardId != null
+                ? _closeFriendCard
+                : _canDoubleTapFocus
                 ? () {
                     final at = _doubleTapAt;
                     _doubleTapAt = null;
@@ -3872,7 +4214,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                       ),
                     ),
                   ),
-                if (_reticlePlacement && preview != null)
+                if (_reticlePlacement && preview != null && !_rotating)
                   RoomPlacementOverlay(
                     style: world.uiTheme[RoomPanelKind.actions],
                     placement: preview!,
@@ -3900,10 +4242,14 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                     onResidency: _pickResidency,
                     onRoster: _friendRoster,
                   ),
-                if (_assignmentFriend case final friend?)
+                if ((_assignmentFriend ?? _cardFriend) case final friend?)
                   IgnorePointer(
                     child: CustomPaint(
-                      key: const Key('friend-assignment-map'),
+                      key: ValueKey(
+                        _assigningLocations
+                            ? 'friend-assignment-map'
+                            : 'friend-selection-map',
+                      ),
                       painter: FriendAssignmentPainter(
                         camera: camera,
                         patches: _assignmentAppearance.patches,
@@ -3911,7 +4257,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                         previousMap: _assignmentAppearance.previousMap,
                         transition: _assignmentAppearance.progress,
                         map: _mapForAssignments(friend),
-                        selected: _assignmentSlot,
+                        overview: !_assigningLocations,
+                        showConnections: false,
+                        selected: _assigningLocations ? _assignmentSlot : null,
                         candidate: assignmentCandidate == null
                             ? null
                             : assignmentPatch(
@@ -3923,12 +4271,36 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                       ),
                     ),
                   ),
+                if (_assignmentFriend != null || _cardFriend != null)
+                  IgnorePointer(
+                    child: CustomPaint(
+                      key: const Key('assignment-object-outlines'),
+                      painter: AssignmentOutlinePainter(
+                        scene: scene,
+                        appearance: _assignmentAppearance,
+                      ),
+                    ),
+                  ),
+                AssignmentLinksOverlay(
+                  key: const Key('friend-assignment-links'),
+                  scene: scene,
+                  showIcons: world.showAssignmentIcons.value,
+                  badgeSize: world.assignmentIconSize.value,
+                  links: FriendAssignmentLinks.build(
+                    world,
+                    _assignmentFriend ?? _cardFriend,
+                    includeAll: true,
+                    overrides: _assignmentOverrides,
+                    candidate: assignmentCandidate,
+                  ),
+                ),
                 if (_friendPlanning)
                   FriendPlanZones(
                     world: world,
                     friend: _isolatedFriend!,
                     camera: camera,
-                    selected: _planPhase ?? world.phase,
+                    selected:
+                        _planPhase ?? world.activeDaytimeSlot(_isolatedFriend!),
                     onSelected: _selectPlanPhase,
                   ),
                 if (mode == _Mode.work && world.paper == null)
@@ -3978,7 +4350,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                     !(_trashing && _trashUsesPointer))
                   RoomFocusReticle(
                     key: const Key('room-focus-reticle'),
-                    hidden: _moving != null,
+                    hidden: _moving != null && _moveRotation == null,
                     events: world.operationEvents,
                     focused: globalFocus,
                     selectable: _assigningLocations
@@ -4045,9 +4417,15 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     double menuHeight,
     double toolbarWidth,
   ) => ControlSetSwitcher(
-    height: menuHeight,
+    height: menuHeight + (_actionAlert == null ? 0 : 64),
     panelSpacing: 8,
-    panelBuilder: (context, index, child) =>
+    panelBuilder: (context, index, child) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_actionAlert != null &&
+            _toolbarModes[index] ==
+                (mode == _Mode.edit ? _Mode.properties : mode))
+          _actionAlertText(),
         _menuPanel(child, menuHeight, switch (_toolbarModes[index]) {
           _Mode.build => RoomPanelKind.build,
           _Mode.edit => RoomPanelKind.edit,
@@ -4056,6 +4434,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           _Mode.inventory => RoomPanelKind.inventory,
           _Mode.statistics => RoomPanelKind.finances,
         }),
+      ],
+    ),
     toolbarBuilder: (context, child) => LayoutBuilder(
       builder: (context, constraints) => Align(
         alignment: Alignment.bottomCenter,
@@ -4065,10 +4445,16 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             _toolbarModes.length * 48 +
                 world.uiTheme[RoomPanelKind.toolbar].padding * 2,
           ),
-          child: RoomUiPanel(
-            theme: world.uiTheme,
-            kind: RoomPanelKind.toolbar,
-            child: child,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (mode == null && _actionAlert != null) _actionAlertText(),
+              RoomUiPanel(
+                theme: world.uiTheme,
+                kind: RoomPanelKind.toolbar,
+                child: child,
+              ),
+            ],
           ),
         ),
       ),
@@ -4139,15 +4525,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
               : controlMode == _Mode.work
               ? const SizedBox.shrink()
               : controlMode == _Mode.properties
-              ? _assigningLocations && _assignmentFriend != null
-                    ? FriendAssignmentTools(
-                        key: const Key('friend-assignment-tools'),
-                        world: world,
-                        friend: _assignmentFriend!,
-                        selected: _assignmentSlot,
-                        onSelected: _tapAssignment,
-                      )
-                    : _friendPlanning
+              ? _friendPlanning
                     ? _friendPlanTools()
                     : globalFocus
                     ? Row(
@@ -4157,7 +4535,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                           if (_isolatedFriend != null)
                             _button(Icons.calendar_view_day, 'Plans', () {
                               setState(() => _editingFriendGeometry = false);
-                              _selectPlanPhase(_planPhase ?? world.phase);
+                              _selectPlanPhase(
+                                _planPhase ??
+                                    world.activeDaytimeSlot(_isolatedFriend!),
+                              );
                             }, key: const Key('friend-plans')),
                           _button(
                             Icons.content_cut,
@@ -4175,7 +4556,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                         onResidency: _pickResidency,
                         onAssignments: (friend) => _openAssignments(
                           friend,
-                          AssignmentSlot.forPhase(world.phase),
+                          world.isNight
+                              ? AssignmentSlot.residency
+                              : AssignmentSlot.forPhase(
+                                  world.activeDaytimeSlot(friend),
+                                ),
                         ),
                       )
               : controlMode == _Mode.build
@@ -4214,6 +4599,21 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   Widget build(BuildContext context) => Focus(
     autofocus: true,
     onKeyEvent: (_, event) {
+      if (event is KeyDownEvent &&
+          event.logicalKey == LogicalKeyboardKey.escape &&
+          _placementRotation != null) {
+        _placementRotation = null;
+        _refresh();
+        setState(() {});
+        return KeyEventResult.handled;
+      }
+      if (event is KeyDownEvent &&
+          event.logicalKey == LogicalKeyboardKey.escape &&
+          _friendCardId != null &&
+          !overlay) {
+        _closeFriendCard();
+        return KeyEventResult.handled;
+      }
       if (event is KeyDownEvent &&
           event.logicalKey == LogicalKeyboardKey.escape &&
           residencyPick != null) {
@@ -4260,6 +4660,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     },
     child: PopScope(
       canPop:
+          _friendCardId == null &&
           _sidePage == null &&
           _paperArea == null &&
           !globalFocus &&
@@ -4267,7 +4668,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           schedulePick == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
-          if (residencyPick != null) {
+          if (_friendCardId != null &&
+              _paperArea == null &&
+              _sidePage == null) {
+            _closeFriendCard();
+          } else if (residencyPick != null) {
             _cancelResidency();
           } else if (schedulePick != null) {
             _finishActivityLocation();
@@ -4302,91 +4707,164 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
               const Positioned.fill(child: SceneLoadingView())
             else if (loadError != null)
               Positioned.fill(child: Center(child: Text(loadError!)))
-            else ...[
-              Positioned.fill(child: _buildWorld()),
-              Positioned.fill(child: _selectionActions()),
+            else
               Positioned.fill(
-                child: SafeArea(
-                  minimum: const EdgeInsets.all(8),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final menuHeight = _menuHeight(constraints.maxHeight);
-                      final rotationWidth =
-                          48 + world.uiTheme[RoomPanelKind.toolbar].padding * 2;
-                      final toolbarWidth = math.max(
-                        48.0,
-                        constraints.maxWidth - 2 * (rotationWidth + 8),
-                      );
-                      return Stack(
-                        children: [
-                          Align(
-                            alignment: Alignment.topCenter,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 720),
-                              child: _buildTopControls(
-                                compact: constraints.maxWidth < 560,
+                child: VerticalSplitView(
+                  onDismiss: _closeFriendCard,
+                  dismissKey: const Key('close-friend-card'),
+                  expanded: _cardFriend != null,
+                  panel: _cardFriend == null
+                      ? const SizedBox.shrink()
+                      : RoomFriendCard(
+                          world: world,
+                          friend: _cardFriend!,
+                          onAssignment: (slot) =>
+                              _openAssignments(_cardFriend!, slot),
+                          onClearAssignment: _removeAssignment,
+                          onCrafting: () {
+                            final friend = _cardFriend!;
+                            if (world.paper == null) {
+                              _friendPipeline(friend);
+                            } else {
+                              _openPaperSpace(
+                                world
+                                        .scheduledLocation(
+                                          friend,
+                                          world.activeDaytimeSlot(friend),
+                                        )
+                                        ?.entityId ??
+                                    'personal',
+                              );
+                            }
+                          },
+                        ),
+                  world: WorldPicker<ActivityLocation>(
+                    recognizeWorldDoubleTap: false,
+                    active: _assigningLocations,
+                    label: !_assigningLocations
+                        ? ''
+                        : _assignmentSlot == AssignmentSlot.residency
+                        ? 'Assigning residence'
+                        : 'Assigning ${_assignmentSlot.labelFor(_assignmentFriend?.daytimeCount ?? 1).toLowerCase()}',
+                    candidate: _assignmentValid(_assignmentChoice)
+                        ? _assignmentChoice
+                        : null,
+                    onConfirm: (_) => _commitAssignment(),
+                    onCancel: _closeAssignments,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(child: _buildWorld()),
+                        Positioned.fill(child: _selectionActions()),
+                        if (_rotating) Positioned.fill(child: _rotationGizmo()),
+                        if (_friendCardId == null && !_assigningLocations)
+                          Positioned.fill(
+                            key: const Key('room-toolbars'),
+                            child: SafeArea(
+                              minimum: const EdgeInsets.all(8),
+                              child: LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final menuHeight = _menuHeight(
+                                    constraints.maxHeight,
+                                  );
+                                  final rotationWidth =
+                                      48 +
+                                      world
+                                              .uiTheme[RoomPanelKind.toolbar]
+                                              .padding *
+                                          2;
+                                  final toolbarWidth = math.max(
+                                    48.0,
+                                    constraints.maxWidth -
+                                        2 * (rotationWidth + 8),
+                                  );
+                                  return Stack(
+                                    children: [
+                                      Align(
+                                        alignment: Alignment.topCenter,
+                                        child: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 720,
+                                          ),
+                                          child: _buildTopControls(
+                                            compact: constraints.maxWidth < 560,
+                                          ),
+                                        ),
+                                      ),
+                                      Align(
+                                        alignment: Alignment.topLeft,
+                                        child: FloatingGameContent(
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              if (_assigningLocations)
+                                                _button(
+                                                  Icons.close,
+                                                  'Close assignments',
+                                                  _closeAssignments,
+                                                  key: const Key(
+                                                    'close-assignments',
+                                                  ),
+                                                ),
+                                              if (globalFocus)
+                                                _button(
+                                                  Icons.close,
+                                                  'Exit isolation',
+                                                  _leaveFocus,
+                                                  key: const Key(
+                                                    'exit-isolation',
+                                                  ),
+                                                ),
+                                              DevToolsButton(
+                                                key: devToolsButtonKey,
+                                                minimumSize: const Size(80, 48),
+                                                active: devToolsEntry != null,
+                                                onPressed: _toggleDevTools,
+                                                textStyle: const TextStyle(
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      Align(
+                                        alignment: Alignment.bottomCenter,
+                                        child: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 560,
+                                          ),
+                                          child: _buildToolControls(
+                                            menuHeight,
+                                            toolbarWidth,
+                                          ),
+                                        ),
+                                      ),
+                                      Align(
+                                        alignment: Alignment.bottomLeft,
+                                        child: _rotationControl(
+                                          clockwise: false,
+                                        ),
+                                      ),
+                                      Align(
+                                        alignment: Alignment.bottomRight,
+                                        child: _rotationControl(
+                                          clockwise: true,
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
                               ),
                             ),
                           ),
-                          Align(
-                            alignment: Alignment.topLeft,
-                            child: FloatingGameContent(
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (_assigningLocations)
-                                    _button(
-                                      Icons.close,
-                                      'Close assignments',
-                                      _closeAssignments,
-                                      key: const Key('close-assignments'),
-                                    ),
-                                  if (globalFocus)
-                                    _button(
-                                      Icons.close,
-                                      'Exit isolation',
-                                      _leaveFocus,
-                                      key: const Key('exit-isolation'),
-                                    ),
-                                  DevToolsButton(
-                                    key: devToolsButtonKey,
-                                    minimumSize: const Size(80, 48),
-                                    active: devToolsEntry != null,
-                                    onPressed: _toggleDevTools,
-                                    textStyle: const TextStyle(
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          Align(
-                            alignment: Alignment.bottomCenter,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 560),
-                              child: _buildToolControls(
-                                menuHeight,
-                                toolbarWidth,
-                              ),
-                            ),
-                          ),
-                          Align(
-                            alignment: Alignment.bottomLeft,
-                            child: _rotationControl(clockwise: false),
-                          ),
-                          Align(
-                            alignment: Alignment.bottomRight,
-                            child: _rotationControl(clockwise: true),
-                          ),
-                        ],
-                      );
-                    },
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ],
             if (!loading &&
+                _friendCardId == null &&
+                !_assigningLocations &&
                 loadError == null &&
                 _paperArea == null &&
                 _sidePage == null) ...[
@@ -4395,6 +4873,17 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             ],
             if (_paperArea != null) _paperOverlay(),
             if (_sidePage != null) _sidePageOverlay(),
+            if (_actionAlert != null &&
+                (_friendCardId != null ||
+                    _assigningLocations ||
+                    _paperArea != null ||
+                    _sidePage != null))
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: MediaQuery.paddingOf(context).bottom + 72,
+                child: _actionAlertText(),
+              ),
             if (!loading && loadError == null && renderer.preparing)
               const Positioned.fill(
                 child: AbsorbPointer(child: SceneLoadingView()),

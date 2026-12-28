@@ -1,14 +1,15 @@
+import 'package:flatmates/ui/rotation_gizmo.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flatmates/room_builder/focus_reticle.dart';
-import 'package:flatmates/room_builder/context_control.dart';
 import 'package:flatmates/room_builder/ui_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/selection.dart';
+import 'package:flatmates/room_builder/selection_actions.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/screens/room_builder_view.dart';
 import 'package:flatmates/ui/game/control_set_switcher.dart';
@@ -18,6 +19,50 @@ import 'view_test.dart' show app, screenshot;
 
 void main() {
   setUpAll(loadScreenshotFonts);
+  testWidgets(
+    'craft actions keep a fixed controller-style radius at every object size',
+    (tester) async {
+      const center = Offset(200, 220);
+      for (final extent in [20.0, 120.0, 300.0]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox.expand(
+                child: RoomSelectionActions(
+                  bounds: Rect.fromCenter(
+                    center: center,
+                    width: extent,
+                    height: extent,
+                  ),
+                  availableBounds: const Rect.fromLTWH(0, 0, 400, 500),
+                  onMove: () {},
+                  onRotate: () {},
+                  onDelete: () {},
+                  moveActive: false,
+                  style: RoomUiTheme()[RoomPanelKind.actions],
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(
+          tester.getCenter(find.byKey(const Key('selection-move'))),
+          center - const Offset(0, RoomSelectionActions.radialDistance),
+        );
+        expect(
+          tester.getCenter(find.byKey(const Key('selection-rotate'))),
+          center + const Offset(RoomSelectionActions.radialDistance, 0),
+        );
+        expect(
+          tester.getCenter(find.byKey(const Key('selection-delete'))),
+          center + const Offset(0, RoomSelectionActions.radialDistance),
+        );
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   for (final size in [
     const Size(320, 568),
     const Size(390, 844),
@@ -69,12 +114,15 @@ void main() {
       }
       await tester.tap(rotate);
       await tester.pumpAndSettle();
-      expect(w.entities[desk.id]!.quarterTurns, 1);
-      expect(
-        w.entities[desk.id]!.object.region.bounds.center,
-        desk.object.region.bounds.center,
-      );
-      w.history(false);
+      expect(w.entities[desk.id]!.quarterTurns, 0);
+      expect(find.byType(RotationGizmo), findsOneWidget);
+      tester
+          .widget<RotationGizmo>(find.byType(RotationGizmo))
+          .onRotationChanged(37.5);
+      await tester.pump();
+      expect(w.entities[desk.id]!.alignment, 0);
+      expect(scene.meshes.any((m) => m.id.startsWith('@move/')), true);
+      tester.widget<RotationGizmo>(find.byType(RotationGizmo)).onDismiss();
       await tester.pumpAndSettle();
       expect(
         find.descendant(of: menu, matching: find.byType(Text)),
@@ -174,6 +222,9 @@ void main() {
       expect(selection.selected, target);
       expect(w.encode(), moved);
       // Drag the action itself; the gesture must survive the moving preview.
+      // This exercise targets a free floor point; wall projection has its own
+      // reticle/carry coverage and can intercept this ray on narrow screens.
+      w.wallAlignment.value = false;
       final dragStart = tester.getCenter(move) + const Offset(25, 0);
       final drag = await tester.startGesture(tester.getCenter(move));
       await drag.moveTo(dragStart);
@@ -279,41 +330,14 @@ void main() {
         expect(selection.selected, isNull);
         final move = find.byKey(const Key('selection-move'));
         final thought = find.byKey(const Key('friend-alert-friend-1'));
-        expect(move, findsNothing);
-        expect(thought, findsOneWidget);
-        final sharedControl = tester.element(find.byType(RoomContextControl));
-        final initialBounds = projectedBounds(
-          target,
-          w,
-          scene,
-          scene.camera!,
-          size,
-        )!;
-        expect(tester.getRect(thought).bottom, lessThan(initialBounds.top));
-        Future<void> tapFriend() async {
-          await tester.tapAt(size.center(Offset.zero), kind: kind);
-          await tester.pump(kDoubleTapTimeout);
-          await tester.pumpAndSettle();
-          expect(
-            tester.element(find.byType(RoomContextControl)),
-            same(sharedControl),
-          );
-        }
-
-        await tapFriend();
-        expect(selection.selected, target);
         expect(move.hitTestable(), findsOneWidget);
-        expect(thought, findsNothing);
-        await tapFriend();
-        expect(selection.selected, isNull);
-        expect(move, findsNothing);
         expect(thought, findsOneWidget);
-        await screenshot(tester, 'friend-thought-controls-${kind.name}');
-        await tapFriend();
-        expect(selection.selected, target);
-        expect(move.hitTestable(), findsOneWidget);
-        expect(thought, findsNothing);
-        await screenshot(tester, 'friend-action-controls-${kind.name}');
+        expect(tester.getRect(move).overlaps(tester.getRect(thought)), false);
+        expect(
+          tester.getCenter(thought).dx,
+          greaterThan(tester.getCenter(move).dx),
+        );
+        await screenshot(tester, 'friend-combined-controls-${kind.name}');
         final mouse = TestGesture(
           dispatcher: tester.sendEventToBinding,
           kind: PointerDeviceKind.mouse,

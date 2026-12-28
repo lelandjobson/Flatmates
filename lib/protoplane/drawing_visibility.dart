@@ -1,4 +1,5 @@
 import 'dart:ui';
+import 'package:vector_math/vector_math_64.dart' show Matrix4, Vector3, Vector4;
 
 import '../rendering/ground_occlusion.dart';
 import '../rendering/scene/camera.dart';
@@ -31,7 +32,20 @@ Path drawingOcclusion(
   CraftPlane plane, {
   Mesh? onlyMesh,
   bool includeTransparent = false,
+  Matrix4? projection,
 }) {
+  final viewProjection = projection ?? camera.viewProjectionMatrix(size);
+  Offset? project(Vector3 vertex) {
+    final clip = viewProjection.transformed(
+      Vector4(vertex.x, vertex.y, vertex.z, 1),
+    );
+    if (!clip.storage.every((v) => v.isFinite) || clip.w < 1e-3) return null;
+    return Offset(
+      (clip.x / clip.w + 1) * size.width / 2,
+      (1 - clip.y / clip.w) * size.height / 2,
+    );
+  }
+
   final covers = Path()..fillType = PathFillType.nonZero;
   final inkOrigin = plane.origin;
   final towardCamera = plane.normal.dot(camera.position - inkOrigin) >= 0
@@ -81,9 +95,7 @@ Path drawingOcclusion(
           eps: 0,
         );
         if (front.length < 3) continue;
-        final points = [
-          for (final vertex in front) camera.projectToScreen(vertex, size),
-        ];
+        final points = [for (final vertex in front) project(vertex)];
         if (points.any((p) => p == null)) continue;
         final polygon = points.cast<Offset>();
         // One winding unions overlapping double-sided faces when rasterized.

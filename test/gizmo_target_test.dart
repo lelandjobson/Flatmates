@@ -46,7 +46,7 @@ void main() {
     friends.add(
       FriendInstance(
         id: 'cube-1',
-        friend: kCubeboyFriend,
+        friend: kCubeFriend,
         position: Vector3(0, 1, 0),
       ),
     );

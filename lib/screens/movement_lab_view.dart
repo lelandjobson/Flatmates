@@ -80,7 +80,7 @@ class _MovementLabViewState extends State<MovementLabView>
   List<MovementProfile> _saved = const [];
   final _nameController = TextEditingController(text: 'Lab take');
   String? _status;
-  String _selectedFriendId = kCubeboyFriend.id;
+  String _selectedFriendId = kCubeFriend.id;
   final Set<String> _visibleFriendIds = {
     for (final friend in kBedroomFriendTemplates) friend.id,
   };

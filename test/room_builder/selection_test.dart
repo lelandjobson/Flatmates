@@ -90,7 +90,7 @@ void main() {
           findsOneWidget,
         );
         await screenshot(tester, 'hover-label-${size.width.toInt()}');
-        expect(find.byKey(const Key('friend-stats')), findsOneWidget);
+        expect(find.byKey(const Key('friend-stats')), findsNothing);
         expect(find.byKey(const Key('schedule-morning')), findsNothing);
         final aimedCamera = scene.camera!.target.clone();
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -153,7 +153,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(overlay.selection.selected, friend);
         expect(body.selectionGlow, 0);
-        expect(find.byKey(const Key('friend-stats')), findsOneWidget);
+        expect(find.byKey(const Key('friend-stats')), findsNothing);
         final geometry = body.geometry, before = body.position.clone();
         final distance = navigation.distance, yaw = navigation.yaw;
         await tester.pumpWidget(app(true));

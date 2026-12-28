@@ -17,11 +17,14 @@ Matrix4 editAnchor(RoomBuilderController world, String owner, Mesh mesh) {
   if (entity == null) return mesh.transformMatrix;
   final frame = entity.frame;
   final origin = frame.point(entity.object.region.bounds.center);
-  return Matrix4.identity()
+  final anchor = Matrix4.identity()
     ..setColumn(0, Vector4(frame.u.x, frame.u.y, frame.u.z, 0))
     ..setColumn(1, Vector4(frame.v.x, frame.v.y, frame.v.z, 0))
     ..setColumn(2, Vector4(frame.normal.x, frame.normal.y, frame.normal.z, 0))
     ..setColumn(3, Vector4(origin.x, origin.y, origin.z, 1));
+  // Keep saved owner-relative cuts attached when presentation lifts the mesh
+  // above its logical support plane. Raw geometry and saved frames stay intact.
+  return mesh.transformMatrix * anchor;
 }
 
 CraftPlane transformEditFrame(CraftPlane frame, Matrix4 transform) {

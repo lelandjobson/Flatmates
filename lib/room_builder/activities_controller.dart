@@ -2,11 +2,19 @@ part of 'controller.dart';
 
 extension RoomActivities on RoomBuilderController {
   String activityLabel(RoomFriend friend) {
-    final slot = friend.schedule[phase]!;
-    return '${slot.activity.name} · ${activityLocationLabel(scheduledLocation(friend, phase))}';
+    final label = switch (activeActivity(friend)) {
+      ScheduledActivity.play => RoomActivity.play.label,
+      ScheduledActivity.work => RoomActivity.work.label,
+      ScheduledActivity.rest => RoomActivity.rest.label,
+    };
+    return '$label · ${activityLocationLabel(activeLocation(friend))}';
   }
 
-  Offset? _scheduledDestination(RoomFriend friend, ActivityLocation location) {
+  Offset? _scheduledDestination(
+    RoomFriend friend,
+    ActivityLocation location, {
+    bool requireFree = false,
+  }) {
     final target = activityLocationPoint(location);
     if (!friend.collected || target == null) return null;
     final nav = navigationForActivity(friend, location);
@@ -22,6 +30,7 @@ extension RoomActivities on RoomBuilderController {
     final candidates =
         nav.components[nav.component[start]!].where((cell) {
           final p = FriendNavigation.at(cell);
+          if (requireFree && !friendSpaceFree(p, friend.id)) return false;
           if (entity == null || entity.item.isRoom) {
             return (p - at).distance <= .15;
           }
@@ -43,31 +52,33 @@ extension RoomActivities on RoomBuilderController {
       return;
     }
     _reconcileActivities();
+    final duration = elapsedSixths;
     for (final friend in friends.values.where((f) => f.collected)) {
-      final slot = friend.schedule[phase]!;
-      if (slot.activity == ScheduledActivity.work) {
-        _completeScheduledWork(friend);
+      final activity = activeActivity(friend);
+      if (activity == ScheduledActivity.work) {
+        _completeScheduledWork(friend, duration);
       }
-      if (friend.activity?.target case final target?) {
-        friend.position = target;
+      if (friend.activity?.target != null) {
+        // Shared destinations remain valid plans, but settlement must not
+        // place two friends inside the same walking envelope.
+        final location = activeLocation(friend);
+        friend.position = location == null
+            ? friend.position
+            : _scheduledDestination(friend, location, requireFree: true) ??
+                  friend.position;
         friend.happiness =
             (friend.happiness +
-                    switch (slot.activity) {
+                    friend.timedAmount('happiness', switch (activity) {
                       ScheduledActivity.play => 2,
                       ScheduledActivity.rest => restBenefit(
-                        scheduledLocation(friend, phase),
+                        activeLocation(friend),
                       ),
                       ScheduledActivity.work => 0,
-                    })
+                    }, duration))
                 .clamp(0, 100);
       }
     }
-    if (phase == DayPhase.evening) {
-      day++;
-      phase = DayPhase.morning;
-    } else {
-      phase = DayPhase.values[phase.index + 1];
-    }
+    _advanceClock(duration);
     _chooseActivities();
     _undo.clear();
     _redo.clear();
@@ -84,7 +95,7 @@ extension RoomActivities on RoomBuilderController {
           friend.activity?.manualPause == true) {
         continue;
       }
-      final location = scheduledLocation(friend, phase);
+      final location = activeLocation(friend);
       final destination = location == null
           ? null
           : _scheduledDestination(friend, location);
@@ -93,7 +104,7 @@ extension RoomActivities on RoomBuilderController {
           : destination == null
           ? const FriendActivity(RoomActivity.idle)
           : FriendActivity(
-              switch (friend.schedule[phase]!.activity) {
+              switch (activeActivity(friend)) {
                 ScheduledActivity.play => RoomActivity.play,
                 ScheduledActivity.work => RoomActivity.work,
                 ScheduledActivity.rest => RoomActivity.rest,

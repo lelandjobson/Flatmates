@@ -1,3 +1,4 @@
+import '../user/friend_names.dart';
 import 'drawing_graph.dart';
 import 'surface_policy.dart';
 import 'architecture.dart';

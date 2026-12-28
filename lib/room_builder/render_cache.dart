@@ -77,6 +77,7 @@ class RoomRenderCache {
       Mesh(
         id: id,
         name: entity.item.label,
+        position: parts.first.position.clone(),
         geometry: Geometry(
           id: id,
           name: entity.item.label,

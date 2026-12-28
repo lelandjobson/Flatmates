@@ -192,7 +192,7 @@ void main() {
       expect(
         tester
             .widget<IconButton>(
-              find.byKey(const ValueKey('control-set-toggle-0')),
+              find.byKey(const ValueKey('control-set-toggle-1')),
             )
             .isSelected,
         isTrue,

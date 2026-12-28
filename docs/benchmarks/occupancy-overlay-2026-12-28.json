@@ -1,0 +1,121 @@
+{
+  "method": "Serial Flutter widget-test host/debug CPU. 15 warmup and 30 measured updates per case. Isolated overlay, no 3D scene rendering or GPU execution; all 16 wall meshes visible.",
+  "before": {
+    "kind": "Flutter host/debug occupancy overlay CPU",
+    "destinations8": {
+      "walls": 16,
+      "markers": 10,
+      "off-unchanged": {
+        "medianMs": 0.315,
+        "p95Ms": 0.43
+      },
+      "off-friend": {
+        "medianMs": 0.283,
+        "p95Ms": 0.34
+      },
+      "off-pan": {
+        "medianMs": 0.291,
+        "p95Ms": 0.482
+      },
+      "on-unchanged": {
+        "medianMs": 10.617,
+        "p95Ms": 11.003
+      },
+      "on-friend": {
+        "medianMs": 10.393,
+        "p95Ms": 11.223
+      },
+      "on-pan": {
+        "medianMs": 10.318,
+        "p95Ms": 10.614
+      }
+    },
+    "destinations32": {
+      "walls": 16,
+      "markers": 40,
+      "off-unchanged": {
+        "medianMs": 0.214,
+        "p95Ms": 0.259
+      },
+      "off-friend": {
+        "medianMs": 0.196,
+        "p95Ms": 0.228
+      },
+      "off-pan": {
+        "medianMs": 0.202,
+        "p95Ms": 0.582
+      },
+      "on-unchanged": {
+        "medianMs": 40.237,
+        "p95Ms": 43.437
+      },
+      "on-friend": {
+        "medianMs": 41.424,
+        "p95Ms": 66.81
+      },
+      "on-pan": {
+        "medianMs": 42.289,
+        "p95Ms": 47.805
+      }
+    }
+  },
+  "after": {
+    "kind": "Flutter host/debug occupancy overlay CPU",
+    "destinations8": {
+      "walls": 16,
+      "markers": 10,
+      "off-unchanged": {
+        "medianMs": 0.019,
+        "p95Ms": 0.06
+      },
+      "off-friend": {
+        "medianMs": 0.023,
+        "p95Ms": 0.062
+      },
+      "off-pan": {
+        "medianMs": 0.02,
+        "p95Ms": 0.03
+      },
+      "on-unchanged": {
+        "medianMs": 0.053,
+        "p95Ms": 0.116
+      },
+      "on-friend": {
+        "medianMs": 0.027,
+        "p95Ms": 0.039
+      },
+      "on-pan": {
+        "medianMs": 1.921,
+        "p95Ms": 2.663
+      }
+    },
+    "destinations32": {
+      "walls": 16,
+      "markers": 40,
+      "off-unchanged": {
+        "medianMs": 0.02,
+        "p95Ms": 0.101
+      },
+      "off-friend": {
+        "medianMs": 0.021,
+        "p95Ms": 0.055
+      },
+      "off-pan": {
+        "medianMs": 0.021,
+        "p95Ms": 0.051
+      },
+      "on-unchanged": {
+        "medianMs": 0.025,
+        "p95Ms": 0.057
+      },
+      "on-friend": {
+        "medianMs": 0.021,
+        "p95Ms": 0.036
+      },
+      "on-pan": {
+        "medianMs": 4.079,
+        "p95Ms": 5.299
+      }
+    }
+  }
+}

@@ -1,12 +1,29 @@
 # Room builder
 
 The current paper economy and shared-area crafting rules are documented in
-[Paper crafting](paper-crafting.md). Saved worlds upgrade to version 7; the older
+[Paper crafting](paper-crafting.md). Saved worlds upgrade to version 9; the older
 friend-pipeline sections below describe the retained sandbox/legacy system.
 
 The development route `room_builder` (`/room-builder`) is an independent game
 prototype on the programs_b branch. Its save lives in application support under
 `room-builder/world.json`; protoplane and pipeline saves remain independent.
+
+## Devtools settings
+
+The header **Save** button commits settings from every Devtools tab together to
+`room-builder/devtools.json` in application support. This writable JSON file
+survives hot reloads, hot restarts, and app restarts; it is separate from world
+geometry and construction history. A pending file is flushed and renamed only
+after the write succeeds. Save errors leave the button available to retry.
+
+The snapshot includes placement and visibility controls, occupancy size, shake
+sensitivity, every cut-effect duration, all UI theme styles, crafting balance,
+renderer selection, all retro effects, sun and blob shadows, and every edge
+category's style. Startup restores it after loading the world. Missing settings
+retain defaults; invalid numeric values are ignored or bounded. Saving from a
+world without a Crafting tab preserves its previously committed values.
+Inventory and renderer diagnostics are read-only; named world saves and loading
+or clearing a world remain separate actions.
 
 ## Controls
 
@@ -23,8 +40,8 @@ physical eye stays at least eight units from its target, outside the one-unit
 walls. The zoom range remains 0.6–30; panning uses the projection scale rather
 than physical eye distance, so close zoom does not clip through walls or jump
 when panning. CPU rendering, GPU rendering and picking share that camera pose. A persistent centered row of bottom icons switches
-between Build, Inventory, Properties, and Statistics, preserving each set's selection and scroll
-position. Store opens from its left-side tab as an inset page over the blurred
+between Selection (Properties), Build, Inventory, and Statistics from left to right,
+preserving each set's selection and scroll position. Build is active when a world starts. Store opens from its left-side tab as an inset page over the blurred
 world, with a top-left X; crafting areas keep their right-side tabs. Panels slide
 horizontally in icon order over 240 ms: later icons enter
 from the right and earlier icons from the left. Opening and closing slide vertically;
@@ -37,9 +54,8 @@ The game viewport fills the screen, including behind the safe-area UI. Opening,
 closing, scrolling, or switching toolbar menus never resizes the viewport or
 changes the camera projection. Submenus retain their containers, padding, and hit
 regions but draw no panel fill, stroke, bevel, or shadow. Devtools floats without panel decoration. The day counter and advance control
-share the rounded top status panel with level and room extent. Sunrise, sun,
-and moon icons identify morning, afternoon, and evening; phase names remain
-available to screen readers. On narrow screens the status panel sits below
+share the rounded top status panel with level and room extent. Sun and moon icons identify daytime and home/sleep; accessible labels identify
+the active period. On narrow screens the status panel sits below
 the corner devtools control to avoid overlap. Their text and standalone icons
 use a tight dark halo and subtle downward shadow for separation from the scene;
 control tiles keep their own surfaces. Other status capsules and the main toolbar
@@ -56,14 +72,15 @@ snapshots, and are independent of construction undo/redo. Older saves use the
 default dark blue-gray panels. Submenu surface settings are retained for future
 use but decoration is disabled; padding and corner clipping still apply.
 Friend waypoints are hidden by default. Devtools → World → Friend waypoints
-re-enables offscreen friend markers for the current session.
+re-enables offscreen friend markers; **Save** retains this preference.
 The World tab also has a Volume snap distance slider (0.25–3 units, default 0.85),
-which updates previews live. This dev setting lasts for the current session
-and does not create undo entries or save writes.
+which updates previews live. This setting updates live without creating undo entries; **Save** retains it.
 
 Build shows all available items in one horizontal row, with the selected item
 name above it. It contains building materials only. Move, Rotate and Delete are circular floating actions around selected furniture
-in Select: move above, rotation to the right, delete below. Friends retain Move; the separate
+in Select: move above, rotation to the right, delete below. Furniture/craft actions use a
+fixed 56 px radius around the projected center, independent of object size or
+zoom; the group shifts inward near screen edges to keep every button reachable. Friends retain Move; the separate
 Edit toolbar and selection-category filters are removed.
 Tap an item to center/select it or swipe horizontally through the
 catalog. The visible column count is the largest odd number that fits at least
@@ -90,7 +107,7 @@ pass clicks through; ink, dots, and cut feedback remain on the key surface.
 Graph/friend overlays stay hidden and background objects do not cast shadows.
 Devtools → World provides **Focus background opacity** and **Focus background
 saturation**, each from 0–100%. Defaults are 15% opacity and 100% saturation.
-These session-only controls update live, independently of nearby-object fading.
+These controls update live, independently of nearby-object fading, and are included in **Save**.
 Even at 100% opacity the background cannot intercept edits or focus picking;
 0% opacity restores complete isolation and 0% saturation makes it grayscale.
 The key surface keeps its original color and full opacity. Background meshes
@@ -181,6 +198,16 @@ and drawings. Window frames on a shared edge are hidden while the wall is
 absent and reappear when it becomes exterior again. Cuts cannot remove an entire face or undermine
 an existing attachment. Drawings clip to intact material after a cut.
 
+**Wall alignment** in Devtools → World is enabled by default. When a placement
+reticle hits a visible, solid wall face, new or moved furniture aligns with that
+wall and rests flush at its base. Friends land at the same vertical projection
+with their navigation clearance. Internal walls prefer the camera-facing floor;
+blocked placement stays invalid instead of switching sides to bypass obstacles.
+Wall openings and deliberately hidden faces do not attract placement. Disabling
+alignment immediately restores the ordinary support-plane projection, including
+while carrying an item. Preview and commit use the same target; cancellation
+and undo retain their existing behavior.
+
 Rooms stay flat for this iteration. Columns, desks, chairs and beds attach to
 floors; pillows also attach to furniture tops. Windows attach to exterior walls
 or partitions. Devtools → World has **Fade nearby objects**, enabled by default.
@@ -193,7 +220,7 @@ furniture opaque and pickable at every zoom level. Trash still respects explicit
 shake hiding. Scissors bypass proximity and
 manual hiding for all objects outside their isolated focus, independently of
 this toggle; switching tools restores the other tool's visibility policy.
-Attached objects inherit their support's fade outside tools that keep them opaque. This setting is session-only and does not change saves/history.
+Attached objects inherit their support's fade outside tools that keep them opaque. This setting is included in the Devtools save and does not change construction history.
 Disabling it restores proximity-faded objects; shake-hidden objects keep their
 independent visibility state.
 In Edit's Trash tool, a back-and-forth pan hides the wall or furniture under the center reticle at the
@@ -205,8 +232,7 @@ cannot accumulate toward a shake. Net displacement must be at most half the
 travel. A 200 ms pause, a turn around a corner, or exceeding the detection window
 (the larger of one second or twice the minimum duration) resets detection.
 Devtools → World exposes **Shake travel** (5–50% width; lower is more sensitive)
-and **Shake duration** (250–1500 ms). Changes apply to the next gesture and remain
-session-only, outside saves and undo history. One
+and **Shake duration** (250–1500 ms). Changes apply to the next gesture and are included in the Devtools save, outside construction history. One
 gesture hides one target, fading it out over 200 ms. Ordinary pans, pinches,
 rotation, Crafting, Scissors, and focused editing never trigger a shake. Hidden walls also
 hide their window frames; hidden furniture hides its supported items and shadows.
@@ -245,8 +271,8 @@ mapping instead of falling back to flat material.
 Rejected commands emit transient `OperationEvent` values through the controller's
 `operationEvents` stream. `OperationOpcode` distinguishes placement, deletion,
 drawing, cutting, and blueprint rejections; `OperationCursor` subscribes and
-maps those opcodes to feedback. Reason strings are available to accessibility
-without visible toast text. Preview checks are silent. Events never enter saved
+maps those opcodes to cursor feedback. Rejection reasons also appear as red,
+shadowed text above the active toolbar for three seconds. Preview checks are silent. Events never enter saved
 state or undo history, and repeated rejections restart the pulse. Successful
 placement emits `entityPlaced` with the placed entity ID, including partition walls,
 furniture, every room shape, bare floors, and floor-to-room upgrades. The view
@@ -344,7 +370,15 @@ The room camera near plane is 0.0001 world units, reducing close-camera wall cli
 
 Non-volume previews retain a footprint when placement fails: a pale green outline marks valid support and a red outline marks invalid support or overlap. The guide follows the supporting plane across holes and just beyond an edge; unsupported furniture falls back to the ground plane. Valid items keep their hologram. Room volumes retain their X-only rejection behavior. The footprint is a single green/red line on the support plane, depth-tested underneath the hologram with either renderer. The action buttons stay at display resolution.
 
-`RoomItem.placementActions` declares the available commands. Desks, chairs, beds, and pillows currently offer a 90-degree rotation button beside the footprint, with a 48-pixel touch target and viewport clamping. Windows, columns, and partitions have no rotation command. The selected orientation is remembered per item during the session; placed entities save `quarterTurns`, defaulting to zero in older saves. The same rotation drives support containment, collision, rendered furniture details, preview caching, and history. Tapping an action does not place an item.
+`RoomItem.placementActions` declares the available commands. Rotatable furniture
+has a 48-pixel action beside the footprint that opens the rotation handle and
+angle readout. Dragging the handle adjusts the angle continuously; panning moves
+the reticle placement, a world tap places it, and X or Escape cancels rotation.
+The handle has a 48-pixel hit target, a contrasting fill and shadow, and no
+circular guide strokes. Floating labels use the shared dark halo. Placed entities
+save `quarterTurns` and `alignment`, defaulting to zero in older saves. The same
+orientation drives support containment, collision, rendered details, preview
+caching, and history. Tapping the rotation action does not place an item.
 
 ### Furniture across joined rooms
 
@@ -368,7 +402,7 @@ The old Wall fade distance setting has been removed. Camera shakes control tempo
 
 Volume-edge matching, floor membership lookup, object candidates, and partition obstruction candidates use spatial buckets with exact geometric checks afterward. Volume topology only rebuilds on volume changes; room components only rebuild on volume/partition changes. Object relationships rebuild lazily after world edits. Undo, load, and clear invalidate the appropriate snapshots. Camera movement, zoom, drawing the graph, and display switches reuse these snapshots. The graph overlay projects all endpoints with one camera matrix per frame and culls offscreen strokes.
 
-Devtools → World has independent **Room colors** and **Graph display** switches, both on by default and session-only. Amber links show open volume adjacency; closed walls have no traversable link; teal doorway links pass through each individual opening; teal links also show nearby objects; faint dotted lines show support relationships. The overlay is diagnostic, visible through geometry, and never intercepts gestures. Devtools distinguishes volume count from logical room count.
+Devtools → World has independent **Room colors** and **Graph display** switches, both on by default and included in the Devtools save. Amber links show open volume adjacency; closed walls have no traversable link; teal doorway links pass through each individual opening; teal links also show nearby objects; faint dotted lines show support relationships. The overlay is diagnostic, visible through geometry, and never intercepts gestures. Devtools distinguishes volume count from logical room count.
 
 A host widget-test debug run with 256 volumes and 512 objects tested 494 proximity candidates instead of 130,816 all-pairs combinations, rebuilding all three graphs in approximately 22.5 ms. This is an edit-time CPU measurement, not a mobile frame-rate claim. See `docs/benchmarks/room-graphs-host.json` for that run.
 
@@ -465,13 +499,11 @@ Hovered and explicitly selected furniture share a floating icon-only Move/Delete
 menu with Move centered above their projected bounds at 12 o’clock and Delete
 to its right. It falls back to another side when necessary to clear the top HUD
 and bottom controls.
-Friends show thoughts above them until explicitly selected. A single tap with a
-friend under the reticle reveals its action menu and hides its thought bubble;
-another single tap returns to thoughts. Double-tap still enters isolation.
-`RoomContextControl` keeps both presentations at the same anchor and swaps them
-over 260 ms: the outgoing control shrinks away during the first half, then the
-incoming control expands. Reversing a transition starts from its current scale;
-outgoing controls cannot receive input. Reduced motion swaps immediately.
+Friends expose Move at 12 o'clock on reticle hover, alongside their thought bubble
+at 1:30. `RoomFriendThought.caretAlignment` attaches its caret to any edge or corner;
+the hover bubble uses the lower-left corner to point back toward the friend.
+Tapping a collected friend under the reticle opens its card; it no longer toggles
+thoughts/actions or enters the old isolated planning view.
 Moving the cursor from the world to that menu does not change the reticle target. Tapping Move picks up
 the target: pan/zoom to position its preview, then tap anywhere in the world to
 place it at the reticle-controlled preview. The confirmation tap location does
@@ -640,8 +672,7 @@ faces. Shadows on furniture tops retain ordinary depth sorting.
 Devtools → Lighting has an independent **Blob shadows** toggle, enabled by
 default. **Blur** controls the soft edge (0–100%), **Direction** is a world-space
 angle, **Offset** is a horizontal distance in units, and **Size** scales the
-object footprint (0.5–3×). Defaults are 70%, 45°, 0.06 u, and 1.3×. These are
-session settings, like the sun controls; they do not change saves or history.
+object footprint (0.5–3×). Defaults are 70%, 45°, 0.06 u, and 1.3×. These settings, like the sun controls, are included in the Devtools save and do not change construction history.
 
 Furniture, columns, and collected friends cast a 38%-opacity black ellipse onto
 their receiving floor. Items on furniture cast onto their support's top surface.
@@ -711,40 +742,111 @@ without establishing that every possible workload is leak-free.
 
 ### Friend schedules and day phases
 
-**Properties / Select** shows a hovered friend's compact statistics: happiness,
-spending budget, estimated daily player income, and level. There is no separate
-friend wallet; the money statistic uses the existing spending budget. Estimated
-income includes the nightly contribution and affordable scheduled rents, and
-is not a guarantee that blocked or unproductive plans will settle. A compact,
-clickable schedule summary below these statistics opens the unified assignment
-view; it is available on reticle hover as well as pinned selection.
+**Properties / Select** identifies the friend under the reticle. Tapping opens the
+reusable `VerticalSplitView`: a 360 ms transition physically resizes the world
+viewport above a configurable detail panel, keeping camera projection and picking
+centered in the upper region. The selected friend is followed at a closer zoom;
+pan gestures cannot release that lock. Pinch/scroll still adjust magnification.
+Discovery opens the same card while preserving the reveal hop and particles.
+Reduced motion skips the split animation and hop. The shared split panel has a
+vertical gradient from its background color to dark purple. Its dismissal X sits
+in a matching-color tab protruding above the panel’s top-right edge. The tab
+stays visible while content scrolls and reserves no space inside the panel.
 
-Double-tapping a collected friend opens its isolated planning view. The three
-Morning / Afternoon / Evening cards use yellow / orange / blue at 20% opacity,
-neutral activity icons, and a white selected outline. Initially the current phase
-is selected. Clicking a card or its world marker selects that plan and eases the
-camera to its saved location without changing time, assignments, or the friend's
-position. World overlays outline the associated room, furniture, or outdoor spot;
-the current friend's ring uses the active time-of-day color.
+`RoomFriendCard` presents a boxed level to the left of the name and a padded,
+half-opacity white pencil to rename it. Names persist and support undo. Compact
+XP and smiley-icon happiness bars show their range endpoints and current values
+below; happiness is on a 0–100 scale without a percent suffix. XP uses cumulative
+ranges (0–50, 50–150, 150–300) while preserving the existing leveling rules.
+Current scheduled income is a coin icon followed by a number. Spending limits
+remain internal and are not shown to the player. Its assignment
+row reserves one quarter for Residence and three quarters for daytime. Level 1
+has one wide daytime card; level 2 divides that space into two cards; level 3
+has three quarter-width cards. Each card opens its slot's world Picker directly.
+There is no separate daily-assignment page. Double-tapping an assigned card clears
+that location. Crafting is available from the card header. Confirming or canceling
+a pick returns to the same friend card; closing the card via a world double-tap,
+X, Escape, or system Back restores the previous world framing. A single world
+tap keeps the card open, and double-tapping works on the friend or empty space. Short landscape layouts scroll only
+the detail panel.
 
-Activity and location are independent. Activity icons cycle Play → Work → Rest.
-The location button opens the unified assignment view with that phase selected.
-Pan furniture, a floor tile, or an outdoor spot under the reticle, then tap the
-world to commit there; the tap position never determines the assignment.
-Partition walls and other non-furniture entities cannot be assigned. The editor
-stays open after a successful placement. Closing returns to friend selection.
+Selection displays the same strong assignment highlights as the Picker: assigned
+furniture has a 5 px solid colored silhouette with a wider soft-color halo and
+surface glow. Other objects in the room remain unchanged. Floor and bare-ground
+assignments show a circular occupation zone of radius 0.3 world units at their
+saved position, clipped to the floor's cut geometry. Shared objects/zones retain
+discrete assignment colors. Dashed lines connect each friend directly to assigned object centers or floor
+zones. Friend-colored dots sit above each destination, including other occupants
+sharing it. Closing selection restores
+ordinary rendering. Missing locations add no outline, zone, or route.
+
+Assignments store locations only. `assignment_behavior.dart` owns the initial
+context rules: desks imply work, beds/twin beds/bed bases/pillows imply rest, and
+chairs or open regions imply relaxing. These are deliberately small placeholder
+rules; new furniture and region meanings can extend the policy later. There is no
+separate activity toggle or override. Movement, crafting, statistics, and summary
+icons resolve the current destination, including after moving/deleting furniture
+or restoring a save. Night still means sleeping at residency.
+The location button opens the reusable `WorldPicker<ActivityLocation>` with that
+phase selected. The Picker uses the full world viewport and hides the other UI.
+It preserves the existing 3D camera pitch, yaw, and projection; it does not switch
+to a top-down or plan view.
+A top status label sits between the X and green checkmark, with all three
+vertically centered in a safe-area-aware row. A single world tap immediately selects what is
+under the reticle, fading its assignment color in over 200 ms and updating the
+ownership links. Single taps do not wait for the double-tap timeout.
+Dragging navigates without changing that selection; another tap replaces it. The
+checkmark or a double-tap accepts the selected location and returns to the card.
+Before an explicit tap, these controls can still accept the valid reticle target.
+A second tap within the double-tap window accepts the pre-gesture choice and
+closes the Picker; it never pans. Without a valid
+choice the checkmark is disabled and double-tapping leaves the Picker open.
+Draft locations are presentation overrides, excluded from saves, history, and
+simulation until acceptance creates one world change. X, Escape, and system Back
+discard the draft and restore the previous UI without changing assignments. The split
+panel stays mounted offstage during picking, preserving its UI state.
+
+`WorldPicker<T>` owns only this shared interaction chrome: callers supply a typed
+candidate (null when invalid), status, canvas, confirmation, and cancellation.
+The component has no room/friend dependencies and can also host tile, craft, or
+friend selection. Room/furniture hit testing and assignment validation remain in
+the room builder. Partition walls and non-furniture entities cannot be assigned.
 Indoor spots use floor-local coordinates, furniture uses stable entity
 IDs, and outdoor spots use world ground coordinates. Furniture implies its current
 room; spot membership is resolved from actual floor geometry. Moving furniture
 moves the assignment; deleting it leaves a reference that must be reassigned.
-Default plans use the home floor, including a valid fallback when the friend is
-currently outdoors. The Cut action remains available in isolation, with a Plans
+Unset daytime plans fall back to residency, then to the existing home-floor
+context when residency has not yet been assigned. The Cut action remains available in isolation, with a Plans
 button to return from geometry editing.
 
-**Next phase** completes the current slot and advances Morning → Afternoon →
-Evening → next day. Play adds 2 happiness. Rest adds 6 in a bed/twin bed, 4 on a
+Friends start with a home/sleep assignment and one full-day assignment. Reaching
+progression level 2 automatically appends the second daytime slot; level 3 appends
+the third. Each fresh slot copies the preceding slot's location into an independent
+record, whose behavior follows that location. Existing assignments remain intact.
+This uses saved `progressionLevel`, separate from encounter level and crafting
+skill. Loading an older collapsed schedule exposes all unlocked slots while
+preserving previously initialized plans.
+
+New cards expand over 280 ms within the fixed daytime region. Residence and the
+world viewport stay in place, and the row height accommodates wrapped names and
+larger text. Reduced motion updates positions immediately. The underlying saved
+schedule still supports one, two, or three equal daytime periods.
+
+**Next phase** advances to the next daytime boundary required by any collected
+friend, then to home/sleep, then the next day. Six integer daytime ticks represent
+halves and thirds exactly; mixed schedules visit 0 → 2 → 3 → 4 → 6 (sleep).
+Changing subdivisions during the day preserves elapsed time. Sleep always uses
+residency and Rest, independently of the daytime activity slots.
+
+Full-day relaxing adds 2 happiness. Full-duration Rest adds 6 in a bed/twin bed, 4 on a
 pillow/bed base, 3 on indoor floor or ordinary furniture, and 1 outdoors, capped
-at 100. Work runs the friend's pipeline or work area. Location assignment can
+at 100. Daytime effects scale by elapsed sixths. Integer XP, rent, and happiness
+retain fractional remainders across slots and saves, so dividing time cannot
+multiply rewards. Work runs the friend's pipeline or work area with the same
+shared daily time budget. Legacy pipeline batches accumulate one full day of
+valid work before consuming materials and producing a batch; partial time saves.
+Paper crafting receives its normal daily work allowance proportional to elapsed
+time and retains its existing partial-cut and assembly progress. Location assignment can
 save a future plan even while access is blocked; settlement and walking still
 require a safe route. Opening a doorway re-evaluates a waiting plan, while a
 manual move remains paused until the next phase.
@@ -779,7 +881,7 @@ it moves 0.24 world units perpendicular to the face toward the camera, twists
 about 10 degrees around the face normal, and fades. **Fade fall** drops the
 piece with acceleration along world-down while fading. **Fade static** fades
 in place. Each defaults to **250 ms**; Devtools → World exposes the style and
-an independent 0–1000 ms duration for each. These are session settings. Zero
+an independent 0–1000 ms duration for each. These are included in the Devtools save. Zero
 or reduced-motion mode skips the visual effect. A successful cut produces one
 light haptic tap; rejected cuts, drawing, loading, and undo/redo do not.
 
@@ -831,8 +933,7 @@ awarding XP or changing the clock. It chooses again next phase. Furniture moves
 also reconcile activities that no longer have a usable destination.
 
 Properties selects geometric entities without category filters. Friend hover
-shows statistics; double-tap exposes plans. Housing assignment from the roster
-retains its room-only picking behavior.
+shows the name and combined thought/actions; tapping opens the split-view card.
 
 ### Friend-owned crafting
 
@@ -870,10 +971,13 @@ production run without rendering a scene.
 
 ### Selected furniture rotation and movement
 
-The right-hand rotation action turns furniture 90 degrees in place, including its
-supported pieces and owner-relative cuts. Support, wall, object and friend
-clearance checks reject invalid turns without changing the world. Each accepted
-turn is one undo step and retains inventory and entity identities.
+The right-hand rotation action picks up furniture at the reticle and opens a
+continuous rotation handle. Dragging the handle changes the angle; camera panning
+translates the held preview. A world tap places it, while X or Escape cancels.
+An invalid placement keeps the preview held so it can be repositioned. Supported
+pieces, shadows and owner-relative cuts follow the rotation. Support, wall,
+object and friend clearance are checked again on placement. The combined move
+and rotation is one undo step and retains inventory and entity identities.
 Furniture move actions keep the original grab offset and support height; they do
 not use the friend pickup lift or snap immediately to the reticle. Dragging and
 camera panning move the grounded preview continuously. After tapping Move,
@@ -886,14 +990,15 @@ pickup animation and reticle-centered carry preview.
 
 Discovery collects a friend without choosing its permanent home. `FriendResidency`
 saves one floor tile, a point on that tile, and an optional bed ID. This is separate
-from `homeVolume` (the existing movement/room context) and all three schedule
-slots. Assigning residency does not move the friend, change any schedule, or alter
+from `homeVolume` (the existing movement/room context) and the enabled daytime
+slots. Assigning residency refreshes the fallback travel destination but does not move
+the friend, change any saved daytime schedule, or alter
 happiness. Residency-specific sleep benefits and penalties are deliberately deferred.
 Older saves without residency load normally and request a home assignment.
 
 The home action on a friend's properties or isolated plan controls opens the
 unified assignment view with Residence selected. Panning an intact floor tile
-or bed under the reticle and tapping the world commits that location.
+or bed under the reticle and pressing the Picker checkmark commits that location.
 A tile automatically uses an available bed or twin bed, otherwise records floor
 sleeping. Beds have one resident; new beds can accommodate existing floor sleepers.
 Removing or moving a bed away falls back to floor sleeping on the original tile.
@@ -918,65 +1023,74 @@ undo, deletion and load cannot leave stale notifications behind.
 
 ### Unified friend assignment view
 
-`FriendAssignmentTheme` defines pink Residence, yellow Morning, orange Afternoon,
-and blue Evening. One row reads Residence → Morning → Afternoon → Evening →
-Residence. Both home endpoints share the same selection and assignment. Set slots
-use colored backgrounds; unset or invalidated slots have transparent backgrounds
-and half-opacity icons. Explicit
-assignments determine this state, not the runtime home-floor fallback. The active
-phase also retains its Play / Work / Rest activity toggle beside the friend's name.
-Its space is reserved for Residence too, keeping the button row at a fixed height.
-Selection and location labels below the buttons are omitted. Tapping any assigned
-slot, including the currently selected slot or either Residence endpoint, pans to
-its saved location without changing the assignment or zoom. Unset slots select the
-tool while leaving the camera in place.
+`FriendAssignmentTheme` defines pink Residence and samples a yellow-to-red
+palette for daytime. One slot uses the midpoint orange; two use yellow and red;
+three use yellow, orange, and red. The friend card presents Residence once,
+followed by the active daytime slots. Slot labels are Daytime, 1/2–2/2, or
+1/3–3/3. Assigned cards have colored backgrounds; unset or invalidated cards have
+transparent backgrounds and half-opacity icons. Explicit assignments determine
+this state, not the runtime home-floor fallback. Each card shows its destination
+name and opens the full-canvas Picker at that saved location; unset slots open at
+the friend. Confirmation or cancellation returns to the same card. There is no
+separate assignment toolbar or activity toggle.
 
-The world uses a dark statistics-style presentation with exterior walls at 50%
-opacity. Assigned logical rooms tint all their floors, furniture, and interior
-partitions in the assignment palette. Assigned interior walls become fully opaque;
-contents remain solid and readable. In shared rooms the active assigned slot
-controls the contents' tint, while solid floor sections retain the other slot
-colors. Normal pan, zoom, and rotation
-work without changing the camera viewport. Existing assignments are always drawn
-in their theme colors, independently of the active tool; the reticle's candidate
-has the selected color outline or a red outline when invalid. Floors retain their
-actual cut regions and furniture uses its top surface. Outdoor locations use
-half-unit patches. Assignments sharing one surface are grouped into solid halves,
-thirds, or quadrants, clipped to the surface, with no blended gradients. The two
-residence buttons represent one spatial assignment, not two color segments.
+The Picker gently dims the world with exterior walls at 50% opacity. It highlights
+only assigned furniture, using a full-object silhouette across all component
+meshes, rather than outlining its top surface or tinting its room. Solid 5 px ink
+and a wider halo are rendered at display resolution for both Canvas and GPU.
+Shared objects divide the outline into distinct assignment-color sections.
 
-The assignment map also projects line arrows for Residence → Morning → Afternoon
-→ Evening → Residence. Each leg uses its destination color; parallel lanes keep
-shared and reverse legs readable. Routes traverse the volume graph inside rooms
-and use floor-supported doorway connections across room boundaries, with a
-waypoint at each doorway. Walls and windows never imply a connection. Missing,
-unset, outdoor-only, or disconnected endpoints do not get invented routes, and
-same-volume assignments need no travel arrow. These are topology diagrams, not
-furniture-avoidance walking paths.
+Choosing a floor spot stores its floor-local coordinates and displays a circular
+occupation zone at that point, without assigning the whole logical room. Bare
+ground uses world coordinates. Zones have radius 0.3 world units and 5 px colored
+outlines; floor holes and boundaries clip them. Different points in one room are
+independent zones; identical assignments share discrete colored sections. An
+explicit floor residency persists `floorOnly`, so adding a nearby bed cannot
+silently turn it into a furniture assignment. Existing automatic-bed assignments
+retain their legacy behavior.
 
-Assignment icons are grouped at each assigned volume's graph center, slightly
-above its floor; furniture assignments use their containing volume. Shared slots
-form a centered group with the active slot outlined. Outdoor icons stay at their
-saved ground location. `FriendAssignmentMap` computes marker anchors and routes
-without rendering; the view caches it across camera changes and invalidates it
-when assignments or world topology change, including edits and undo/redo.
+`FriendAssignmentLinks` builds ownership groups independently of rendering and
+travel feasibility. Thin continuous lines run from each friend's live 3D position
+to the destination center, drawn over geometry in both renderers without a dark
+outline. Small solid dots terminate both ends. Shared destinations use slim
+parallel lines in the individual assignment colors. Room routes use the same
+unoutlined line-and-dot treatment.
+Each furniture occupant appears as a small solid dot in their friend color, with no portrait
+or background disc. Dots default to 10 pixels across, slightly larger than the
+8-pixel room graph nodes. Multiple occupants form one centered horizontal row
+with 4-pixel gaps above their destination. Devtools → World → Occupant dot size
+adjusts the diameter from 6 to 20 pixels.
 
+Floor and outdoor-ground assignments instead show a circle on the supporting
+plane at the assigned location, using the existing 0.3-world-unit occupation
+radius. Shared areas divide the perimeter into friend-colored arcs. These circles
+follow camera perspective and zoom and clip to intact floor geometry. Both circles
+and furniture dots are masked by visible foreground wall faces, preserving
+openings, cuts, and cutaways in Canvas and GPU views. Masks reuse the existing surface-ink visibility code. They persist while the
+camera, viewport and rendered wall state are unchanged; friend-only scene updates
+do not rebuild occupancy widgets. Per-view wall bounds reject unrelated walls,
+mask paths cover only the marker bounds, and projection matrices are shared.
+Selected connection lines repaint separately from the static occupancy layer.
 
-Outdoor floor tiles are independent assignment areas even when the connectivity
-graph groups them into one large logical room. Color fills and furniture tinting
-follow only the assigned tile and its actual support graph (including objects
-stacked on furniture). Adjacent outdoor tiles can carry separate slot colors.
-Reticle-based removal uses the same tile identity. Indoor assignments still cover
-the whole enclosed logical room; bare ground keeps its half-unit tile grid.
+Occupancy markers remain available throughout the world view, across tool modes
+and after dismissing friend selection. Devtools → World → Occupant dots toggles
+them (on by default; retained with **Save**), without hiding selection links or changing
+assignments. Dashed connections remain limited to selection and Picker context.
+Each friend gets one marker per destination; multiple furniture dots form a
+centered row above the object. Occupied
+reticle targets expose their existing owners, including a bed that the active
+friend cannot claim. Previewing this ownership does not change validation or
+saved assignments. Missing objects and uncollected friends add no links.
 
-Double-tapping an assigned toolbar button clears only that slot. Double-tapping
-the world also clears the active assignment when its room or outdoor location is
-under the reticle. Single button taps still pan immediately. Clearing Residence
-restores its required-home alert; clearing a time slot preserves its activity.
-Both changes use the normal save and undo paths. Toolbar backgrounds/icons, room
-colors, and the 3D assignment markers/routes fade over 240 ms, without delaying
-model changes or navigation; reduced motion applies the new state immediately.
-Outgoing colors remain available until the fade finishes, including rapid edits.
+Room/doorway routes remain in the headless assignment map for topology and
+movement. The selection and Picker UI show direct ownership links instead of
+travel arrows. Assignment colors and outlines continue to identify objects and
+local floor zones.
+
+Double-tapping an assigned card clears that slot. World taps in the Picker
+preview the reticle target; checkmark or double-tap accepts it and X rolls it
+back. Assignment colors, zones, and object outlines fade over 200 ms. Preview
+changes never enter world saves, simulation, or undo history before acceptance.
 
 The view suppresses contextual friend actions, drawing overlays, and proximity
 wall fading. Its tint and opacity are presentation-only; closing restores normal
@@ -1028,3 +1142,62 @@ twice. The snapshot is invalidated by world changes and reused across camera
 frames and metric switches; rendering only projects cached floor/wall geometry.
 The former rate controls, badges and revenue tint are hidden. Their saved rates
 and economy/controller APIs remain intact for later use.
+
+### Subdivided schedule persistence
+
+Version 9 saves `dayTick`, each friend’s `daytimeDivisions`, initialized-slot count, and integer reward
+remainders. Older saves with stored schedules retain their saved slot contents. Versions 1–7 default to one daytime slot, retain all saved locations
+and pipelines, and map their old clock to daytime start, halfway, or sleep. The
+old morning/afternoon/evening enum keys remain storage identifiers for the three
+daytime slots; they no longer dictate sleep. Version-7 files receive a backup
+before upgraded autosaves. `daytime_test.dart` covers budgets, mixed boundaries,
+residency sleep, migration, persistence, and level caps; `daytime_view_test.dart`
+covers stacked-circle expansion, inheritance, double-tap removal, and centered
+phone/landscape layouts throughout the animation.
+
+Version 9 removes per-slot activity choices. Versions 1–8 retain all location
+references, residency, division counts, and crafting data, while ignoring legacy
+activity fields. Version-8 autosaves are backed up before replacement.
+`contextual_assignments_test.dart` covers furniture meanings, automatic desk
+production, deletion/undo/load, and migration of contradictory old overrides.
+
+### Furniture floor clearance and action alerts
+
+Furniture meshes receive a shared presentation lift above the rendered floor
+slab and blob shadows, preserving bottom edges even for thin rugs. Batched and
+colored meshes, previews, stacked items and owner-relative cuts use the same
+transform; logical support geometry and saved placements are unchanged.
+
+Rejected room actions show red, shadowed text above the open subtoolbar (or the
+main toolbar when closed). The text briefly pulses and disappears after
+three seconds. A new rejection replaces it and restarts that timeout. Reduced
+motion keeps the text steady. Preview validation alone does not show an alert.
+
+### Occupancy overlay performance
+
+The wall-occlusion overlay previously rebuilt on every scene notification,
+including friend animation. Each destination traversed every wall and repeated
+camera-matrix construction per vertex, then built a full-viewport path difference.
+The retained visibility cache now invalidates for projection/viewport changes,
+wall visibility, geometry, transform, clipping or sidedness changes. Equivalent
+mesh wrappers and unchanged wall colors preserve it. Marker bounds prune wall
+work during panning; offscreen furniture markers are skipped. The path cache is
+bounded to 128 entries while furniture moves through a stationary view.
+
+`occupancy_performance_test.dart` provides a serial, paired markers-on/off CPU
+benchmark. In the 2026-12-28 host/debug run with 16 visible wall meshes, 32
+furniture destinations and 8 floor circles, median overlay update time fell from
+42.289 ms to 4.079 ms while panning, and from 41.424 ms to 0.021 ms for scoped
+friend animation updates. These are isolated Flutter widget-test CPU measurements,
+not end-to-end frame times or device GPU/FPS claims. Raw before/after results are
+in `docs/benchmarks/occupancy-overlay-2026-12-28.json`.
+
+Run serially with `flutter test test/room_builder/occupancy_performance_test.dart
+--concurrency=1 --dart-define=OCCUPANCY_BENCHMARK_OUTPUT=/tmp/occupancy.json`.
+Visibility regression tests cover openings, cutaways, perspective/orthographic
+projection, floor cuts, bounded-mask equivalence, and cache invalidation.
+
+The broader Protoplane camera suite also reports an existing landscape pinch/orbit
+failure at `room_camera_test.dart:147` (target drift of about 0.58019). The same
+failure reproduces when restoring the previous per-vertex projection path;
+occupancy and drawing-visibility regression checks pass.

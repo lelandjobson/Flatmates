@@ -16,6 +16,38 @@ RoomBuilderController homeWorld() {
 
 void main() {
   test(
+    'explicit floor occupation stays a zone through beds, save/load and undo',
+    () {
+      final world = homeWorld();
+      final friend = world.friends['friend-1']!;
+      final floor = world.volumes.first.id;
+      world.assignResidency(
+        friend.id,
+        floor,
+        const Offset(.3, .3),
+        floorOnly: true,
+      );
+      final bed = furniture(world, RoomItem.bed, const Offset(.9, .9));
+      expect(friend.residency!.bedId, isNull);
+      expect(world.residencyLocation(friend)!.entityId, floor);
+      final loaded = RoomBuilderController.fromJson(world.toJson());
+      addTearDown(loaded.dispose);
+      expect(loaded.friends[friend.id]!.residency!.floorOnly, true);
+      expect(loaded.friends[friend.id]!.residency!.bedId, isNull);
+      world.assignResidency(
+        friend.id,
+        floor,
+        const Offset(.9, .9),
+        bedId: bed.id,
+      );
+      expect(friend.residency!.bedId, bed.id);
+      world.history(false);
+      expect(world.friends[friend.id]!.residency!.floorOnly, true);
+      expect(world.friends[friend.id]!.residency!.bedId, isNull);
+    },
+  );
+
+  test(
     'discovery alerts and blocks both phase entry points without side effects',
     () async {
       final w = homeWorld();
@@ -40,10 +72,10 @@ void main() {
       expect(w.canAdvancePhase, true);
       await w.advancePhasePersisted((staged) async {
         saved = true;
-        expect(staged.phase, DayPhase.afternoon);
+        expect(staged.phase, DayPhase.evening);
       });
       expect(saved, true);
-      expect(w.phase, DayPhase.afternoon);
+      expect(w.phase, DayPhase.evening);
     },
   );
 

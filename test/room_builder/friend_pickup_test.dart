@@ -35,11 +35,6 @@ void main() {
         final originalCenter = selection.center(friend, w, scene)!;
         state.navigation.animateLookAt(originalCenter, preserveHeight: true);
         await tester.pumpAndSettle();
-        await tester.tapAt(
-          tester.getCenter(find.byKey(const Key('room-world'))),
-        );
-        await tester.pump(kDoubleTapTimeout);
-        await tester.pumpAndSettle();
         final camera = scene.camera!;
         final move = find.byKey(const Key('selection-move'));
         final bounds = projectedBounds(friend, w, scene, camera, size)!;

@@ -7,6 +7,7 @@ import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/presentation.dart' show itemMeshes;
 import 'package:flatmates/room_builder/dev_tools.dart';
+import 'package:flatmates/room_builder/friend_navigation.dart';
 
 void main() {
   late RoomBuilderController world;
@@ -16,6 +17,78 @@ void main() {
   });
   tearDown(() => world.dispose());
   RoomSurface floor() => world.surface(world.rooms.first.id, 'floor')!;
+
+  test(
+    'moving furniture snaps flush without colliding with its old footprint',
+    () {
+      expect(
+        world.place(
+          world.preview(
+            RoomItem.desk,
+            const Offset(.75, .2),
+            support: floor(),
+            snap: false,
+          ),
+        ),
+        isNull,
+      );
+      final desk = world.entities.values.last;
+      final before = world.encode();
+      final wall = world.surface(world.rooms.first.id, 'wall-0-0')!;
+      final move = world.previewMoveAgainstWall(
+        desk.id,
+        wall,
+        .75,
+        Vector3(.75, 2, 2),
+      );
+      expect(move.valid, true);
+      expect(move.entity!.id, desk.id);
+      expect(move.entity!.object.region.bounds.top, closeTo(.01, 1e-8));
+      expect(world.encode(), before);
+    },
+  );
+
+  test(
+    'friends at wall bases keep navigation clearance and never jump through a blocked wall',
+    () {
+      final wall = world.surface(world.rooms.first.id, 'wall-0-0')!;
+      final anchor = world.wallFloorTarget(
+        wall,
+        .75,
+        Vector3(.75, 2, 2),
+        halfAlong: friendWallClearance,
+        halfDepth: friendWallClearance,
+      )!;
+      final point = anchor.floor.frame.point(anchor.point);
+      final ground = Offset(point.x, -point.z);
+      expect(ground.dy, closeTo(.01 + friendWallClearance, 1e-6));
+      expect(world.friendDropIssue('friend-1', ground), isNull);
+      expect(
+        world.place(
+          world.preview(
+            RoomItem.desk,
+            const Offset(.75, .2),
+            support: floor(),
+            snap: false,
+          ),
+        ),
+        isNull,
+      );
+      expect(world.friendDropIssue('friend-1', ground), isNotNull);
+      expect(
+        world
+            .wallFloorTarget(
+              wall,
+              .75,
+              Vector3(.75, 2, 2),
+              halfAlong: friendWallClearance,
+              halfDepth: friendWallClearance,
+            )!
+            .point,
+        anchor.point,
+      );
+    },
+  );
 
   test(
     'wall aiming places flush on the available floor, without grid drift',

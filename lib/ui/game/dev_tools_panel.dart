@@ -20,7 +20,7 @@ class DevToolsPanel extends StatelessWidget {
     super.key,
     required this.showGizmos,
     required this.onShowGizmosChanged,
-    required this.onPlaceCubeboy,
+    required this.onPlaceCube,
     required this.gaitId,
     required this.onGaitChanged,
     required this.nightSwatchId,
@@ -52,7 +52,7 @@ class DevToolsPanel extends StatelessWidget {
 
   final bool showGizmos;
   final ValueChanged<bool> onShowGizmosChanged;
-  final VoidCallback onPlaceCubeboy;
+  final VoidCallback onPlaceCube;
   final String gaitId;
   final ValueChanged<String> onGaitChanged;
   final String nightSwatchId;
@@ -373,7 +373,7 @@ class DevToolsPanel extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 6),
-                _AssetButton(label: 'Cubeboy', onTap: onPlaceCubeboy),
+                _AssetButton(label: 'cube', onTap: onPlaceCube),
                 const SizedBox(height: 10),
                 const _CategoryHeader('Structures'),
                 const SizedBox(height: 10),

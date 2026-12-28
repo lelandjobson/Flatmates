@@ -1,3 +1,4 @@
+import 'editing_helpers.dart' show openFriendResidence;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,34 +47,34 @@ void main() {
       final before = w.encode();
       await tester.tap(alert);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('friend-assignment-tools')), findsOneWidget);
+      expect(find.byKey(const Key('picker-status')), findsOneWidget);
       expect(find.byKey(const Key('friend-assignment-map')), findsOneWidget);
       expect(find.byKey(const Key('selection-move')), findsNothing);
-      await tester.tap(find.byKey(const Key('close-assignments')));
+      await tester.tap(find.byKey(const Key('picker-cancel')));
       await tester.pumpAndSettle();
       expect(w.encode(), before);
-      await tester.tap(find.byKey(const Key('friend-residency')));
+      await openFriendResidence(tester);
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(w.encode(), before);
-      await tester.tap(find.byKey(const Key('friend-residency')));
+      await openFriendResidence(tester);
       await tester.pumpAndSettle();
       await screenshot(tester, 'residency-picking-${size.width.toInt()}');
-      await tester.tapAt(size.center(Offset.zero));
+      await tester.tap(find.byKey(const Key('picker-confirm')));
       await tester.pumpAndSettle();
       expect(w.friends[friend.id]!.residency?.tileId, w.volumes.first.id);
       expect(w.friends[friend.id]!.toJson()['schedule'], schedules);
       expect(find.byKey(const Key('room-alerts')), findsNothing);
       expect(
         (tester.state(find.byType(RoomBuilderView)) as dynamic).residencyPick,
-        friend.id,
+        isNull,
       );
-      await tester.tap(find.byKey(const Key('close-assignments')));
+      await tester.tap(find.byKey(const Key('close-friend-card')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('advance-phase')));
       await tester.pumpAndSettle();
-      expect(w.phase, DayPhase.afternoon);
+      expect(w.phase, DayPhase.evening);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     });

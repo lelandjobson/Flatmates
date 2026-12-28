@@ -1,4 +1,3 @@
-import 'editing_helpers.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -115,19 +114,9 @@ void main() {
         if (!reduced) {
           expect(actor.body.position.y, greaterThan(actor.lift + .1));
           await screenshot(tester, 'mystery-friend-reveal');
-          // Enter architectural focus before the reveal finishes. Its animation
-          // must keep the non-focused friend at the background opacity.
-          await selectCutTool(tester);
-          await tester.pump();
-          final center = tester.getCenter(find.byKey(const Key('room-world')));
-          await tester.tapAt(center);
-          await tester.pump(const Duration(milliseconds: 60));
-          await tester.tapAt(center);
-          await tester.pump(const Duration(milliseconds: 100));
-          expect(actor.body.material.opacity, .15);
-          expect(actor.eyes.material.opacity, .15);
+          expect(find.byKey(const Key('friend-card')), findsOneWidget);
           await tester.pumpAndSettle();
-          await tester.tap(find.byKey(const Key('exit-isolation')));
+          await tester.tap(find.byKey(const Key('close-friend-card')));
           await tester.pumpAndSettle();
           expect(actor.body.visible, true);
           expect(actor.eyes.visible, true);

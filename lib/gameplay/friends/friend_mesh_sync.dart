@@ -17,7 +17,7 @@ String friendBodyMeshId(String instanceId) => 'friend_${instanceId}_body';
 
 /// Scale / sit-on-ground / eye layout for GameView friend meshes.
 class FriendMeshLayout {
-  /// Cubeboy occupies a 2×2 subtile footprint.
+  /// The cube occupies a 2×2 subtile footprint.
   static const int subtileSpan = 2;
 
   static double worldSize({

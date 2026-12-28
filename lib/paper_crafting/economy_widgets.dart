@@ -41,7 +41,7 @@ class _FinanceToolsState extends State<FinanceTools> {
         entity.id: entity.item.label,
     };
     if (!locations.containsKey(selected)) selected = locations.keys.firstOrNull;
-    final reportDay = world.phase == DayPhase.morning
+    final reportDay = world.dayTick == 0
         ? math.max(1, world.day - 1)
         : world.day;
     return Column(

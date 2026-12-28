@@ -36,6 +36,8 @@ void main() {
       );
       final desk = furniture(w, RoomItem.desk, const Offset(.4, .9));
       assignFixtureResidencies(w);
+      w.friends['friend-1']!.progressionLevel = 3;
+      w.friends['friend-1']!.daytimeDivisions = 3;
       await tester.pumpWidget(app(w));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Properties'));
@@ -46,52 +48,25 @@ void main() {
       properties.selection.select((kind: SelectionKind.friend, id: 'friend-1'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('activity-morning')), findsNothing);
-      expect(find.byKey(const Key('friend-stats')), findsOneWidget);
-      await isolateFriend(tester);
-      await tester.ensureVisible(find.byKey(const Key('activity-morning')));
-      for (final phase in DayPhase.values) {
-        expect(
-          find.byKey(ValueKey('activity-${phase.name}')).hitTestable(),
-          findsOneWidget,
-        );
-      }
-      final cardY = [
-        for (final phase in DayPhase.values)
-          tester.getTopLeft(find.byKey(ValueKey('schedule-${phase.name}'))).dy,
-      ];
-      expect(cardY.toSet().length, 1);
-      await tester.tap(find.byKey(const Key('activity-morning')));
-      await tester.pumpAndSettle();
-      expect(
-        w.friends['friend-1']!.schedule[DayPhase.morning]!.activity,
-        ScheduledActivity.work,
-      );
+      await openFriendCard(tester);
+      expect(find.byKey(const Key('friend-card')), findsOneWidget);
       await screenshot(tester, 'friend-schedule-${size.width.toInt()}');
-      await tester.ensureVisible(find.byKey(const Key('location-morning')));
-      await tester.tap(find.byKey(const Key('location-morning')));
-      await tester.pumpAndSettle();
-      expect(find.byTooltip('Close assignments'), findsOneWidget);
+      await pickFriendSlot(tester, 'morning', 1);
+      expect(find.byKey(const Key('picker-confirm')), findsOneWidget);
       final view = find.byType(SceneView);
       final camera = tester.widget<SceneView>(view).scene.camera!;
       camera.setPosition(Vector3(.4, 8, -.9));
       camera.setTarget(Vector3(.4, 0, -.9));
       camera.setUp(Vector3(0, 0, -1));
       camera.orthographicScale = 1;
-      final at = camera.projectToScreen(
-        Vector3(.4, .35, -.9),
-        tester.getSize(view),
-      )!;
-      await tester.tapAt(tester.getTopLeft(view) + at);
+      await tester.tap(find.byKey(const Key('picker-confirm')));
       await tester.pumpAndSettle();
       expect(
         w.friends['friend-1']!.schedule[DayPhase.morning]!.location!.entityId,
         desk.id,
       );
-      await tester.tap(find.byKey(const Key('close-assignments')));
-      await tester.pumpAndSettle();
-      await isolateFriend(tester);
-      await tester.ensureVisible(find.byKey(const Key('pipeline-morning')));
-      await tester.tap(find.byKey(const Key('pipeline-morning')));
+      await tester.ensureVisible(find.byKey(const Key('friend-card-crafting')));
+      await tester.tap(find.byKey(const Key('friend-card-crafting')));
       await tester.pumpAndSettle();
       expect(find.byType(FriendPipelineView), findsOneWidget);
       expect(find.text('0/9 actions'), findsOneWidget);
@@ -112,6 +87,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(w.friends['friend-1']!.pipeline.nodes.length, 1);
       await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('close-friend-card')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('advance-phase')));
       await tester.pumpAndSettle();
@@ -149,11 +126,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    for (final icon in [
-      Icons.wb_twilight,
-      Icons.light_mode_outlined,
-      Icons.dark_mode_outlined,
-    ]) {
+    for (final icon in [Icons.light_mode_outlined, Icons.bedtime_outlined]) {
       expect(find.byIcon(icon), findsOneWidget);
       expect(find.text(w.phase.label), findsNothing);
       await tester.tap(find.byKey(const Key('advance-phase')));

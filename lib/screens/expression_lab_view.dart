@@ -56,9 +56,9 @@ class _ExpressionLabViewState extends State<ExpressionLabView>
   static const _tileWorld = 8.0;
 
   static final _stand = <String, (double x, double z)>{
-    kCubeboyFriend.id: (-1.7, 0.55),
-    kFrogmanFriend.id: (1.7, 0.55),
-    kConicoFriend.id: (0.0, -1.45),
+    kCubeFriend.id: (-1.7, 0.55),
+    kHexPrismFriend.id: (1.7, 0.55),
+    kConeFriend.id: (0.0, -1.45),
   };
 
   final _volumes = VolumeStore(
@@ -74,7 +74,7 @@ class _ExpressionLabViewState extends State<ExpressionLabView>
   late final GridMotif _gridMotif;
   late final Ticker _ticker;
 
-  String _selectedFriendId = kCubeboyFriend.id;
+  String _selectedFriendId = kCubeFriend.id;
   final Set<String> _visibleFriendIds = {
     for (final friend in kBedroomFriendTemplates) friend.id,
   };

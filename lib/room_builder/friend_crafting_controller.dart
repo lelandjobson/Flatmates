@@ -1,9 +1,22 @@
 part of 'controller.dart';
 
 extension FriendCrafting on RoomBuilderController {
+  /// Activity follows the current destination, never an independent saved choice.
+  ScheduledActivity scheduledActivity(RoomFriend friend, DayPhase slot) =>
+      activityAtLocation(scheduledLocation(friend, slot));
+
+  ScheduledActivity activityAtLocation(ActivityLocation? location) =>
+      activityForAssignmentItem(
+        activityLocationPoint(location) == null
+            ? null
+            : entities[location?.entityId]?.item,
+      );
+
   ActivityLocation? scheduledLocation(RoomFriend friend, DayPhase slot) {
     final explicit = friend.schedule[slot]!.location;
     if (explicit != null) return explicit;
+    final home = residencyLocation(friend);
+    if (home != null) return home;
     final floor = surface(friend.homeVolume ?? '', 'floor');
     if (floor == null || floor.regions.isEmpty) return null;
     final local = floor.frame.local(
@@ -91,11 +104,15 @@ extension FriendCrafting on RoomBuilderController {
   /// Projected player income: nightly contribution plus affordable scheduled rent.
   int estimatedFriendIncome(RoomFriend friend) {
     if (paper == null || !friend.collected) return 0;
+    final daytimeRent = friend.daytimeSlots.fold(0.0, (total, slot) {
+      final rent = locationRent(scheduledLocation(friend, slot));
+      return total +
+          (rent <= friend.spendingLimit ? rent / friend.daytimeCount : 0);
+    });
+    final nightRent = locationRent(residencyLocation(friend));
     return dailyFriendIncome(friend) +
-        DayPhase.values.fold(0, (total, phase) {
-          final rent = locationRent(scheduledLocation(friend, phase));
-          return total + (rent <= friend.spendingLimit ? rent : 0);
-        });
+        daytimeRent.floor() +
+        (nightRent <= friend.spendingLimit ? nightRent : 0);
   }
 
   ({int throughput, double quality}) workEnvironment(
@@ -108,7 +125,7 @@ extension FriendCrafting on RoomBuilderController {
 
   Iterable<({WorkRecord work, bool complete})> get dailyCrafting sync* {
     for (final friend in friends.values.where((f) => f.collected)) {
-      for (final slot in DayPhase.values) {
+      for (final slot in friend.daytimeSlots) {
         final record = crafting.records
             .where(
               (r) => r.day == day && r.phase == slot && r.friend == friend.id,
@@ -116,7 +133,7 @@ extension FriendCrafting on RoomBuilderController {
             .firstOrNull;
         if (record != null) {
           yield (work: record, complete: true);
-        } else if (friend.schedule[slot]!.activity == ScheduledActivity.work) {
+        } else if (scheduledActivity(friend, slot) == ScheduledActivity.work) {
           final location = scheduledLocation(friend, slot);
           final environment = workEnvironment(location);
           final products = <String, int>{};
@@ -145,16 +162,17 @@ extension FriendCrafting on RoomBuilderController {
     }
   }
 
-  String? setFriendActivity(
-    String id,
-    DayPhase slot,
-    ScheduledActivity activity,
-  ) {
+  String? setDaytimeDivisions(String id, int count) {
     if (productionBusy) return 'Wait for the phase to finish saving';
     final friend = friends[id];
     if (friend == null || !friend.collected) return 'Choose a collected friend';
+    if (count < 1 || count > friend.maxDaytimeDivisions) {
+      return 'Friend level too low';
+    }
+    if (friend.daytimeDivisions == count) return null;
     _change(() {
-      friend.schedule[slot]!.activity = activity;
+      friend.prepareDaytimeSlots(count);
+      friend.daytimeDivisions = count;
       _chooseActivities();
     }, geometryChanged: false);
     return null;
@@ -172,6 +190,7 @@ extension FriendCrafting on RoomBuilderController {
       return 'Choose furniture or a ground location';
     }
     _change(() {
+      friend.prepareDaytimeSlots(slot.index + 1);
       friend.schedule[slot]!.location = location;
       _chooseActivities();
     }, geometryChanged: false);
@@ -195,8 +214,8 @@ extension FriendCrafting on RoomBuilderController {
     if (issue != null) result.errors.add(issue);
     final location = scheduledLocation(friend, slot);
     if (!friend.collected ||
-        friend.schedule[slot]!.activity != ScheduledActivity.work) {
-      result.errors.add('Schedule this friend to work');
+        scheduledActivity(friend, slot) != ScheduledActivity.work) {
+      result.errors.add('Assign this friend to a desk');
     }
     if (location == null || _scheduledDestination(friend, location) == null) {
       result.errors.add('Choose a reachable work location');
@@ -208,14 +227,16 @@ extension FriendCrafting on RoomBuilderController {
     return result;
   }
 
-  void _completeScheduledWork(RoomFriend friend) {
-    final run = '$day/${phase.name}/${friend.id}';
+  void _completeScheduledWork(RoomFriend friend, int duration) {
+    final slot = activeDaytimeSlot(friend);
+    final run = '$day/$dayTick/${friend.id}';
     if (crafting.account.settledRuns.contains(run)) return;
-    final result = evaluateFriendWork(friend.id, phase);
-    final location = scheduledLocation(friend, phase);
+    final result = evaluateFriendWork(friend.id, slot);
+    final location = scheduledLocation(friend, slot);
     final environment = workEnvironment(location);
     final products = <String, int>{};
     if (result.valid) {
+      if (friend.timedAmount('pipelineWork', 1, duration) == 0) return;
       crafting.account.settle(run, result, friend.pipeline.revision);
       for (final product in result.products) {
         final entry = crafting.account.inventory[product.key]!;
@@ -247,7 +268,7 @@ extension FriendCrafting on RoomBuilderController {
     crafting.records.add(
       WorkRecord(
         day: day,
-        phase: phase,
+        phase: slot,
         friend: friend.id,
         location: location,
         quality: environment.quality,

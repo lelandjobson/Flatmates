@@ -17,8 +17,7 @@ class HalfDistanceAccelDecelCurve extends Curve {
       return 0.5 * Curves.easeInQuad.transform(clamped * 2);
     } else {
       // Second half of time → second half of distance (ease-out: 0 velocity at end)
-      return 0.5 +
-          0.5 * Curves.easeOutQuad.transform((clamped - 0.5) * 2);
+      return 0.5 + 0.5 * Curves.easeOutQuad.transform((clamped - 0.5) * 2);
     }
   }
 }
@@ -89,11 +88,11 @@ class FriendAnimationConfig {
     gatherAnimationDurationMs: 400,
   );
 
-  /// Default configuration for frogman friends
-  static const FriendAnimationConfig frogman = FriendAnimationConfig(
+  /// Default configuration for hexagonal prism friends
+  static const FriendAnimationConfig hexPrism = FriendAnimationConfig(
     movementCurve: halfDistanceAccelDecelCurve,
     gatherCurve: Curves.easeInOutBack, // Slight bounce
-    gatherRotation: math.pi / 4, // 45 degrees (frog crouch)
+    gatherRotation: math.pi / 4, // 45 degrees
     gatherAnimationDurationMs: 350,
   );
 
@@ -112,7 +111,7 @@ class FriendAnimationConfig {
   static FriendAnimationConfig forFriendType(String friendType) {
     return switch (friendType.toLowerCase()) {
       'cube' => cube,
-      'frogman' => frogman,
+      'hex_prism' || 'frogman' || 'frog' => hexPrism,
       'cone' => cone,
       _ => defaultConfig,
     };

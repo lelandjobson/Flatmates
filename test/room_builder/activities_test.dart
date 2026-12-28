@@ -1,3 +1,4 @@
+import 'assignment_helpers.dart';
 import 'residency_helpers.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -45,24 +46,20 @@ PipelineDefinition pillowPipeline({int level = 1}) => PipelineDefinition(
 );
 void main() {
   test(
-    'three schedule slots cycle independently and persist without skill progression',
+    'default daytime activity persists and alternates with home sleep without crafting skill progression',
     () {
       final w = scheduleWorld(), f = w.friends['friend-1']!;
       expect(f.skillLevel, 1);
       expect(f.moduleCapacity, 3);
       expect(f.actionBudget, 9);
-      for (final activity in ScheduledActivity.values) {
-        expect(w.setFriendActivity(f.id, DayPhase.morning, activity), isNull);
-        expect(f.schedule[DayPhase.morning]!.activity, activity);
-      }
-      expect(f.schedule[DayPhase.afternoon]!.activity, ScheduledActivity.work);
+      expect(w.scheduledActivity(f, DayPhase.morning), ScheduledActivity.play);
       final copy = RoomBuilderController.fromJson(jsonDecode(w.encode()));
       addTearDown(copy.dispose);
       expect(copy.encode(), w.encode());
       for (var i = 0; i < 6; i++) {
         w.advancePhase();
       }
-      expect(w.day, 3);
+      expect(w.day, 4);
       expect(w.phase, DayPhase.morning);
       expect(f.skillLevel, 1);
       expect(f.experience, 0);
@@ -147,14 +144,14 @@ void main() {
     }
   });
   test(
-    'scheduled work produces on phase completion, desk doubles yield at identical material cost',
+    'desk assignments produce with furniture throughput; floor assignments do not craft',
     () {
       for (final deskWork in [false, true]) {
         final w = scheduleWorld(), f = w.friends['friend-1']!;
         final desk = furniture(w, RoomItem.desk, const Offset(.9, .9));
         expect(w.saveFriendPipeline(f.id, pillowPipeline()), isNull);
         expect(
-          w.setFriendActivity(f.id, DayPhase.morning, ScheduledActivity.work),
+          assignFixtureFurniture(w, f.id, DayPhase.morning, RoomItem.desk),
           isNull,
         );
         expect(
@@ -168,15 +165,22 @@ void main() {
           isNull,
         );
         final result = w.evaluateFriendWork(f.id, DayPhase.morning);
-        expect(result.messages, isEmpty);
+        expect(result.valid, deskWork);
         final money = w.crafting.account.money,
             stock = w.stock[RoomItem.pillow]!;
         w.advancePhase();
-        expect(w.stock[RoomItem.pillow], stock + (deskWork ? 2 : 1));
-        expect(w.crafting.account.money, money - result.cost + result.refund);
-        final record = w.crafting.records.single;
-        expect(record.quality, deskWork ? 1.25 : 1);
-        expect(record.products['pillow'], deskWork ? 2 : 1);
+        expect(w.stock[RoomItem.pillow], stock + (deskWork ? 2 : 0));
+        expect(
+          w.crafting.account.money,
+          deskWork ? money - result.cost + result.refund : money,
+        );
+        if (deskWork) {
+          final record = w.crafting.records.single;
+          expect(record.quality, 1.25);
+          expect(record.products['pillow'], 2);
+        } else {
+          expect(w.crafting.records, isEmpty);
+        }
         final copy = RoomBuilderController.fromJson(jsonDecode(w.encode()));
         addTearDown(copy.dispose);
         expect(copy.encode(), w.encode());
@@ -189,7 +193,7 @@ void main() {
     () async {
       final w = scheduleWorld(), f = w.friends['friend-1']!;
       w.saveFriendPipeline(f.id, pillowPipeline());
-      w.setFriendActivity(f.id, DayPhase.morning, ScheduledActivity.work);
+      assignFixtureFurniture(w, f.id, DayPhase.morning, RoomItem.desk);
       final before = w.encode();
       await expectLater(
         w.advancePhasePersisted(
@@ -215,14 +219,11 @@ void main() {
     () {
       final w = scheduleWorld(), friend = w.friends['friend-1']!;
       w.saveFriendPipeline(friend.id, pillowPipeline());
-      w.setFriendActivity(friend.id, DayPhase.morning, ScheduledActivity.work);
-      final location = ActivityLocation(
-        w.volumes.first.id,
-        const Offset(.3, .3),
-      );
+      assignFixtureFurniture(w, friend.id, DayPhase.morning, RoomItem.desk);
+      final location = friend.schedule[DayPhase.morning]!.location!;
       w.setActivityLocation(friend.id, DayPhase.morning, location);
       w.advancePhase();
-      w.setFriendActivity(friend.id, DayPhase.morning, ScheduledActivity.rest);
+      assignFixtureFurniture(w, friend.id, DayPhase.morning, RoomItem.bed);
       final changed = pillowPipeline();
       changed.node('craft')!.blueprintId = 'desk';
       w.saveFriendPipeline(friend.id, changed);
@@ -231,20 +232,24 @@ void main() {
         (j) => j.work.phase == DayPhase.morning,
       );
       expect(completed.complete, isTrue);
-      expect(completed.work.products, {'pillow': 1});
+      expect(completed.work.products, {'pillow': 2});
       expect(completed.work.location!.toJson(), location.toJson());
-      final planned = jobs.singleWhere(
+      expect(jobs, hasLength(1));
+      friend.progressionLevel = 2;
+      w.setDaytimeDivisions(friend.id, 2);
+      assignFixtureFurniture(w, friend.id, DayPhase.afternoon, RoomItem.desk);
+      final planned = w.dailyCrafting.singleWhere(
         (j) => j.work.phase == DayPhase.afternoon,
       );
       expect(planned.complete, isFalse);
-      expect(planned.work.products, {'desk': 1});
+      expect(planned.work.products, {'desk': 2});
     },
   );
   test(
     'invalid work consumes no materials and records an actionable issue',
     () {
       final w = scheduleWorld(), f = w.friends['friend-1']!;
-      w.setFriendActivity(f.id, DayPhase.morning, ScheduledActivity.work);
+      assignFixtureFurniture(w, f.id, DayPhase.morning, RoomItem.desk);
       final money = w.crafting.account.money;
       w.advancePhase();
       expect(w.crafting.account.money, money);
@@ -275,7 +280,7 @@ void main() {
       final store = RoomBuilderStore(dir),
           loaded = await RoomBuilderStore(dir).load();
       addTearDown(loaded.dispose);
-      expect(loaded.toJson()['version'], 7);
+      expect(loaded.toJson()['version'], 9);
       expect(loaded.toJson().containsKey('workshop'), isFalse);
       expect(loaded.crafting.account.money, 137);
       expect(loaded.stock[RoomItem.pillow], w.stock[RoomItem.pillow]! + 2);

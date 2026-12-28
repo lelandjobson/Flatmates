@@ -36,7 +36,7 @@ class GpuRenderStats {
   final int renderWidth, renderHeight, guideDraws;
 }
 
-/// Session-only renderer selection and diagnostics; never saved with a world.
+/// Renderer preferences can be saved by Devtools; diagnostics remain transient.
 class SceneRendererController extends ChangeNotifier {
   SceneRendererController({SceneBackend backend = SceneBackend.auto})
     : _requested = backend;

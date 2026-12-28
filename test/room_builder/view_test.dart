@@ -213,6 +213,10 @@ void main() {
     (tester) async {
       final world = RoomBuilderController(roomSide: 1);
       addTearDown(world.dispose);
+      // Discovery has its own camera handoff; isolate rapid build taps here.
+      for (final friend in world.friends.values) {
+        friend.collected = true;
+      }
       world.roomSnapTolerance.value = 1; // Keep both rapid taps in range.
       await tester.pumpWidget(app(world));
       await tester.pumpAndSettle();

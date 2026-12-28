@@ -17,7 +17,7 @@ extension RoomDayPhase on DayPhase {
 
 enum RoomActivity {
   idle('Doing nothing'),
-  play('Playing'),
+  play('Relaxing'),
   work('Working'),
   rest('Resting');
 

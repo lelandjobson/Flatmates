@@ -9,6 +9,9 @@ import 'graphs.dart';
 const friendRadius = .10;
 const friendHeight = friendRadius * 2;
 const friendClearance = friendRadius + .02;
+const friendWallHalfThickness = .005;
+const friendWallClearance =
+    friendClearance + friendWallHalfThickness + geometryEpsilon;
 // Includes the .015 floor lift and up to .0255 of walking hop, plus headroom.
 const friendHeadroom = friendHeight + .05;
 const friendNavStep = .075;

@@ -1,3 +1,4 @@
+import '../user/friend_names.dart';
 import '../protoplane/drawing_graph.dart';
 import '../protoplane/surface_attachments.dart';
 import '../asmr/asmr_desk_chrome.dart' show AsmrMarqueePainter;
@@ -3464,7 +3465,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
           alignment: Alignment.centerLeft,
           child: Text(
             room.usable
-                ? '${room.resident!.label} · ${room.mood} · Comfort ${room.comfort}/100'
+                ? '${friendNameForId(room.residentId)} · ${room.mood} · Comfort ${room.comfort}/100'
                 : 'Bedroom · Missing: ${room.missing.join(', ')}',
             key: const ValueKey('bedroom-status'),
             maxLines: 2,
@@ -3493,7 +3494,7 @@ class _ProtoplaneConceptViewState extends State<ProtoplaneConceptView>
                     child: ActionChip(
                       avatar: const Icon(Icons.bed, size: 16),
                       label: Text(
-                        '${room.resident!.label} · ${room.comfort}/100',
+                        '${friendNameForId(room.residentId)} · ${room.comfort}/100',
                       ),
                       onPressed: () {
                         selectedObject = room.floorId;

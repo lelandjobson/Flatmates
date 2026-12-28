@@ -125,7 +125,7 @@ void main() {
 
   test('friend exposes focus only', () {
     expect(
-      ids(SelectableHit.friend('cubeboy')),
+      ids(SelectableHit.friend('cube')),
       [SelectionActionId.focusFriend],
     );
   });

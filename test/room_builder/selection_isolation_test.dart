@@ -143,7 +143,7 @@ void main() {
       },
     );
   }
-  for (final subject in ['desk', 'friend', 'floor', 'partition']) {
+  for (final subject in ['desk', 'floor', 'partition']) {
     for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
       testWidgets(
         'reticle isolates $subject and grows consistently with $kind',

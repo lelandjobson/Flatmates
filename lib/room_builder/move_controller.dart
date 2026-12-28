@@ -33,12 +33,43 @@ extension RoomMoving on RoomBuilderController {
     return null;
   }
 
+  RoomPlacement previewMoveAgainstWall(
+    String id,
+    RoomSurface wall,
+    double along,
+    Vector3 eye,
+  ) {
+    final original = entities[id];
+    if (original == null || !canPickUp(id)) {
+      return const RoomPlacement(null, 'Choose furniture');
+    }
+    final turns = original.quarterTurns;
+    final size = original.item.size;
+    final target = wallFloorTarget(
+      wall,
+      along,
+      eye,
+      halfAlong: (turns.isOdd ? size.height : size.width) / 2,
+      halfDepth: (turns.isOdd ? size.width : size.height) / 2,
+    );
+    return target == null
+        ? const RoomPlacement(null, 'Choose a supporting floor')
+        : previewMove(
+            id,
+            target.point,
+            support: target.floor,
+            snap: false,
+            alignment: target.alignment,
+          );
+  }
+
   RoomPlacement previewMove(
     String id,
     Offset point, {
     RoomSurface? support,
     bool snap = true,
     int? quarterTurns,
+    double? alignment,
   }) {
     final original = entities[id];
     if (original == null || !canPickUp(id)) {
@@ -50,7 +81,7 @@ extension RoomMoving on RoomBuilderController {
       point,
       support: support,
       quarterTurns: quarterTurns ?? original.quarterTurns,
-      alignment: original.alignment,
+      alignment: alignment ?? original.alignment,
       snap: snap,
       ignoredEntities: group,
       consumeStock: false,
@@ -67,7 +98,7 @@ extension RoomMoving on RoomBuilderController {
       support: next.support,
       face: next.face,
       quarterTurns: next.quarterTurns,
-      alignment: original.alignment,
+      alignment: next.alignment,
     );
     if (!proposal.valid) return RoomPlacement(moved, proposal.issue);
     if (group.contains(support?.owner)) {
@@ -127,6 +158,7 @@ extension RoomMoving on RoomBuilderController {
           delta,
           pivot: original.frame.point(original.object.region.bounds.center),
           turns: (moved.quarterTurns - original.quarterTurns) % 4,
+          alignment: moved.alignment - original.alignment,
         ),
     };
   }
@@ -136,14 +168,20 @@ extension RoomMoving on RoomBuilderController {
     Vector3 delta, {
     Vector3? pivot,
     int turns = 0,
+    double alignment = 0,
   }) => RoomEntity(
     e.item,
-    turns == 0
+    turns == 0 && alignment == 0
         ? e.object
         : e.object.copyWith(
             region: mapRegion(
               e.object.region,
-              (p) => rotatePlacementPoint(p, e.frame.local(pivot!), turns),
+              (p) => rotatePlacementPoint(
+                p,
+                e.frame.local(pivot!),
+                turns,
+                alignment,
+              ),
             ),
           ),
     CraftPlane.fromJson(
@@ -157,7 +195,7 @@ extension RoomMoving on RoomBuilderController {
     support: e.support,
     face: e.face,
     quarterTurns: (e.quarterTurns + turns) % 4,
-    alignment: e.alignment,
+    alignment: e.alignment + alignment,
   );
 
   String? rotateFurniture(String id) {
@@ -195,6 +233,7 @@ extension RoomMoving on RoomBuilderController {
       support: next.support == null ? null : surface(next.support!, next.face!),
       snap: false,
       quarterTurns: next.quarterTurns,
+      alignment: next.alignment,
     );
     if (!fresh.valid) {
       return _reject(OperationOpcode.placementRejected, fresh.issue!);
@@ -206,15 +245,22 @@ extension RoomMoving on RoomBuilderController {
     final newCenter = moved.frame.point(moved.object.region.bounds.center);
     if ((oldCenter - newCenter).length < geometryEpsilon &&
         original.support == moved.support &&
-        original.quarterTurns == moved.quarterTurns) {
+        original.quarterTurns == moved.quarterTurns &&
+        (original.alignment - moved.alignment).abs() < geometryEpsilon) {
       return null;
     }
     final group = _movedGroup(original, moved);
     final turns = (moved.quarterTurns - original.quarterTurns) % 4;
+    final alignment = moved.alignment - original.alignment;
     _change(() {
-      if (turns != 0) {
+      if (turns != 0 || alignment != 0) {
         List<double> rotateVector(Vector3 v) {
-          final xy = rotatePlacementPoint(Offset(v.x, v.y), Offset.zero, turns);
+          final xy = rotatePlacementPoint(
+            Offset(v.x, v.y),
+            Offset.zero,
+            turns,
+            alignment,
+          );
           return [xy.dx, xy.dy, v.z];
         }
 
@@ -234,6 +280,7 @@ extension RoomMoving on RoomBuilderController {
                         p,
                         owner.object.region.bounds.center,
                         turns,
+                        alignment,
                       ),
                   ],
             cut: mark.cut,

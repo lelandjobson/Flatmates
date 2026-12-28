@@ -6,9 +6,7 @@ import 'controller.dart';
 import 'friends.dart';
 import 'friend_simulation.dart';
 import 'selection.dart';
-import 'friend_work_widgets.dart';
 import 'alerts_widget.dart';
-import 'assignment_widgets.dart';
 
 class RoomDayControls extends StatelessWidget {
   const RoomDayControls({
@@ -32,19 +30,15 @@ class RoomDayControls extends StatelessWidget {
               ? Duration.zero
               : const Duration(milliseconds: 180),
           child: Icon(
-            switch (world.phase) {
-              DayPhase.morning => Icons.wb_twilight,
-              DayPhase.afternoon => Icons.light_mode_outlined,
-              DayPhase.evening => Icons.dark_mode_outlined,
-            },
-            key: ValueKey(world.phase),
-            semanticLabel: world.phase.label,
+            world.isNight ? Icons.bedtime_outlined : Icons.light_mode_outlined,
+            key: ValueKey(world.dayTick),
+            semanticLabel: world.isNight ? 'Sleep' : 'Daytime',
             size: 22,
           ),
         ),
         IconButton(
           key: const Key('advance-phase'),
-          tooltip: world.phase == DayPhase.evening ? 'Next day' : 'Next phase',
+          tooltip: world.isNight ? 'Next day' : 'Next phase',
           onPressed: onAdvance,
           icon: const Icon(Icons.skip_next),
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
@@ -96,66 +90,11 @@ class RoomProperties extends StatelessWidget {
           ? '${e.object.region.bounds.width.toStringAsFixed(2)} × ${e.object.region.bounds.height.toStringAsFixed(2)} u'
           : '';
       if (f?.collected == true && selection.assigning == null) {
-        final header = Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Flexible(
-              child: Text(
-                '${f!.emoji} ${f.displayName}',
-                key: const Key('properties-name'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            if (onResidency != null)
-              IconButton(
-                key: const Key('friend-residency'),
-                onPressed: () => onResidency!(f),
-                icon: const Icon(
-                  Icons.home_outlined,
-                  semanticLabel: 'Residency',
-                ),
-              ),
-            if (selection.selected != null)
-              IconButton(
-                key: const Key('clear-selection'),
-                tooltip: 'Stop following',
-                onPressed: () => selection.select(null),
-                icon: const Icon(Icons.close),
-              ),
-          ],
-        );
-        final stats = FriendStats(world: world, friend: f);
-        final summary = onAssignments == null
-            ? null
-            : FriendAssignmentSummary(
-                world: world,
-                friend: f,
-                onPressed: () => onAssignments!(f),
-              );
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            if (MediaQuery.sizeOf(context).height < 500 &&
-                constraints.maxWidth >= 460) {
-              return Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [header, stats],
-                    ),
-                  ),
-                  if (summary != null) ...[const SizedBox(width: 12), summary],
-                ],
-              );
-            }
-            return SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [header, stats, ?summary],
-              ),
-            );
-          },
+        return Text(
+          f!.displayName,
+          key: const Key('properties-name'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         );
       }
       return SingleChildScrollView(
@@ -226,7 +165,9 @@ class RoomFriendThought extends StatelessWidget {
     required this.feeling,
     required this.urgent,
     this.onResidency,
+    this.caretAlignment = Alignment.bottomCenter,
   });
+  final Alignment caretAlignment;
   final RoomFriend friend;
   final String feeling;
   final bool urgent;
@@ -239,37 +180,32 @@ class RoomFriendThought extends StatelessWidget {
       onTap: urgent && onResidency != null ? () => onResidency!() : null,
       child: AlertPulse(
         severity: urgent ? RoomAlertSeverity.urgent : RoomAlertSeverity.info,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 42,
-              height: 36,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: urgent
-                  ? const Icon(
-                      Icons.home_outlined,
-                      color: Color(0xffb75145),
-                      semanticLabel: 'Residency needed',
-                    )
-                  : Text(
-                      friend.collected ? feeling : '?',
-                      key: ValueKey('friend-thought-${friend.id}'),
-                      style: TextStyle(
-                        fontSize: 23,
-                        color: friend.collected
-                            ? null
-                            : const Color(0xff50565c),
-                        fontWeight: friend.collected ? null : FontWeight.bold,
+        child: CustomPaint(
+          painter: ThoughtBubblePainter(caretAlignment),
+          child: SizedBox(
+            width: 58,
+            height: 52,
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Center(
+                child: urgent
+                    ? const Icon(
+                        Icons.home_outlined,
+                        color: Color(0xffb75145),
+                        semanticLabel: 'Residency needed',
+                      )
+                    : Text(
+                        friend.collected ? feeling : '?',
+                        key: ValueKey('friend-thought-${friend.id}'),
+                        style: TextStyle(
+                          fontSize: 23,
+                          color: const Color(0xff50565c),
+                          fontWeight: friend.collected ? null : FontWeight.bold,
+                        ),
                       ),
-                    ),
+              ),
             ),
-            CustomPaint(size: const Size(10, 7), painter: _Caret()),
-          ],
+          ),
         ),
       ),
     ),
@@ -419,11 +355,11 @@ class RoomFriendOverlay extends StatelessWidget {
             viewport,
           );
           if (bounds == null) continue;
-          final left = (bounds.center.dx - 21)
-              .clamp(4.0, math.max(4.0, viewport.width - 46))
+          final left = (bounds.right + 12)
+              .clamp(4.0, math.max(4.0, viewport.width - 62))
               .toDouble();
-          final top = math.max(4.0, bounds.top - 48);
-          final thoughtRect = Rect.fromLTWH(left, top, 42, 43);
+          final top = math.max(4.0, bounds.top - 52);
+          final thoughtRect = Rect.fromLTWH(left, top, 58, 52);
           if (availableBounds != null &&
               (!availableBounds!.contains(thoughtRect.topLeft) ||
                   !availableBounds!.contains(thoughtRect.bottomRight))) {
@@ -434,6 +370,7 @@ class RoomFriendOverlay extends StatelessWidget {
               left: left,
               top: top,
               child: RoomFriendThought(
+                caretAlignment: Alignment.bottomLeft,
                 friend: f,
                 feeling: actor.thought.feeling?.icon ?? '☺',
                 urgent: urgent,
@@ -508,15 +445,39 @@ class FriendPopPainter extends CustomPainter {
       progress != oldDelegate.progress || color != oldDelegate.color;
 }
 
-class _Caret extends CustomPainter {
+/// The attachment can be moved to any edge or corner without changing content.
+class ThoughtBubblePainter extends CustomPainter {
+  const ThoughtBubblePainter(this.caretAlignment);
+  final Alignment caretAlignment;
+
   @override
-  void paint(Canvas canvas, Size size) => canvas.drawPath(
-    Path()
-      ..lineTo(size.width, 0)
-      ..lineTo(size.width / 2, size.height)
-      ..close(),
-    Paint()..color = Colors.white,
-  );
+  void paint(Canvas canvas, Size size) {
+    final body = (Offset.zero & size).deflate(8);
+    final paint = Paint()..color = Colors.white;
+    final anchor =
+        caretAlignment.alongSize(Size(body.width - 6, body.height - 6)) +
+        body.topLeft +
+        const Offset(3, 3);
+    final vector = Offset(caretAlignment.x, caretAlignment.y);
+    final direction = vector.distance == 0
+        ? const Offset(0, 1)
+        : vector / vector.distance;
+    final tangent = Offset(-direction.dy, direction.dx) * 5;
+    canvas.drawPath(
+      Path()
+        ..moveTo((anchor + tangent).dx, (anchor + tangent).dy)
+        ..lineTo((anchor + direction * 11).dx, (anchor + direction * 11).dy)
+        ..lineTo((anchor - tangent).dx, (anchor - tangent).dy)
+        ..close(),
+      paint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(body, const Radius.circular(9)),
+      paint,
+    );
+  }
+
   @override
-  bool shouldRepaint(_Caret oldDelegate) => false;
+  bool shouldRepaint(ThoughtBubblePainter oldDelegate) =>
+      oldDelegate.caretAlignment != caretAlignment;
 }

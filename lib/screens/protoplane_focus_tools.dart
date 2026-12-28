@@ -187,7 +187,7 @@ extension _FocusTools on _ProtoplaneConceptViewState {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Cube Boy · ${tenant.id}',
+              '${friendNameForId(tenant.id)} · ${tenant.id}',
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             Text(

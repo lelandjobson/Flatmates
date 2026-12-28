@@ -1,6 +1,7 @@
 import 'furniture_parts.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:vector_math/vector_math_64.dart' show Vector3;
 import '../geometry/geometry.dart' show MaterialModel;
 import '../protoplane/meshes.dart';
 import '../rendering/mesh.dart';
@@ -15,6 +16,14 @@ import 'grid_dots.dart';
 const roomDotColor = Color(0xff343731);
 const roomSurfaceDepth = .01;
 const roomBlobSurfaceGap = .002;
+// Logical attachment frames sit at the floor slab's base. Lift the shared
+// furniture presentation above the slab and its shadow, without changing saves.
+const roomFurnitureLift = roomSurfaceDepth + roomBlobSurfaceGap + .003;
+
+double furniturePresentationLift(RoomEntity entity) =>
+    entity.item.isWallStructure || entity.item.isOpening
+    ? 0
+    : roomFurnitureLift;
 
 /// The render slab extends from zero to roomSurfaceDepth along the normal.
 /// Put ink outside whichever side faces the eye, never inside/behind the slab.
@@ -48,6 +57,7 @@ List<Mesh> itemMeshes(RoomEntity e, {double opacity = 1, Color? tint}) => [
     Mesh(
       id: '${e.id}/${part.id}',
       name: e.item.label,
+      position: Vector3(0, furniturePresentationLift(e), 0),
       geometry: regionGeometry(
         '${e.id}/${part.id}',
         e.frame,

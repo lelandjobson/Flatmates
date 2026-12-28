@@ -1,3 +1,4 @@
+import 'assignment_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 import '../rendering/scene/camera.dart';
@@ -25,7 +26,7 @@ class FriendPlanZones extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final centers = {
-        for (final phase in DayPhase.values)
+        for (final phase in friend.daytimeSlots)
           if (world.activityLocationPoint(
                 world.scheduledLocation(friend, phase),
               )
@@ -41,20 +42,30 @@ class FriendPlanZones extends StatelessWidget {
               ),
             ),
           ),
-          for (final phase in DayPhase.values)
+          for (final phase in friend.daytimeSlots)
             if (centers[phase] case final at?)
               if ((Offset.zero & box.biggest).contains(at))
                 Positioned(
-                  left: (at.dx - 20 + (phase.index - 1) * 44).clamp(
-                    0,
-                    (box.maxWidth - 40).clamp(0, double.infinity),
-                  ),
+                  left:
+                      (at.dx -
+                              20 +
+                              (phase.index - (friend.daytimeCount - 1) / 2) *
+                                  44)
+                          .clamp(
+                            0,
+                            (box.maxWidth - 40).clamp(0, double.infinity),
+                          ),
                   top: (at.dy - 50).clamp(
                     0,
                     (box.maxHeight - 40).clamp(0, double.infinity),
                   ),
                   child: Material(
-                    color: phase.assignmentColor.withValues(alpha: .2),
+                    color: friendAssignmentTheme
+                        .color(
+                          AssignmentSlot.forPhase(phase),
+                          divisions: friend.daytimeCount,
+                        )
+                        .withValues(alpha: .2),
                     shape: CircleBorder(
                       side: BorderSide(
                         color: phase == selected
@@ -65,12 +76,14 @@ class FriendPlanZones extends StatelessWidget {
                     ),
                     child: IconButton(
                       key: ValueKey('plan-zone-${phase.name}'),
-                      tooltip: phase.label,
+                      tooltip: AssignmentSlot.forPhase(
+                        phase,
+                      ).labelFor(friend.daytimeCount),
                       color: Colors.white,
                       icon: Icon(switch (phase) {
                         DayPhase.morning => Icons.wb_twilight,
                         DayPhase.afternoon => Icons.light_mode_outlined,
-                        DayPhase.evening => Icons.dark_mode_outlined,
+                        DayPhase.evening => Icons.wb_twilight,
                       }, size: 20),
                       onPressed: () => onSelected(phase),
                     ),
@@ -92,7 +105,10 @@ class _PlanPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     // Draw the selected region last so overlapping plans retain its white edge.
-    final phases = [...DayPhase.values.where((p) => p != selected), selected];
+    final phases = [
+      ...friend.daytimeSlots.where((p) => p != selected),
+      selected,
+    ];
     for (final phase in phases) {
       final location = world.scheduledLocation(friend, phase);
       final point = world.activityLocationPoint(location);
@@ -151,14 +167,25 @@ class _PlanPainter extends CustomPainter {
       for (final path in paths) {
         canvas.drawPath(
           path,
-          Paint()..color = phase.assignmentColor.withValues(alpha: .2),
+          Paint()
+            ..color = friendAssignmentTheme
+                .color(
+                  AssignmentSlot.forPhase(phase),
+                  divisions: friend.daytimeCount,
+                )
+                .withValues(alpha: .2),
         );
         canvas.drawPath(
           path,
           Paint()
             ..color = phase == selected
                 ? Colors.white
-                : phase.assignmentColor.withValues(alpha: .6)
+                : friendAssignmentTheme
+                      .color(
+                        AssignmentSlot.forPhase(phase),
+                        divisions: friend.daytimeCount,
+                      )
+                      .withValues(alpha: .6)
             ..style = PaintingStyle.stroke
             ..strokeWidth = phase == selected ? 2 : 1,
         );
@@ -173,7 +200,12 @@ class _PlanPainter extends CustomPainter {
         here,
         18,
         Paint()
-          ..color = world.phase.assignmentColor
+          ..color = friendAssignmentTheme.color(
+            world.isNight
+                ? AssignmentSlot.residency
+                : AssignmentSlot.forPhase(world.activeDaytimeSlot(friend)),
+            divisions: friend.daytimeCount,
+          )
           ..style = PaintingStyle.stroke
           ..strokeWidth = 3,
       );

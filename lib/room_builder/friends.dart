@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'dart:math' as math;
 import '../gameplay/friends/friend_instance.dart';
 import '../user/friend_provider.dart';
+import '../user/friend_names.dart';
 import 'activities.dart';
 import 'residency.dart';
 export 'residency.dart';
@@ -39,6 +40,7 @@ class RoomFriend {
     required this.kind,
     required this.level,
     required this.discovery,
+    String? name,
     this.collected = false,
     this.homeVolume,
     this.residency,
@@ -48,24 +50,39 @@ class RoomFriend {
     this.activity,
     this.skillLevel = 1,
     this.progressionLevel = 1,
+    this.daytimeDivisions = 1,
+    int? initializedDaytimeSlots,
+    Map<String, int>? timeRemainders,
     this.badNights = 0,
     this.departedDay,
     Map<DayPhase, FriendSlot>? schedule,
     PipelineDefinition? pipeline,
     Map<String, int>? visits,
-  }) : position = position ?? discovery,
+  }) : name = name == null || name.trim().isEmpty
+           ? friendNameForId(id)
+           : name.trim(),
+       position = position ?? discovery,
        visits = visits ?? {},
+       _initializedDaytimeSlots =
+           initializedDaytimeSlots ?? (schedule == null ? 1 : 3),
+       timeRemainders = timeRemainders ?? {},
        schedule =
            schedule ??
            {
-             DayPhase.morning: FriendSlot(ScheduledActivity.play),
-             DayPhase.afternoon: FriendSlot(ScheduledActivity.work),
-             DayPhase.evening: FriendSlot(ScheduledActivity.rest),
+             DayPhase.morning: FriendSlot(),
+             DayPhase.afternoon: FriendSlot(),
+             DayPhase.evening: FriendSlot(),
            },
        pipeline =
            pipeline ??
-           PipelineDefinition(cells: friendPipelineCells(skillLevel));
+           PipelineDefinition(cells: friendPipelineCells(skillLevel)) {
+    // Older saves may have left unlocked slots collapsed. Expose them on load,
+    // copying only fresh slots and preserving previously initialized plans.
+    prepareDaytimeSlots(maxDaytimeDivisions);
+    daytimeDivisions = maxDaytimeDivisions;
+  }
   final String id;
+  String name;
   late final eyeVariation = FriendEyeVariation.forId(id);
   final int kind, level;
   final Offset discovery;
@@ -78,14 +95,51 @@ class RoomFriend {
   FriendActivity? activity;
   final int skillLevel;
   int progressionLevel, badNights;
+  int get levelStartXp => 25 * progressionLevel * (progressionLevel - 1);
+  int get levelEndXp => levelStartXp + 50 * progressionLevel;
+  int get totalXp => levelStartXp + experience;
+  int daytimeDivisions;
+  int get maxDaytimeDivisions => progressionLevel.clamp(1, 3);
+  int get daytimeCount => daytimeDivisions.clamp(1, maxDaytimeDivisions);
+  List<DayPhase> get daytimeSlots =>
+      DayPhase.values.take(daytimeCount).toList();
+  int _initializedDaytimeSlots;
+
+  /// Fresh slots inherit the last plan. Previously edited/expanded slots keep
+  /// their own settings when a schedule is collapsed and opened again.
+  void prepareDaytimeSlots(int count, {bool remember = true}) {
+    for (var i = _initializedDaytimeSlots; i < count; i++) {
+      schedule[DayPhase.values[i]] = FriendSlot.fromJson(
+        schedule[DayPhase.values[i - 1]]!.toJson(),
+      );
+    }
+    if (remember) {
+      _initializedDaytimeSlots = math.max(_initializedDaytimeSlots, count);
+    }
+  }
+
+  final Map<String, int> timeRemainders;
+
+  /// Integer rewards retain their fractional sixths across slots and saves.
+  int timedAmount(String key, int amount, int sixths) {
+    final total = (timeRemainders[key] ?? 0) + amount * sixths;
+    timeRemainders[key] = total % 6;
+    return total ~/ 6;
+  }
+
   int? departedDay;
   int get spendingLimit =>
       ((3 + 2 * (progressionLevel - 1)) * (.5 + happiness / 100)).floor();
-  void gainXp() {
-    experience += 10;
+  void gainXp([int amount = 10]) {
+    final previousCapacity = maxDaytimeDivisions;
+    experience += amount;
     while (experience >= 50 * progressionLevel) {
       experience -= 50 * progressionLevel;
       progressionLevel++;
+    }
+    if (maxDaytimeDivisions > previousCapacity) {
+      prepareDaytimeSlots(maxDaytimeDivisions);
+      daytimeDivisions = maxDaytimeDivisions;
     }
   }
 
@@ -95,15 +149,17 @@ class RoomFriend {
   int get actionBudget => moduleCapacity * 3;
   final Map<String, int> visits;
   Friend get template => kBedroomFriendTemplates[kind];
-  String get displayName => collected ? template.name : 'Mystery friend';
+  String get typeId => template.typeId;
+  String get displayName => collected ? name : 'Mystery friend';
   String get displayIcon => collected ? emoji : '?';
   String get emoji => switch (kind) {
-    1 => '🐸',
+    1 => '⬡',
     2 => '🔺',
     _ => '🟩',
   };
   Map<String, dynamic> toJson() => {
     'id': id,
+    'name': name,
     'kind': kind,
     'level': level,
     'discovery': [discovery.dx, discovery.dy],
@@ -116,6 +172,9 @@ class RoomFriend {
     'activity': activity?.toJson(),
     'skillLevel': skillLevel,
     'progressionLevel': progressionLevel,
+    'daytimeDivisions': daytimeDivisions,
+    'initializedDaytimeSlots': math.max(_initializedDaytimeSlots, daytimeCount),
+    'timeRemainders': Map<String, int>.of(timeRemainders),
     'badNights': badNights,
     'departedDay': departedDay,
     'schedule': schedule.map((k, v) => MapEntry(k.name, v.toJson())),
@@ -140,6 +199,18 @@ class RoomFriend {
     final experience = (j['experience'] ?? 0) as int;
     final happiness = (j['happiness'] ?? 50) as int;
     final visits = Map<String, int>.from(j['visits'] ?? {});
+    final divisions = (j['daytimeDivisions'] ?? 1) as int;
+    final initialized =
+        (j['initializedDaytimeSlots'] ?? (j['schedule'] == null ? 1 : 3))
+            as int;
+    final remainders = Map<String, int>.from(j['timeRemainders'] ?? {});
+    if (initialized < 1 ||
+        initialized > 3 ||
+        divisions < 1 ||
+        divisions > 3 ||
+        remainders.values.any((n) => n < 0 || n >= 6)) {
+      throw const FormatException('Invalid friend schedule time');
+    }
     if ((j['progressionLevel'] ?? 1) < 1 ||
         (j['badNights'] ?? 0) < 0 ||
         (j['departedDay'] != null && j['departedDay'] < 1) ||
@@ -155,6 +226,7 @@ class RoomFriend {
     }
     return RoomFriend(
       id: j['id'],
+      name: j['name'] as String?,
       kind: kind,
       level: level,
       discovery: point('discovery'),
@@ -167,6 +239,12 @@ class RoomFriend {
       experience: experience,
       skillLevel: skill,
       progressionLevel: j['progressionLevel'] ?? 1,
+      daytimeDivisions: divisions.clamp(
+        1,
+        ((j['progressionLevel'] ?? 1) as int).clamp(1, 3),
+      ),
+      initializedDaytimeSlots: math.max(initialized, divisions),
+      timeRemainders: remainders,
       badNights: j['badNights'] ?? 0,
       departedDay: j['departedDay'],
       schedule: j['schedule'] == null

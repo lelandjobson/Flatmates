@@ -25,7 +25,7 @@ void main() {
   test('inertia 0 snaps body yaw to the path tangent', () {
     final friend = FriendInstance(
       id: 'strafe-1',
-      friend: kCubeboyFriend,
+      friend: kCubeFriend,
       position: Vector3.zero(),
       yaw: 0.4,
     );
