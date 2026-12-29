@@ -11,6 +11,7 @@ import 'friend_crafting.dart';
 import '../paper_crafting/model.dart';
 import '../paper_crafting/catalog.dart';
 import '../paper_crafting/shop_catalog.dart';
+import '../paper_crafting/book_catalog.dart';
 import '../paper_crafting/engine.dart';
 export '../paper_crafting/model.dart';
 import '../pipeline/limits.dart';
@@ -19,6 +20,8 @@ import '../protoplane/room_geometry.dart';
 import 'model.dart';
 import 'graphs.dart';
 import 'friends.dart';
+import 'occupancy.dart';
+export 'occupancy.dart';
 import 'friend_navigation.dart';
 import 'cut_effect.dart';
 import 'ui_theme.dart';
@@ -31,10 +34,12 @@ export 'graphs.dart';
 export 'activities.dart';
 
 part 'activities_controller.dart';
+part 'occupancy_controller.dart';
 part 'move_controller.dart';
 part 'residency_controller.dart';
 part 'friend_crafting_controller.dart';
 part 'paper_controller.dart';
+part 'reading_controller.dart';
 
 class RoomBuilderController extends ChangeNotifier {
   RoomBuilderController({
@@ -64,10 +69,13 @@ class RoomBuilderController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _readingDisposed = true;
     _operationEvents.close();
     _cutEvents.close();
     cutEffects.dispose();
     roomSnapTolerance.dispose();
+    paperFlowAngle.dispose();
+    paperFlowRange.dispose();
     shakeTravelFraction.dispose();
     shakeDurationMs.dispose();
     fadeNearbyObjects.dispose();
@@ -77,8 +85,14 @@ class RoomBuilderController extends ChangeNotifier {
     showGraph.dispose();
     showAssignmentIcons.dispose();
     assignmentIconSize.dispose();
+    unownedCraftStyle.dispose();
     wallAlignment.dispose();
     showFriendWaypoints.dispose();
+    showTraversal.dispose();
+    hopRise.dispose();
+    hopDrop.dispose();
+    hopGap.dispose();
+    happyHopThreshold.dispose();
     uiTheme.dispose();
     super.dispose();
   }
@@ -106,6 +120,10 @@ class RoomBuilderController extends ChangeNotifier {
   }
 
   bool productionBusy = false;
+  ({String book, String craft})? _reading;
+  bool _readingHasHistory = false;
+  bool _readingNotificationPending = false, _readingDisposed = false;
+
   void _craftingChanged() => notifyListeners();
   final List<Map<String, dynamic>> _undo = [], _redo = [];
   int level = 1, _serial = 0;
@@ -153,6 +171,7 @@ class RoomBuilderController extends ChangeNotifier {
     if (isNight) {
       day++;
       dayTick = 0;
+      paper?.readingEnergy = 100;
     } else {
       dayTick += duration;
     }
@@ -160,6 +179,7 @@ class RoomBuilderController extends ChangeNotifier {
 
   void advancePhase() {
     if (!canAdvancePhase) return;
+    endReading();
     _advanceActivities();
     notifyListeners();
   }
@@ -334,6 +354,8 @@ class RoomBuilderController extends ChangeNotifier {
         f.id == except ||
         !f.collected ||
         f.homeVolume == null ||
+        (f.supportLocation != null &&
+            friendSupportPoint(f).y >= friendHeight) ||
         (f.position - p).distance >= friendClearance * 2,
   );
 
@@ -404,13 +426,37 @@ class RoomBuilderController extends ChangeNotifier {
     }
   }
 
+  /// Stable collection order; old saves use encounter order as their fallback.
+  List<RoomFriend> get discoveredFriends =>
+      friends.values.where((f) => f.collected).toList()..sort((a, b) {
+        final order = (a.discoveryOrder ?? 0x7fffffff).compareTo(
+          b.discoveryOrder ?? 0x7fffffff,
+        );
+        if (order != 0) return order;
+        final level = a.level.compareTo(b.level);
+        return level != 0 ? level : a.id.compareTo(b.id);
+      });
+
+  void _recordFriendDiscovery(RoomFriend friend) {
+    friend.discoveryOrder ??=
+        1 +
+        friends.values.fold(
+          0,
+          (highest, f) => math.max(highest, f.discoveryOrder ?? 0),
+        );
+  }
+
   void _reconcileFriends({RoomEntity? capture}) {
+    for (final friend in discoveredFriends) {
+      _recordFriendDiscovery(friend);
+    }
     _friendNavigation.removeWhere((id, _) => !roomGraph.rooms.containsKey(id));
     for (final friend in friends.values) {
       if (!friend.collected &&
           friend.departedDay == null &&
           capture != null &&
           capture.object.region.contains(friend.position)) {
+        _recordFriendDiscovery(friend);
         friend.collected = true;
         friend.homeVolume = capture.id;
         _operationEvents.add(
@@ -418,6 +464,24 @@ class RoomBuilderController extends ChangeNotifier {
         );
       }
       if (!friend.collected || friend.homeVolume == null) continue;
+      if (friend.supportLocation != null &&
+          occupancy.valid(friend.supportLocation!) &&
+          occupancyFree(
+            friend.supportLocation!,
+            friend.id,
+            reservations: false,
+          )) {
+        _setFriendSupport(
+          friend,
+          friend.supportLocation!,
+          posture: friend.posture,
+        );
+        continue;
+      }
+      if (friend.supportLocation != null) {
+        friend.supportLocation = null;
+        friend.posture = OccupancyPosture.stand;
+      }
       // A split follows the component containing the actual occupant.
       final oldRoom = friendRoom(friend);
       final at = volumes
@@ -483,7 +547,23 @@ class RoomBuilderController extends ChangeNotifier {
   final wallAlignment = ValueNotifier<bool>(true);
   // Room graph nodes are 8 px across; occupancy dots are slightly larger.
   final assignmentIconSize = ValueNotifier<double>(10);
+  final unownedCraftStyle = ValueNotifier<CraftIconStyle>(
+    CraftIconStyle.wireframe,
+  );
   final showFriendWaypoints = ValueNotifier<bool>(false);
+  final paperFlowAngle = ValueNotifier<double>(25);
+  final paperFlowRange = ValueNotifier<double>(3);
+  final showTraversal = ValueNotifier<bool>(false);
+  final hopRise = ValueNotifier<double>(.35);
+  final hopDrop = ValueNotifier<double>(.5);
+  final hopGap = ValueNotifier<double>(.45);
+  final happyHopThreshold = ValueNotifier<int>(70);
+  final occupancyProfiles = <String, OccupancyProfile>{};
+  final traversal = <String, FriendTraversalState>{};
+  OccupancyTopology? _occupancy;
+  (int, double, double, double)? _occupancySignature;
+  int occupancyBuilds = 0;
+  void _occupancyChanged() => notifyListeners();
   final uiTheme = RoomUiTheme();
   VolumeGraph? _volumeGraph;
   RoomGraph? _roomGraph;
@@ -1246,6 +1326,12 @@ class RoomBuilderController extends ChangeNotifier {
             .where((r) => !removed.contains(r.id))
             .map((r) => r.id)
             .toSet();
+    final recovery = <String, (Offset, String)>{};
+    final occupiedIssue = occupiedEditIssue((copy) {
+      copy.entities.removeWhere((key, value) => removed.contains(key));
+      copy.marks.removeWhere((mark) => removed.contains(mark.room));
+    }, recovery: recovery);
+    if (occupiedIssue != null) return occupiedIssue;
     if (paper != null &&
         removed.any((id) => paper!.spaces[id]?.empty == false)) {
       return 'Empty the work area first';
@@ -1289,6 +1375,7 @@ class RoomBuilderController extends ChangeNotifier {
           }
         }
         marks.removeWhere((m) => removed.contains(m.room));
+        _applyOccupancyRecovery(recovery);
       },
       volumesChanged: removed.any((id) => entities[id]!.item.isRoom),
       partitionsChanged: removed.any(
@@ -1362,9 +1449,18 @@ class RoomBuilderController extends ChangeNotifier {
       cut: cut,
       meshFrame: meshFrame,
     );
+    final recovery = <String, (Offset, String)>{};
+    if (cut) {
+      final issue = occupiedEditIssue(
+        (copy) => copy.marks.add(mark),
+        recovery: recovery,
+      );
+      if (issue != null) return issue;
+    }
     _change(() {
       _serial++;
       marks.add(mark);
+      _applyOccupancyRecovery(recovery);
     }, geometryChanged: cut);
     if (cut) _cutEvents.add(RoomCut(mark.id, s, removedRegions));
     return null;
@@ -1411,9 +1507,13 @@ class RoomBuilderController extends ChangeNotifier {
     RoomEntity? captureVolume,
   }) {
     if (productionBusy) return;
+    endReading();
     _undo.add(_worldJson());
     if (_undo.length > 100) _undo.removeAt(0);
     _redo.clear();
+    if (geometryChanged || volumesChanged || partitionsChanged) {
+      traversal.clear();
+    }
     body();
     // Pencil strokes change ink only. Retain geometry identities and graph
     // caches so finishing a stroke does not re-upload every room on mobile.
@@ -1435,6 +1535,7 @@ class RoomBuilderController extends ChangeNotifier {
 
   void history(bool redo) {
     if (productionBusy) return;
+    endReading();
     final from = redo ? _redo : _undo, to = redo ? _undo : _redo;
     if (from.isEmpty) return;
     to.add(_worldJson());
@@ -1446,6 +1547,9 @@ class RoomBuilderController extends ChangeNotifier {
   }
 
   Map<String, dynamic> _worldJson() => {
+    'occupancyProfiles': {
+      for (final e in occupancyProfiles.entries) e.key: e.value.toJson(),
+    },
     'crafting': crafting.toJson(),
     'paperEconomy': paper?.toJson(),
     'entities': entities.values.map((e) => e.toJson()).toList(),
@@ -1459,7 +1563,7 @@ class RoomBuilderController extends ChangeNotifier {
     'dayTick': dayTick,
   };
   Map<String, dynamic> toJson() => {
-    'version': 9,
+    'version': 10,
     'uiTheme': uiTheme.toJson(),
     'lastCraftArea': lastCraftArea,
     'roomSide': roomSide,
@@ -1468,6 +1572,13 @@ class RoomBuilderController extends ChangeNotifier {
     'drafts': drafts.map((k, v) => MapEntry(k, v.toJson())),
   };
   void _restoreWorld(Map<String, dynamic> j) {
+    traversal.clear();
+    occupancyProfiles
+      ..clear()
+      ..addAll({
+        for (final e in (j['occupancyProfiles'] as Map? ?? {}).entries)
+          e.key as String: OccupancyProfile.fromJson(e.value),
+      });
     crafting = CraftLedger.fromJson(j['crafting'] ?? j['workshop']);
     paper = j['paperEconomy'] == null
         ? null
@@ -1594,7 +1705,7 @@ class RoomBuilderController extends ChangeNotifier {
     Map<String, dynamic> j, {
     bool expandedDemoInventory = false,
   }) {
-    if (![1, 2, 3, 4, 5, 6, 7, 8, 9].contains(j['version'])) {
+    if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].contains(j['version'])) {
       throw const FormatException('Unsupported room world');
     }
     final side = j['version'] == 1

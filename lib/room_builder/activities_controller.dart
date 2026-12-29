@@ -15,6 +15,27 @@ extension RoomActivities on RoomBuilderController {
     ActivityLocation location, {
     bool requireFree = false,
   }) {
+    if (hasOccupancy(location.entityId)) {
+      final target = assignmentSupport(
+        friend,
+        location,
+        requireFree: requireFree,
+      );
+      final p = target == null ? null : occupancy.point(target);
+      return p == null ? null : Offset(p.x, -p.z);
+    }
+    return _floorScheduledDestination(
+      friend,
+      location,
+      requireFree: requireFree,
+    );
+  }
+
+  Offset? _floorScheduledDestination(
+    RoomFriend friend,
+    ActivityLocation location, {
+    bool requireFree = false,
+  }) {
     final target = activityLocationPoint(location);
     if (!friend.collected || target == null) return null;
     final nav = navigationForActivity(friend, location);
@@ -22,7 +43,9 @@ extension RoomActivities on RoomBuilderController {
     final entity = entities[location.entityId];
     final start = nav.nearest(
       friend.position,
-      available: (p) => nav.clearSegment(friend.position, p),
+      available: (p) =>
+          friend.supportLocation != null ||
+          nav.clearSegment(friend.position, p),
     );
     if (start == null) return null;
     final at = Offset(target.x, -target.z);
@@ -62,10 +85,7 @@ extension RoomActivities on RoomBuilderController {
         // Shared destinations remain valid plans, but settlement must not
         // place two friends inside the same walking envelope.
         final location = activeLocation(friend);
-        friend.position = location == null
-            ? friend.position
-            : _scheduledDestination(friend, location, requireFree: true) ??
-                  friend.position;
+        if (location != null) settleFriendAtAssignment(friend, location);
         friend.happiness =
             (friend.happiness +
                     friend.timedAmount('happiness', switch (activity) {

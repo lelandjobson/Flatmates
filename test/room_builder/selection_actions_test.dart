@@ -20,44 +20,56 @@ import 'view_test.dart' show app, screenshot;
 void main() {
   setUpAll(loadScreenshotFonts);
   testWidgets(
-    'craft actions keep a fixed controller-style radius at every object size',
+    'actions keep fixed offsets from each entity as it moves, resizes and changes type',
     (tester) async {
-      const center = Offset(200, 220);
-      for (final extent in [20.0, 120.0, 300.0]) {
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: SizedBox.expand(
-                child: RoomSelectionActions(
-                  bounds: Rect.fromCenter(
-                    center: center,
-                    width: extent,
-                    height: extent,
+      final positions = [
+        const Offset(40, 70),
+        const Offset(200, 220),
+        const Offset(355, 420),
+      ];
+      for (final objectCenter in positions) {
+        for (final extent in [20.0, 120.0, 300.0]) {
+          for (final furniture in [true, false]) {
+            await tester.pumpWidget(
+              MaterialApp(
+                home: Scaffold(
+                  body: SizedBox.expand(
+                    child: RoomSelectionActions(
+                      center: objectCenter,
+                      bounds: Rect.fromCenter(
+                        center: objectCenter,
+                        width: extent,
+                        height: extent,
+                      ),
+                      availableBounds: const Rect.fromLTWH(0, 0, 400, 500),
+                      onMove: () {},
+                      onRotate: furniture ? () {} : null,
+                      onDelete: furniture ? () {} : null,
+                      moveActive: false,
+                      style: RoomUiTheme()[RoomPanelKind.actions],
+                    ),
                   ),
-                  availableBounds: const Rect.fromLTWH(0, 0, 400, 500),
-                  onMove: () {},
-                  onRotate: () {},
-                  onDelete: () {},
-                  moveActive: false,
-                  style: RoomUiTheme()[RoomPanelKind.actions],
                 ),
               ),
-            ),
-          ),
-        );
-        expect(
-          tester.getCenter(find.byKey(const Key('selection-move'))),
-          center - const Offset(0, RoomSelectionActions.radialDistance),
-        );
-        expect(
-          tester.getCenter(find.byKey(const Key('selection-rotate'))),
-          center + const Offset(RoomSelectionActions.radialDistance, 0),
-        );
-        expect(
-          tester.getCenter(find.byKey(const Key('selection-delete'))),
-          center + const Offset(0, RoomSelectionActions.radialDistance),
-        );
-        expect(tester.takeException(), isNull);
+            );
+            final offsets = {
+              'move': const Offset(0, -RoomSelectionActions.radialDistance),
+              if (furniture)
+                'rotate': const Offset(RoomSelectionActions.radialDistance, 0),
+              if (furniture)
+                'delete': const Offset(0, RoomSelectionActions.radialDistance),
+            };
+            for (final entry in offsets.entries) {
+              final button = find.byKey(ValueKey('selection-${entry.key}'));
+              expect(tester.getCenter(button), objectCenter + entry.value);
+              expect(
+                tester.getSize(button),
+                const Size.square(RoomSelectionActions.buttonSize),
+              );
+            }
+            expect(tester.takeException(), isNull);
+          }
+        }
       }
       await tester.pumpWidget(const SizedBox());
     },
@@ -90,6 +102,40 @@ void main() {
       final move = find.byKey(const Key('selection-move'));
       final delete = find.byKey(const Key('selection-delete'));
       final rotate = find.byKey(const Key('selection-rotate'));
+      final initialRects = {
+        for (final finder in [move, rotate, delete])
+          finder: tester.getRect(finder),
+      };
+      Offset entityAnchor() => scene.camera!.projectToScreen(
+        selection.center(target, w, scene)!,
+        size,
+      )!;
+      final oldAnchor = entityAnchor();
+      expect(
+        tester.getCenter(move),
+        oldAnchor - const Offset(0, RoomSelectionActions.radialDistance),
+      );
+      final cameraTarget = scene.camera!.target.clone();
+      state.navigation.animateLookAt(
+        cameraTarget + Vector3(.04, 0, .03),
+        preserveHeight: true,
+      );
+      await tester.pumpAndSettle();
+      final delta = entityAnchor() - oldAnchor;
+      expect(delta.distance, greaterThan(.1));
+      for (final entry in initialRects.entries) {
+        final actual = tester.getRect(entry.key);
+        expect(
+          (actual.center - entry.value.center - delta).distance,
+          lessThan(1e-6),
+        );
+        expect(
+          tester.getSize(entry.key),
+          const Size.square(RoomSelectionActions.buttonSize),
+        );
+      }
+      state.navigation.animateLookAt(cameraTarget, preserveHeight: true);
+      await tester.pumpAndSettle();
       await screenshot(tester, 'actions-before-${size.width.toInt()}');
       expect(move.hitTestable(), findsOneWidget);
       expect(delete.hitTestable(), findsOneWidget);

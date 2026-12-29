@@ -202,6 +202,9 @@ class RoomBlobShadows {
           Offset(p.x, -p.z) +
               (dragOffsets['friend/${actor.id}'] ?? Offset.zero),
           const Size(friendRadius, friendRadius),
+          support: dragOffsets.containsKey('friend/${actor.id}')
+              ? null
+              : world.occupiedShadowSurface(friend),
           changed: changed,
         );
       }

@@ -541,7 +541,7 @@ void main() {
       expect(loaded.stock[RoomItem.door], loaded.preset[RoomItem.door]);
       expect(loaded.marks.where((m) => m.cut), hasLength(1));
       expect(canCross(loaded), true);
-      expect(loaded.toJson()['version'], 9);
+      expect(loaded.toJson()['version'], 10);
       expect(
         await File('${directory.path}/world.v3.json').readAsString(),
         original,

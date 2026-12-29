@@ -426,7 +426,7 @@ void main() {
       jsonDecode(
         await File('${directory.path}/world.json').readAsString(),
       )['version'],
-      9,
+      10,
     );
     expect(migrated.friends['friend-1']!.daytimeCount, 3);
   });

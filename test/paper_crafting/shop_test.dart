@@ -1,192 +1,282 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/paper_crafting/shop.dart';
-import 'package:flatmates/paper_crafting/shop_catalog.dart';
 import 'package:flatmates/rendering/scene_view.dart';
-import 'package:flatmates/ui/game/control_set_switcher.dart';
 import '../room_builder/view_test.dart' show app, screenshot;
 import 'visual_test_helpers.dart';
+
+void fillSlots(CraftSpace space) {
+  for (
+    var i = 0;
+    space.occupiedInventorySlots < space.inventory.capacity;
+    i++
+  ) {
+    expect(space.inventory.add(CraftItem('bed', null, 'fill-$i')), isTrue);
+  }
+}
 
 void main() {
   setUpAll(loadCraftScreenshotFonts);
 
-  test('checkout is one atomic purchase with one undo, including unlocks', () {
+  test('each immediate purchase has one save notification and undo step', () {
     final world = RoomBuilderController(paperGame: true);
     addTearDown(world.dispose);
     world.paper!.coins = 100;
     final before = world.encode();
+    final white = world.paper!.personal.paper['white']!;
     var notifications = 0;
     world.addListener(() => notifications++);
-    expect(
-      world.checkoutPaperShop({
-        'paper/white': 3,
-        'paper/rose': 2,
-        'blueprint/twinBed': 1,
-      }),
-      isNull,
-    );
-    expect(world.paper!.coins, 68);
-    expect(world.paper!.unlocked, contains('twinBed'));
+    expect(world.buyPaper('white', 3), isNull);
+    expect(world.paper!.coins, 97);
+    expect(world.paper!.personal.paper['white'], white + 30);
     expect(notifications, 1);
+    final afterPaper = world.encode();
+    expect(world.buyBook('bedroom'), isNull);
+    expect(world.paper!.coins, 72);
+    expect(world.paper!.ownedBooks, contains('bedroom'));
+    expect(notifications, 2);
+    final restored = RoomBuilderController.fromJson(world.toJson());
+    addTearDown(restored.dispose);
+    expect(restored.encode(), world.encode());
+    world.history(false);
+    expect(world.encode(), afterPaper);
     world.history(false);
     expect(world.encode(), before);
     world.history(true);
-    expect(world.paper!.coins, 68);
-    expect(world.paper!.unlocked, contains('twinBed'));
+    world.history(true);
+    expect(world.paper!.coins, 72);
+    expect(world.paper!.ownedBooks, contains('bedroom'));
   });
 
   test(
-    'invalid, duplicate, owned and unaffordable orders never partly buy',
+    'invalid, owned, busy and unaffordable purchases leave state unchanged',
     () {
       final world = RoomBuilderController(paperGame: true);
       addTearDown(world.dispose);
       final before = world.encode();
-      for (final order in <Map<String, int>>[
-        {},
-        {'paper/white': 1, 'unknown': 1},
-        {'paper/white': 0},
-        {'paper/white': -1},
-        {'paper/white': 10000},
-        {'paper/white': 1, 'blueprint/twinBed': 2},
-        {'paper/white': 1, 'blueprint/twinBed': 1},
+      for (final (id, count) in [
+        ('unknown', 1),
+        ('paper/white', 0),
+        ('paper/white', -1),
+        ('paper/white', 10000),
+        ('book/bedroom', 2),
+        ('book/bedroom', 1),
       ]) {
-        expect(world.checkoutPaperShop(order), isNotNull);
+        expect(world.buyShopItem(id, quantity: count), isNotNull);
         expect(world.encode(), before);
         expect(world.canUndo, false);
       }
       world.paper!.coins = 100;
-      world.paper!.unlock('twinBed');
+      expect(world.buyBook('bedroom'), isNull);
       final owned = world.encode();
-      expect(
-        world.checkoutPaperShop({'paper/rose': 2, 'blueprint/twinBed': 1}),
-        'Blueprint already owned',
-      );
+      expect(world.buyBook('bedroom'), 'Book already owned');
       expect(world.encode(), owned);
       world.productionBusy = true;
-      expect(world.checkoutPaperShop({'paper/white': 1}), isNotNull);
+      expect(world.buyPaper('white', 1), 'Wait for the phase to finish saving');
       expect(world.encode(), owned);
     },
   );
 
-  test('emergency supplies use checkout and cannot be repeatedly claimed', () {
-    final world = RoomBuilderController(paperGame: true);
-    addTearDown(world.dispose);
-    world.paper!.coins = 0;
-    world.paper!.personal.paper['white'] = 0;
-    expect(world.checkoutPaperShop({'supplies': 1}), isNull);
-    expect(world.paper!.personal.paper['white'], 1);
-    expect(world.checkoutPaperShop({'supplies': 1}), 'Supplies are not needed');
-  });
-
-  testWidgets(
-    'unaffordable carts can be removed; emergency store fits mobile',
-    (tester) async {
-      tester.view.physicalSize = const Size(320, 568);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+  test(
+    'paper shares displayed slots with crafts; matching colors can stack',
+    () {
       final world = RoomBuilderController(paperGame: true);
       addTearDown(world.dispose);
-      world.paper!.coins = 1;
-      await tester.pumpWidget(app(world));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('room-side-tab-store')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shop-category-blueprints')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shop-item-blueprint/twinBed')));
-      await tester.pumpAndSettle();
-      expect(find.text('Not enough coins'), findsOneWidget);
-      expect(
-        tester
-            .widget<FilledButton>(find.byKey(const Key('shop-checkout')))
-            .onPressed,
-        isNull,
-      );
-      expect(world.paper!.coins, 1);
-      await tester.tap(find.byKey(const Key('shop-minus')));
-      await tester.pumpAndSettle();
-      expect(find.text('Total 0'), findsOneWidget);
-      expect(find.text('Not enough coins'), findsNothing);
-      await tester.ensureVisible(find.byKey(const Key('shop-category-cart')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shop-category-cart')));
-      await tester.pumpAndSettle();
-      expect(find.text('0 items'), findsOneWidget);
-      world.editPaper((e) {
-        e.coins = 0;
-        e.personal.paper['white'] = 0;
-        return null;
-      });
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shop-category-supplies')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shop-item-supplies')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shop-checkout')));
-      await tester.pumpAndSettle();
-      expect(world.paper!.personal.paper['white'], 1);
-      expect(world.paper!.coins, 0);
-      expect(find.byKey(const Key('shop-category-supplies')), findsNothing);
-      expect(tester.takeException(), isNull);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.byType(PaperShop), findsNothing);
-      await tester.pumpWidget(const SizedBox());
+      fillSlots(world.paper!.personal);
+      final before = world.encode();
+      expect(world.paperShopIssue('paper/cobalt'), 'Inventory full');
+      expect(world.buyPaper('cobalt', 1), 'Inventory full');
+      expect(world.encode(), before);
+      expect(world.canUndo, false);
+      final white = world.paper!.personal.paper['white']!;
+      expect(world.buyPaper('white', 2), isNull);
+      expect(world.paper!.personal.paper['white'], white + 20);
+      expect(world.paper!.personal.occupiedInventorySlots, 16);
+      // Recipe knowledge does not occupy a physical inventory slot.
+      expect(world.buyBook('lighting'), isNull);
+      expect(world.paper!.personal.occupiedInventorySlots, 16);
     },
   );
 
-  testWidgets('rapid double taps and item X remove only that cart line', (
+  test(
+    'a new color consumes the last slot and freed space becomes available',
+    () {
+      final world = RoomBuilderController(paperGame: true);
+      addTearDown(world.dispose);
+      fillSlots(world.paper!.personal);
+      world.paper!.personal.inventory.stacks.removeLast();
+      world.paper!.personal.paper['cobalt'] = 0;
+      expect(world.buyPaper('cobalt', 3), isNull);
+      expect(world.paper!.personal.paper['cobalt'], 30);
+      expect(world.paper!.personal.occupiedInventorySlots, 16);
+      final full = world.encode();
+      expect(world.buyPaper('gold', 1), 'Inventory full');
+      expect(world.encode(), full);
+      world.editPaper((e) {
+        e.personal.paper['cobalt'] = 0;
+        return null;
+      });
+      expect(world.buyPaper('gold', 1), isNull);
+      expect(world.paper!.personal.occupiedInventorySlots, 16);
+    },
+  );
+
+  test(
+    'migration overflow counts as occupied space and cannot be bought into',
+    () {
+      final world = RoomBuilderController(paperGame: true);
+      addTearDown(world.dispose);
+      fillSlots(world.paper!.personal);
+      world.paper!.personal.inventory.overflow.add(
+        ItemStack(CraftItem('bed'), 1),
+      );
+      final before = world.encode();
+      expect(world.buyPaper('white', 1), 'Inventory full');
+      expect(world.buyPaper('cobalt', 1), 'Inventory full');
+      expect(world.encode(), before);
+    },
+  );
+
+  test(
+    'emergency supplies require a slot and cannot be repeatedly claimed',
+    () {
+      final world = RoomBuilderController(paperGame: true);
+      addTearDown(world.dispose);
+      world.paper!.coins = 0;
+      world.paper!.personal.paper.clear();
+      fillSlots(world.paper!.personal);
+      final before = world.encode();
+      expect(world.emergencyPaper(), 'Inventory full');
+      expect(world.encode(), before);
+      world.paper!.personal.inventory.stacks.removeLast();
+      expect(world.emergencyPaper(), isNull);
+      expect(world.paper!.personal.paper['white'], 1);
+      expect(world.paper!.coins, 0);
+      expect(world.emergencyPaper(), 'Supplies are not needed');
+    },
+  );
+
+  testWidgets('rapid taps buy immediately and stop when funds are exhausted', (
     tester,
   ) async {
     final world = RoomBuilderController(paperGame: true);
     addTearDown(world.dispose);
-    final before = world.encode();
-    final cart = PaperShopCart();
+    world.paper!.coins = 2;
+    final before = world.paper!.personal.paper['white']!;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: PaperShop(world: world, cart: cart, onClose: () {}),
+          body: PaperShop(world: world, onClose: () {}),
         ),
       ),
     );
-    final white = find.byKey(const Key('shop-item-paper/white'));
-    final rose = find.byKey(const Key('shop-item-paper/rose'));
+    final white = find.byKey(const Key('paper-buy-pack'));
     await tester.tap(white);
     await tester.pump();
-    expect(cart.quantities['paper/white'], 1);
+    expect(world.paper!.coins, 1);
+    expect(world.paper!.personal.paper['white'], before + 10);
     await tester.pump(const Duration(milliseconds: 80));
     await tester.tap(white);
     await tester.pump();
-    expect(cart.quantities, isEmpty);
-    expect(find.byKey(const Key('shop-selected-item-title')), findsNothing);
+    expect(world.paper!.coins, 0);
+    expect(world.paper!.personal.paper['white'], before + 20);
+    expect(tester.widget<FilledButton>(white).onPressed, isNull);
     await tester.tap(white);
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(white);
     await tester.pump();
-    expect(cart.quantities['paper/white'], 1);
-    await tester.tap(rose);
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('shop-remove-paper/white')));
-    await tester.pump();
-    expect(cart.quantities, {'paper/rose': 1});
-    expect(
-      tester
-          .widget<Text>(find.byKey(const Key('shop-selected-item-title')))
-          .data,
-      'Rose',
+    expect(world.paper!.personal.paper['white'], before + 20);
+    expect(find.byKey(const Key('shop-category-cart')), findsNothing);
+    expect(find.byKey(const Key('shop-checkout')), findsNothing);
+    expect(find.byKey(const Key('shop-quantity')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('full inventory disables purchases and stale taps revalidate', (
+    tester,
+  ) async {
+    final world = RoomBuilderController(paperGame: true);
+    addTearDown(world.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PaperShop(world: world, onClose: () {}),
+        ),
+      ),
     );
-    await tester.ensureVisible(find.byKey(const Key('shop-category-cart')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('shop-category-cart')));
+    for (var i = 0; i < 2; i++) {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(
+            find.byKey(const ValueKey('paper-stack-basic')),
+          ),
+          scrollDelta: const Offset(0, 70),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Red'), findsOneWidget);
+    final red = find.byKey(const Key('paper-buy-pack'));
+    final staleTap = tester.widget<FilledButton>(red).onPressed!;
+    world.editPaper((e) {
+      fillSlots(e.personal);
+      return null;
+    });
     await tester.pump();
-    await tester.tap(find.byKey(const Key('shop-remove-paper/rose')));
+    expect(tester.widget<FilledButton>(red).onPressed, isNull);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('paper-purchase-issue'))).data,
+      'Inventory full',
+    );
+    final before = world.encode();
+    staleTap();
     await tester.pump();
-    expect(cart.quantities, isEmpty);
-    expect(find.text('0 items'), findsOneWidget);
     expect(world.encode(), before);
+    world.editPaper((e) {
+      e.personal.inventory.stacks.removeLast();
+      return null;
+    });
+    await tester.pump();
+    expect(tester.widget<FilledButton>(red).onPressed, isNotNull);
+    await tester.tap(red);
+    await tester.pump();
+    expect(world.paper!.personal.paper['red'], 10);
+    expect(world.paper!.personal.occupiedInventorySlots, 16);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('emergency store buys directly and returns to paper on mobile', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final world = RoomBuilderController(paperGame: true);
+    addTearDown(world.dispose);
+    world.paper!.coins = 0;
+    world.paper!.personal.paper['white'] = 0;
+    await tester.pumpWidget(app(world));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('room-side-tab-store')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('shop-category-supplies')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('shop-category-supplies')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('shop-item-supplies')));
+    await tester.pumpAndSettle();
+    expect(world.paper!.personal.paper['white'], 1);
+    expect(world.paper!.coins, 0);
+    expect(find.byKey(const Key('shop-category-supplies')), findsNothing);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('shop-category-title'))).data,
+      'Paper',
+    );
     expect(tester.takeException(), isNull);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(PaperShop), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -195,7 +285,7 @@ void main() {
     const Size(390, 844),
     const Size(844, 390),
   ]) {
-    testWidgets('store slides in, edits basket and checks out at $size', (
+    testWidgets('store buys directly without moving the world at $size', (
       tester,
     ) async {
       tester.view.physicalSize = size;
@@ -204,21 +294,13 @@ void main() {
       final world = RoomBuilderController(paperGame: true);
       addTearDown(world.dispose);
       world.paper!.coins = 100;
-      final paperBefore = Map.of(world.paper!.personal.paper);
+      final paperBefore = world.paper!.personal.paper['white']!;
       await tester.pumpWidget(app(world));
       await tester.pumpAndSettle();
       final scene = tester.widget<SceneView>(find.byType(SceneView)).scene;
       final target = scene.camera!.target.clone();
       final viewport = tester.getRect(find.byType(SceneView));
-      expect(
-        tester
-            .widget<ControlSetSwitcher>(find.byType(ControlSetSwitcher))
-            .sets
-            .map((s) => s.label),
-        isNot(contains('Shop')),
-      );
       final storeTab = find.byKey(const Key('room-side-tab-store'));
-      expect(tester.getRect(storeTab).left, 0);
       final tabTop = tester.getTopLeft(storeTab).dy;
       await tester.tap(storeTab);
       await tester.pump();
@@ -234,132 +316,37 @@ void main() {
       final dismissTab = find.byKey(const Key('room-side-tab-store-close'));
       expect(tester.getRect(dismissTab).left, closeTo(panel.right, .01));
       expect(tester.getRect(dismissTab).top, closeTo(tabTop, .01));
-      final categoryTitle = find.byKey(const Key('shop-category-title'));
-      expect(tester.widget<Text>(categoryTitle).data, 'Paper');
+      expect(find.byKey(const ValueKey('paper-stack-basic')), findsOneWidget);
       expect(
-        tester.getRect(categoryTitle).bottom,
-        lessThan(
-          tester.getRect(find.byKey(const Key('shop-category-paper'))).top,
-        ),
+        tester.widget<Text>(find.byKey(const Key('paper-selected-name'))).data,
+        'White',
       );
-      final swatch = find.byKey(const Key('shop-paper-swatch-white'));
-      final swatchBounds = tester.getRect(swatch);
-      expect(swatchBounds.width, closeTo(swatchBounds.height, .01));
-      expect(
-        (tester.widget<DecoratedBox>(swatch).decoration as BoxDecoration)
-            .gradient,
-        isA<LinearGradient>(),
-      );
-      final title = find.byKey(const Key('shop-item-title-paper/white'));
-      expect(tester.widget<Text>(title).data, 'White');
-      expect(tester.getRect(title).bottom, lessThan(swatchBounds.top));
-      await screenshot(tester, 'store-paper-${size.width.toInt()}');
-      final white = find.byKey(const Key('shop-item-paper/white'));
-      await tester.tap(white);
+      expect(find.text('10 sheets'), findsOneWidget);
+      await screenshot(tester, 'store-direct-paper-${size.width.toInt()}');
+      await tester.tap(find.byKey(const Key('paper-buy-pack')));
       await tester.pumpAndSettle();
-      expect(world.paper!.coins, 100);
-      expect(find.text('Total 1'), findsOneWidget);
-      final selectedTitle = find.byKey(const Key('shop-selected-item-title'));
-      final quantityControl = find.byKey(const Key('shop-quantity'));
-      expect(tester.widget<Text>(selectedTitle).data, 'White');
-      expect(
-        tester.getRect(selectedTitle).bottom,
-        lessThan(tester.getRect(quantityControl).top),
-      );
-      expect(
-        tester.getCenter(selectedTitle).dx,
-        closeTo(tester.getCenter(quantityControl).dx, .01),
-      );
-      await screenshot(tester, 'store-selected-${size.width.toInt()}');
-      await tester.tap(find.byKey(const Key('shop-plus')));
+      expect(world.paper!.coins, 99);
+      expect(world.paper!.personal.paper['white'], paperBefore + 10);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      await tester.tap(find.byKey(const Key('shop-category-library')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shop-quantity')));
+      await tester.tap(find.byKey(const Key('library-book-bedroom')));
       await tester.pumpAndSettle();
-      final input = find.byKey(const Key('shop-quantity-input'));
-      expect(
-        tester.widget<TextField>(input).keyboardType,
-        TextInputType.number,
-      );
-      await tester.enterText(input, '10000');
-      await tester.pump();
-      expect(
-        tester
-            .widget<FilledButton>(find.byKey(const Key('shop-quantity-apply')))
-            .onPressed,
-        isNull,
-      );
-      await tester.enterText(input, '7');
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('shop-quantity-apply')));
+      await tester.tap(find.byKey(const Key('library-buy-book')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shop-minus')));
-      await tester.pumpAndSettle();
-      await tester.tap(white);
-      await tester.pumpAndSettle();
-      expect(find.text('Total 6'), findsOneWidget);
-      final rose = find.byKey(const Key('shop-item-paper/rose'));
-      await tester.ensureVisible(rose);
-      await tester.pumpAndSettle();
-      await tester.tap(rose);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shop-category-blueprints')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shop-item-blueprint/twinBed')));
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<IconButton>(find.byKey(const Key('shop-plus'))).onPressed,
-        isNull,
-      );
-      expect(
-        tester
-            .widget<TextButton>(find.byKey(const Key('shop-quantity')))
-            .onPressed,
-        isNull,
-      );
-      expect(find.text('Total 33'), findsOneWidget);
-      await tester.ensureVisible(find.byKey(const Key('shop-category-cart')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shop-category-cart')));
-      await tester.pumpAndSettle();
-      expect(tester.widget<Text>(categoryTitle).data, 'Cart');
-      expect(find.byKey(const Key('shop-item-paper/white')), findsOneWidget);
-      expect(find.byKey(const Key('shop-item-paper/rose')), findsOneWidget);
-      await screenshot(tester, 'store-cart-${size.width.toInt()}');
+      expect(world.paper!.coins, 74);
+      expect(world.paper!.ownedBooks, contains('bedroom'));
+      expect(world.paper!.unlocked, isNot(contains('twinBed')));
+      expect(find.byKey(const Key('library-buy-book')), findsNothing);
+      await screenshot(tester, 'store-library-${size.width.toInt()}');
       await tester.tap(dismissTab);
       await tester.pumpAndSettle();
-      expect(world.paper!.coins, 100);
       await tester.tap(storeTab);
       await tester.pumpAndSettle();
-      expect(find.text('Total 33'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('shop-checkout')));
-      await tester.pumpAndSettle();
-      expect(world.paper!.coins, 67);
-      expect(
-        world.paper!.personal.paper['white'],
-        (paperBefore['white'] ?? 0) + 6,
-      );
-      expect(
-        world.paper!.personal.paper['rose'],
-        (paperBefore['rose'] ?? 0) + 1,
-      );
-      expect(world.paper!.unlocked, contains('twinBed'));
-      expect(find.byKey(const Key('shop-purchased')), findsOneWidget);
-      expect(
-        tester
-            .widget<FilledButton>(find.byKey(const Key('shop-checkout')))
-            .onPressed,
-        isNull,
-      );
-      await tester.tap(find.byKey(const Key('shop-category-blueprints')));
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<InkWell>(
-              find.byKey(const Key('shop-item-blueprint/twinBed')),
-            )
-            .onTap,
-        isNull,
-      );
+      expect(world.paper!.coins, 74);
+      expect(world.paper!.personal.paper['white'], paperBefore + 10);
+      expect(find.byKey(const Key('shop-category-cart')), findsNothing);
+      expect(find.byKey(const Key('shop-checkout')), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(PaperShop), findsNothing);

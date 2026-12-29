@@ -40,7 +40,9 @@ enum RoomItem {
   twinBed('Twin bed', Icons.single_bed_outlined, 2, 'twinBed'),
   carpetSmall('Small carpet', Icons.texture, 2, 'carpetSmall'),
   carpetMedium('Medium carpet', Icons.texture, 2, 'carpetMedium'),
-  carpetLarge('Large carpet', Icons.texture, 2, 'carpetLarge');
+  carpetLarge('Large carpet', Icons.texture, 2, 'carpetLarge'),
+  lamp('Lamp', Icons.light_outlined, 2, 'lamp'),
+  rug('Rug', Icons.texture, 2, 'rug');
 
   const RoomItem(this.label, this.icon, this.category, this.blueprint);
   static final buildable = List<RoomItem>.unmodifiable(
@@ -58,7 +60,7 @@ enum RoomItem {
   };
   bool get isRoom => category == 0;
   bool get isVolume => isRoom && this != floor;
-  bool get isCarpet => name.startsWith('carpet');
+  bool get isCarpet => this == rug || name.startsWith('carpet');
   bool get isWallStructure => isRoom || this == partition;
   bool get isOpening => this == door || this == window;
   Set<PlacementAction> get placementActions => switch (this) {
@@ -73,7 +75,9 @@ enum RoomItem {
     twinBed ||
     carpetSmall ||
     carpetMedium ||
-    carpetLarge => const {PlacementAction.rotate},
+    carpetLarge ||
+    lamp ||
+    rug => const {PlacementAction.rotate},
     _ => const {},
   };
   Size get size => switch (this) {
@@ -92,6 +96,8 @@ enum RoomItem {
     carpetSmall => const Size(.35, .35),
     carpetMedium => const Size(.65, .65),
     carpetLarge => const Size(1, 1),
+    lamp => const Size(.18, .18),
+    rug => const Size(.5, .4),
     _ => const Size(defaultRoomSide, defaultRoomSide),
   };
   double get height => switch (this) {
@@ -105,7 +111,8 @@ enum RoomItem {
     smallPanel || widePanel => .035,
     bedBase => .1,
     twinBed => .22,
-    carpetSmall || carpetMedium || carpetLarge => .008,
+    carpetSmall || carpetMedium || carpetLarge || rug => .008,
+    lamp => .45,
     partition => .01,
     door || window => .025,
     _ => 1,

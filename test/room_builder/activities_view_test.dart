@@ -8,8 +8,6 @@ import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/friend_widgets.dart';
 import 'package:flatmates/room_builder/selection.dart';
 import 'package:flatmates/rendering/scene_view.dart';
-import 'package:flatmates/screens/friend_pipeline_view.dart';
-import 'package:flatmates/screens/pipeline_node_editor.dart';
 import 'view_test.dart' show app, screenshot;
 import 'move_test.dart' show furniture;
 import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
@@ -21,7 +19,7 @@ void main() {
     const Size(390, 844),
     const Size(844, 390),
   ]) {
-    testWidgets('schedule cards, map location, and friend pipeline fit $size', (
+    testWidgets('schedule cards, map location, and daily crafting fit $size', (
       tester,
     ) async {
       tester.view.physicalSize = size;
@@ -65,35 +63,11 @@ void main() {
         w.friends['friend-1']!.schedule[DayPhase.morning]!.location!.entityId,
         desk.id,
       );
-      await tester.ensureVisible(find.byKey(const Key('friend-card-crafting')));
-      await tester.tap(find.byKey(const Key('friend-card-crafting')));
-      await tester.pumpAndSettle();
-      expect(find.byType(FriendPipelineView), findsOneWidget);
-      expect(find.text('0/9 actions'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('friend-module-0-0')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Add Paper'));
-      await tester.pumpAndSettle();
-      expect(find.byType(PipelineNodeEditor), findsOneWidget);
-      expect(find.text('1/9 actions'), findsOneWidget);
-      expect(find.byTooltip('Scissors'), findsNothing);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      await screenshot(tester, 'friend-pipeline-${size.width.toInt()}');
-      await tester.tap(find.byTooltip('Undo'));
-      await tester.pumpAndSettle();
-      expect(w.friends['friend-1']!.pipeline.nodes, isEmpty);
-      await tester.tap(find.byTooltip('Redo'));
-      await tester.pumpAndSettle();
-      expect(w.friends['friend-1']!.pipeline.nodes.length, 1);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('close-friend-card')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('advance-phase')));
       await tester.pumpAndSettle();
       expect(w.phase, DayPhase.afternoon);
-      expect(w.crafting.records.single.issue, isNotNull);
       await tester.ensureVisible(
         find.byKey(const ValueKey('craft-area-tab-personal')),
       );

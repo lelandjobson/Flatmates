@@ -176,7 +176,8 @@ void main() {
       await tester.tap(find.byTooltip('Mirror'));
       await tester.pumpAndSettle();
       expect(w.paper!.personal.nodes, isEmpty);
-      final away = tester.getTopLeft(canvas) + const Offset(18, 180);
+      // Use open canvas, clear of the floating edge controls and paper tray.
+      final away = center - const Offset(85, 95);
       await tester.tapAt(away);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('craft-selection-actions')), findsNothing);

@@ -23,9 +23,15 @@ extension RoomMoving on RoomBuilderController {
       return _reject(OperationOpcode.assignmentRejected, issue);
     }
     final friend = friends[id]!;
-    if ((friend.position - point).distance < geometryEpsilon) return null;
+    if (friend.supportLocation == null &&
+        (friend.position - point).distance < geometryEpsilon) {
+      return null;
+    }
     final volume = volumes.firstWhere((v) => v.object.region.contains(point));
     _change(() {
+      traversal.remove(id);
+      friend.supportLocation = null;
+      friend.posture = OccupancyPosture.stand;
       friend.position = point;
       friend.homeVolume = volume.id;
       friend.activity = FriendActivity.idle;
@@ -105,6 +111,9 @@ extension RoomMoving on RoomBuilderController {
       return RoomPlacement(moved, 'Choose a different support');
     }
     final moving = _movedGroup(original, moved);
+    if (!ridersFit(moving)) {
+      return RoomPlacement(moved, 'Leave space for the occupied furniture');
+    }
     for (final item in moving.values) {
       if (surfaces.any((wall) => _wallIntersectsItem(wall, item))) {
         return RoomPlacement(moved, 'The item intersects a wall');
@@ -130,7 +139,10 @@ extension RoomMoving on RoomBuilderController {
           return Offset(q.x, -q.z);
         });
         for (final friend in friends.values.where(
-          (f) => f.collected && f.homeVolume != null,
+          (f) =>
+              f.collected &&
+              f.homeVolume != null &&
+              !group.contains(f.supportLocation?.owner),
         )) {
           if (footprint.contains(friend.position) ||
               edges(footprint.outer).any(

@@ -71,6 +71,18 @@ List<FurniturePart> furnitureParts(RoomEntity e) {
       legs(.1);
       box('mattress', b, .1, .12);
       box('head', Rect.fromLTWH(b.left, b.top, b.width, .025), .05, .3);
+    case RoomItem.lamp:
+      box('base', b.deflate(.025), 0, .025);
+      box(
+        'stem',
+        Rect.fromCenter(center: b.center, width: .025, height: .025),
+        .025,
+        .29,
+      );
+      box('shade', b, .315, .135);
+    case RoomItem.rug:
+      box('body', b, 0, h);
+      box('weave', b.deflate(.035), h, .001);
     case RoomItem.window:
       const w = .025;
       box('left', Rect.fromLTWH(b.left, b.top, w, b.height), 0, h);

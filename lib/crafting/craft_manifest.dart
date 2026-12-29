@@ -6,6 +6,7 @@ import 'package:vector_math/vector_math_64.dart' hide Colors;
 
 import 'blueprint_set.dart';
 import 'crafting_blueprint.dart';
+import '../room_builder/occupancy.dart';
 
 /// v9 flatpipeline craft manifest (`craft.json`).
 class CraftManifest {
@@ -14,12 +15,14 @@ class CraftManifest {
     required this.craft,
     required this.steps,
     this.volumes = const [],
+    this.occupancy,
   });
 
   final int version;
   final String craft;
   final List<CraftStep> steps;
   final List<CraftVolume> volumes;
+  final OccupancyProfile? occupancy;
 
   factory CraftManifest.fromJson(Map<String, dynamic> json) {
     final stepsJson = json['steps'] as List? ?? const [];
@@ -27,8 +30,12 @@ class CraftManifest {
     return CraftManifest(
       version: (json['version'] as num?)?.toInt() ?? 9,
       craft: json['craft'] as String? ?? 'craft',
+      occupancy: json['occupancy'] == null
+          ? null
+          : OccupancyProfile.fromJson(json['occupancy']),
       steps: [
-        for (final s in stepsJson) CraftStep.fromJson(s as Map<String, dynamic>),
+        for (final s in stepsJson)
+          CraftStep.fromJson(s as Map<String, dynamic>),
       ],
       volumes: [
         for (final v in volumesJson)
@@ -130,7 +137,11 @@ class CraftManifest {
     );
   }
 
-  CraftingBlueprint _appliqueBlueprint(int stepIndex, CraftStep step, int qLayer) {
+  CraftingBlueprint _appliqueBlueprint(
+    int stepIndex,
+    CraftStep step,
+    int qLayer,
+  ) {
     final islands = <CraftingIsland>[
       for (final part in step.parts)
         for (final island in part.islands) island,

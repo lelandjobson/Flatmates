@@ -1,3 +1,4 @@
+import 'package:flatmates/ui/game/workspace_tab_icon.dart';
 import 'dart:ui' show Tristate;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -97,7 +98,9 @@ void main() {
                 find.descendant(of: tabs, matching: find.byType(Text)),
               )
               .map((text) => text.data),
-          world.paper!.spaces.values.map((space) => space.designator),
+          world.paper!.spaces.values
+              .where((space) => space.automated)
+              .map((space) => space.designator),
         );
         expect(
           tester.widget<CraftAreaTabs>(find.byType(CraftAreaTabs)).colorFill,
@@ -124,7 +127,13 @@ void main() {
         final closeBounds = tester.getRect(find.byTooltip('Close crafting'));
         expect(closeBounds.top, closeTo(workspaceBounds.top + 8, .01));
         expect(closeBounds.right, closeTo(workspaceBounds.right - 8, .01));
-        expect(find.byTooltip('Personal crafting'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('craft-area-tab-personal')),
+            matching: find.byType(WorkspaceTabIcon),
+          ),
+          findsOneWidget,
+        );
         final state = tester.state(find.byType(PaperCraftWorkspace)) as dynamic;
         expect(state.area, 'personal');
         final personalCamera = Matrix4.identity()

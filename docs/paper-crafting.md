@@ -174,31 +174,97 @@ white paper: one sheet per floor or wall, five for a square volume, four for a
 triangular volume, and four to enclose an existing square floor. Recorded payments
 determine demolition refunds. Nonempty work-area hosts cannot be removed.
 
-The shop sells white paper for one coin, colored paper for two, and the twin-bed
-blueprint for 25. Blueprint purchases unlock their dependency recipes/patterns.
+The shop sells 10-sheet packs: white paper for one coin, solid colored paper for
+two, and patterned paper for three. Blueprint knowledge comes from reading
+purchased Library books, independently of paper stock.
 The Store icon lives on the world's left-side tab rail. It slides an inset page
 in from the left over the blurred, unchanged 3D viewport; its top-left X, Escape,
 Back, the exposed background, or its active right-edge Store tab dismiss it.
 The active tab keeps the same vertical anchor and has a reserved rail, clear of
-store items and controls. Items have no card backgrounds; paper uses square
-palette-colored gradient swatches with capitalized titles above, a white border
-on queued swatches, and quantity badges at the bottom right. Queued items have
-a top-right X; rapid double taps also remove them from the cart, without buying. Taller tiles
-leave room for the squares. `SideWorkspace` is reusable for
-additional non-3D pages. The bottom toolbar no longer contains Shop.
-Text tabs switch between Paper, Blueprints and Cart, with Supplies available
-only when emergency paper is eligible. A white underline tracks the active tab;
-the tab strip scrolls on narrow screens when needed. First selection adds one; revisiting an
-item edits its existing quantity. The bottom stepper supports removal at zero,
-and tapping a repeatable item's number opens a numeric keyboard dialog (0–9999).
-Blueprints and emergency supplies are capped at one; owned blueprints are disabled.
-The active category name, wallet and cart total remain at the top. The current
-item name is centered above the quantity stepper. Checkout validates the entire order,
-then updates coins, paper and unlocks in one transaction, save notification and
-undo step. Invalid or unaffordable orders make no partial purchases. Successful
-checkout clears the cart and shows a short confirmation with haptic feedback.
-Unpurchased cart contents survive dismissal in this session, but clear when a new
-world is created or a saved world is loaded; they are not saved game inventory.
+store items and controls. The paper browser's Buy button purchases the selected
+10-sheet pack immediately; supply tiles also buy immediately.
+Successful purchases deduct their price and add paper to the personal inventory
+or grant book ownership. There is no basket, quantity
+stepper, or checkout. Each purchase is one save notification and undo step.
+Text tabs switch between Paper and Library, with Supplies available only when
+emergency paper is eligible. The category, wallet, and occupied inventory slots
+remain at the top (reading energy replaces occupied slots in Library).
+A short purchase confirmation and haptic feedback acknowledge
+success. Owned, unaffordable, busy, and full-inventory purchases are disabled;
+the controller rechecks these conditions before changing any state.
+Shop deliveries count both craft stacks (including migration overflow) and
+nonempty paper colors against the personal inventory's 16 displayed slots.
+A new color needs a free slot; an existing color can accept more sheets when
+at capacity. An already overfull inventory must be reduced before buying paper.
+Books and blueprint knowledge require no physical slot. Emergency paper
+uses the same space check. Paper quantities within each color and existing saves
+remain unchanged. Closing or reopening the store does not alter completed purchases.
+`SideWorkspace` remains reusable for additional non-3D pages.
+
+Paper browsing uses a vertical cover flow within three wrapping collections:
+Basic colors, Pastel, and Patterned. Horizontal swipes or side chevrons change
+collections; vertical drags, mouse-wheel scrolling, or tapping a swatch select
+paper without purchasing. Each collection remembers its selection. The centered
+sheet faces the viewer squarely at 90 degrees. Papers are two-thirds their
+previous side length. The neighboring sheets start at 25 degrees from edge-on,
+with opposite X rotations above and below center. More distant sheets flatten
+into the stacks. Continuous rotation and depth recession pull the next sheet
+forward while retracting the previous one. Larger center gaps use projected
+bounds, including the visible 3–5 pixel cut edges; short landscape views adapt
+the gap to retain the nearest sheets. Stable layer keys and center-out painting insert each incoming/outgoing sheet
+beneath its stack. Farther sheets paint above it so all of their edges remain
+visible, including during transitions; the next sheet may be partially covered.
+Motion follows drag position and settles over 320 ms; reduced motion skips
+settling. The paper name, pack quantity, and price remain below the flow, with
+the collection name at the bottom. There are no scrollbars.
+
+Devtools' Paper neighbor angle (25 degrees by default) and Paper fan range
+(three positions beyond the nearest sheet) update the preview live and persist
+through the universal settings Save button. The earlier center-angle setting
+migrates to the new 25-degree neighbor default; saved new controls retain their
+values. The [Cover Flow reference](https://addyosmani.com/blog/coverflow/) informed
+the front-facing center, mirrored stacks, and depth-based transitions.
+Stripes, dots, and gingham retain distinct material IDs in
+inventory and saved pipelines. Their procedural patterns appear in the store
+and unfolded crafting sheets; folded 3D materials currently use their base color.
+
+### Library and reading
+
+The Library shelf contains Bedroom (25 coins), Lighting (12), and Rugs (8).
+Selection pulls a spine forward for 180 ms, then a separate closed book slides
+in over 320 ms. Buying permits opening the book; it does not learn its recipes.
+The reusable `BookWidget` retains the original demo's cover hinges, page turns,
+portrait page focus, and back-cover flip. Edge taps and horizontal swipes
+navigate; passing the final page closes the book. A desired locked craft routes
+to its book and the relevant page when opened.
+
+Authored book pages hold one, two, or four craft illustrations. Bedroom has two
+pages of two crafts; Lighting has one Lamp; Rugs has four rug/carpet patterns.
+Known starter recipes remain available and appear with green outlines. Page
+ornaments are deterministic pixel marks rather than readable placeholder text.
+
+A stationary touch or primary mouse hold starts after 200 ms. Reading outlines
+fade in over 150 ms; a five-second scan descends through the illustration and
+leaves animated pixel noise behind. Release, leaving the illustration, pointer
+cancellation, app backgrounding, or leaving the reader pauses reading. The scan
+line retracts over 200 ms while earned progress remains. Resuming returns the
+line to the saved position over 200 ms for free. Completion learns only that
+craft, wipes the noise downward over 200 ms, and leaves a permanent green outline.
+The completion wipe no longer requires holding. Reduced motion removes animated
+noise and decorative travel but preserves the reading duration.
+
+`CraftDefinition.readingEnergyCost` is per-craft metadata, initially 25. The
+player has a shared 0–100 reading-energy pool, distinct from crafting work,
+refilled only on the night-to-new-day transition. Energy drains proportionally
+to newly earned progress; zero energy pauses the hold. Reading known recipes is
+free and has no effect. `beginReading`, `advanceReading`, and `endReading` enforce
+ownership, book membership, one active reader, and production/save locks without
+requiring a renderer. Progress/energy checkpoints occur every 250 ms and on
+interruption; each hold has one undo snapshot. Visual frames do not mutate the
+world. Ownership, energy, and progress are persisted in `paperEconomy.library`.
+Old saves preserve every unlock and gain the relevant book if its formerly paid
+recipe was already known; new saves do not infer ownership from starter recipes.
+
 Fresh worlds receive 20 coins, 36 white sheets, two sage and two rose sheets,
 one desk, and two beds, with the
 basic recipes unlocked. Furniture starts in the personal inventory, ready to place.

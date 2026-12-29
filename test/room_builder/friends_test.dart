@@ -305,10 +305,15 @@ void main() {
       for (var i = 0; i < 1200; i++) {
         sim.tick(w, 1 / 60);
         for (final f in w.friends.values) {
-          expect(
-            w.navigationFor(w.roomGraph.roomOfVolume[home]!).safe(f.position),
-            true,
-          );
+          final flight = w.traversal[f.id]?.segment;
+          if (f.supportLocation != null) {
+            expect(w.occupancy.valid(f.supportLocation!), true);
+          } else if (flight?.kind != TraversalKind.hop) {
+            expect(
+              w.navigationFor(w.roomGraph.roomOfVolume[home]!).safe(f.position),
+              true,
+            );
+          }
         }
         final people = w.friends.values.toList();
         expect(
@@ -334,7 +339,7 @@ void main() {
     expect(restored.stock, w.stock);
     expect(restored.friends.length, 2);
     expect(restored.friends['friend-1']!.collected, true);
-    expect(restored.toJson()['version'], 9);
+    expect(restored.toJson()['version'], 10);
   });
   test('collected friends remain assignable when there is no free floor', () {
     final w = RoomBuilderController(roomSide: .2);

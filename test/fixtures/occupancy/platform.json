@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "scale": 0.01,
+  "surfaces": [
+    {
+      "id": "platform",
+      "region": {"outer": [[-20,-35],[20,-35],[20,35],[-20,35]], "holes": []},
+      "height": 10,
+      "placement": [0,0],
+      "anchors": [[0,0]],
+      "entries": [0,1,2,3],
+      "posture": "stand",
+      "roam": true
+    }
+  ]
+}

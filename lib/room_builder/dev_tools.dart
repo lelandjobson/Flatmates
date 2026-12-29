@@ -713,6 +713,78 @@ class RoomBuilderDevTools extends StatelessWidget {
                               '${world.objectGraph.proximity.length}',
                             ),
                             _stat('Connections', '${world.adjacency.length}'),
+                            for (final setting in [
+                              (
+                                'Paper neighbor angle',
+                                world.paperFlowAngle,
+                                2.0,
+                                85.0,
+                              ),
+                              (
+                                'Paper fan range',
+                                world.paperFlowRange,
+                                1.0,
+                                5.0,
+                              ),
+                            ])
+                              ValueListenableBuilder<double>(
+                                valueListenable: setting.$2,
+                                builder: (context, value, _) => _slider(
+                                  setting.$1,
+                                  value.toStringAsFixed(1),
+                                  Slider(
+                                    key: ValueKey(setting.$1),
+                                    value: value,
+                                    min: setting.$3,
+                                    max: setting.$4,
+                                    onChanged: (v) => setting.$2.value = v,
+                                  ),
+                                ),
+                              ),
+                            ValueListenableBuilder<bool>(
+                              valueListenable: world.showTraversal,
+                              builder: (context, value, _) => SwitchListTile(
+                                key: const Key('occupancy-debug-toggle'),
+                                dense: true,
+                                title: const Text('Friend traversal'),
+                                value: value,
+                                onChanged: (v) => world.showTraversal.value = v,
+                              ),
+                            ),
+                            for (final setting in [
+                              ('Hop rise', world.hopRise, 1.0),
+                              ('Hop drop', world.hopDrop, 2.0),
+                              ('Hop gap', world.hopGap, 1.0),
+                            ])
+                              ValueListenableBuilder<double>(
+                                valueListenable: setting.$2,
+                                builder: (context, value, _) => _slider(
+                                  setting.$1,
+                                  '${value.toStringAsFixed(2)} u',
+                                  Slider(
+                                    value: value,
+                                    min: .05,
+                                    max: setting.$3,
+                                    divisions: (setting.$3 * 20 - 1).round(),
+                                    onChanged: (v) => setting.$2.value = v,
+                                  ),
+                                ),
+                              ),
+                            ValueListenableBuilder<int>(
+                              valueListenable: world.happyHopThreshold,
+                              builder: (context, value, _) => _slider(
+                                'Happy hopping',
+                                '$value',
+                                Slider(
+                                  value: value.toDouble(),
+                                  min: 0,
+                                  max: 100,
+                                  divisions: 100,
+                                  onChanged: (v) =>
+                                      world.happyHopThreshold.value = v.round(),
+                                ),
+                              ),
+                            ),
                           ]),
                           if (renderer case final control?) ...[
                             _list([

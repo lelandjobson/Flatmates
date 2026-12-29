@@ -280,7 +280,7 @@ void main() {
       final store = RoomBuilderStore(dir),
           loaded = await RoomBuilderStore(dir).load();
       addTearDown(loaded.dispose);
-      expect(loaded.toJson()['version'], 9);
+      expect(loaded.toJson()['version'], 10);
       expect(loaded.toJson().containsKey('workshop'), isFalse);
       expect(loaded.crafting.account.money, 137);
       expect(loaded.stock[RoomItem.pillow], w.stock[RoomItem.pillow]! + 2);

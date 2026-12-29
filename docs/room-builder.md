@@ -100,6 +100,11 @@ that same reticle target on both desktop and touch, exposing an
 icon-only Cut tool above the main toolbar and an exit X in the safe top-left
 corner. Devtools sits beside the X while focused. Transform tools do
 not appear in isolation; ordinary movement stays available outside it.
+Close-up Select previews the tool-dot grid on the actual wall, floor, or furniture
+face under the reticle, using the same visible-mesh pick as isolation. The preview
+hides beyond the existing 3-unit close-up range; an isolated face retains its grid
+at every zoom. Movement, friend cards/planning, and location assignments suppress
+these editing guides.
 
 Isolation keeps that exact architectural surface, including all remaining
 fragments, or all meshes of the selected furniture/friend. Other walls, floors, furniture, and friends fade to 15% opacity and
@@ -132,7 +137,10 @@ radius, with gaps between neighboring capture areas to suppress jitter. Straight
 runs collapse to their endpoints and retracing removes the trailing path. Cuts
 reject crossing segments and stop accepting points once the outline closes.
 Zoom-driven grid subdivisions fade added or removed dots over 200 ms in both
-renderers. Shared coarse dots stay fully visible; reversing a zoom transition
+renderers. Spacing also adapts to the focused face’s short dimension, targeting
+four subdivisions (within the existing 1/64-unit minimum) so small furniture
+faces retain interior tool targets instead of only boundary dots. Display and
+cut snapping share this same power-of-two spacing. Shared coarse dots stay fully visible; reversing a zoom transition
 continues from its current opacity. Snapping uses the current resolution, while
 reduced motion changes the visual grid immediately. Changing faces or cutting
 away material clears obsolete dots without fading stale targets.
@@ -495,12 +503,14 @@ The camera eases to the selected object's full 3D center and follows moving
 friends; zoom and orbit retain tracking. Panning, the close button, or leaving
 Properties releases following.
 
-Hovered and explicitly selected furniture share a floating icon-only Move/Delete
-menu with Move centered above their projected bounds at 12 o’clock and Delete
-to its right. It falls back to another side when necessary to clear the top HUD
-and bottom controls.
-Friends expose Move at 12 o'clock on reticle hover, alongside their thought bubble
-at 1:30. `RoomFriendThought.caretAlignment` attaches its caret to any edge or corner;
+Hovered and explicitly selected furniture share an icon-only action menu centered
+on the entity's projected world center: Move at 12 o’clock, Rotate at 3 o’clock,
+and Delete at 6 o’clock. Buttons stay 44 logical pixels wide on a fixed 56-pixel
+radius. The menu follows the entity during camera movement, without scaling or
+sliding its buttons within the object's projected bounds. On short screens the
+properties panel leaves clearance near the usual hover area. Friends use the
+same fixed Move offset relative to their own center, alongside
+their thought bubble at 1:30. `RoomFriendThought.caretAlignment` attaches its caret to any edge or corner;
 the hover bubble uses the lower-left corner to point back toward the friend.
 Tapping a collected friend under the reticle opens its card; it no longer toggles
 thoughts/actions or enters the old isolated planning view.
@@ -543,8 +553,8 @@ volume over a wild friend's saved position collects it; previews do not. Each
 new world expansion level reveals one frontier encounter, cycling the existing
 Cubeboy, Frogman, and Conico characters. Encounter IDs are unique per earned
 level and discovery positions persist. These use the existing prefab geometry,
-eye expressions, facing behavior, hop style, and thought system. Small rounded
-white emoji bubbles expose their current state. Edge waypoints are optional,
+eye expressions, facing behavior, hop style, and thought system. Floating emotes
+express feelings; rounded white thought bubbles preview desired crafts. Edge waypoints are optional,
 disabled by default, and can be enabled in Devtools → World.
 
 Uncollected frontier friends are flat gray silhouettes: body lighting and crease
@@ -755,16 +765,21 @@ stays visible while content scrolls and reserves no space inside the panel.
 
 `RoomFriendCard` presents a boxed level to the left of the name and a padded,
 half-opacity white pencil to rename it. Names persist and support undo. Compact
-XP and smiley-icon happiness bars show their range endpoints and current values
-below; happiness is on a 0–100 scale without a percent suffix. XP uses cumulative
-ranges (0–50, 50–150, 150–300) while preserving the existing leveling rules.
-Current scheduled income is a coin icon followed by a number. Spending limits
+XP and smiley-icon happiness bars use the shared `StatusBar` layout: labels sit
+left of the tracks, with numeric values below. Happiness is on a 0–100 scale
+without a percent suffix. XP uses cumulative ranges (0–50, 50–150, 150–300), with
+the lower-limit label hidden by default. The UI theme setting `showXpLowerLimit`
+can restore that label without changing progression; it persists with visual
+preferences and is exposed in Devtools → UI theme. Current scheduled income is
+a coin icon followed by a number in the card header’s upper-right corner. Spending limits
 remain internal and are not shown to the player. Its assignment
-row reserves one quarter for Residence and three quarters for daytime. Level 1
+row sits inside a rounded, outlined morning-to-evening gradient, with subtle
+individual cell fills for assigned locations. It reserves one quarter for
+Residence and three quarters for daytime. Level 1
 has one wide daytime card; level 2 divides that space into two cards; level 3
 has three quarter-width cards. Each card opens its slot's world Picker directly.
 There is no separate daily-assignment page. Double-tapping an assigned card clears
-that location. Crafting is available from the card header. Confirming or canceling
+that location. Confirming or canceling
 a pick returns to the same friend card; closing the card via a world double-tap,
 X, Escape, or system Back restores the previous world framing. A single world
 tap keeps the card open, and double-tapping works on the friend or empty space. Short landscape layouts scroll only
@@ -1063,7 +1078,11 @@ adjusts the diameter from 6 to 20 pixels.
 
 Floor and outdoor-ground assignments instead show a circle on the supporting
 plane at the assigned location, using the existing 0.3-world-unit occupation
-radius. Shared areas divide the perimeter into friend-colored arcs. These circles
+radius. Floor-zone fills, glow and occupancy arcs share a local multipolygon
+clip spanning connected, coplanar floor tiles. Internal tile seams do not crop
+the circle; holes, exterior edges and local partition walls still do. Support
+uses the existing spatial/room graphs and a cached floor lookup, refreshed after
+geometry edits and undo. Shared areas divide the perimeter into friend-colored arcs. These circles
 follow camera perspective and zoom and clip to intact floor geometry. Both circles
 and furniture dots are masked by visible foreground wall faces, preserving
 openings, cuts, and cutaways in Canvas and GPU views. Masks reuse the existing surface-ink visibility code. They persist while the
@@ -1201,3 +1220,95 @@ The broader Protoplane camera suite also reports an existing landscape pinch/orb
 failure at `room_camera_test.dart:147` (target drift of about 0.58019). The same
 failure reproduces when restoring the previous per-vertex projection path;
 occupancy and drawing-visibility regression checks pass.
+
+## Furniture occupancy
+
+Friends can occupy authored furniture surfaces, enter through bounded hop routes, and retain support-relative positions when furniture moves. See [Furniture occupancy and friend traversal](furniture-occupancy.md) for the metadata schema, importer hooks, collision rules, persistence and Devtools controls.
+
+### Friend emotes and thought space
+
+Emotes and desires now have separate presentation. `FriendEmoteSequence` supports
+single (3 seconds), batch (1.5 seconds per particle, 0.85-second spacing), and
+explicit auto playback. Particles pop from zero scale, float upward and fade in
+the last third of their lifetime. Auto playback has at most two live particles;
+removing its player stops its ticker. Reduced motion removes travel and scaling
+and converts auto playback into a finite sequence.
+
+Ambient screen-entry playback uses a finite batch and cycles through the current
+desires once. `FriendSignalSessions` retains a 30-second per-friend cooldown across
+overlay remounts and brief offscreen excursions. Staying on screen does not repeat
+it. Selection deliberately starts the larger bubble sequence, then retains the
+highest-ranked desire. These presentation clocks and cooldowns are not saved.
+
+Desires use actual craft IDs: an unassigned or floor-sleeping friend wants a bed;
+a home without a lamp or rug adds those lower-priority desires. Assigning a bed
+or furnishing the home removes the matching desire. Desire lists are cached until a world edit rather than recomputed on every
+animation frame. The room and residency data remain authoritative; merely viewing desires has no simulation side effects.
+Urgent residency notifications and their turn gate remain available separately.
+
+Desire bubbles fit the projected craft silhouette inside the existing maximum
+size: narrow crafts shrink the cloud width and wide crafts shrink its height,
+with consistent padding and thought dots. The preview camera (including top
+views) supplies those proportions. Desire bubbles show two separated white thought dots. The
+small dot appears first, followed by the larger dot and the cloud body. In the
+split view the bubble is twice the ordinary size. Tapping it reveals a separate
+full-screen `ThoughtSpace` with an expanding circular clip originating at the
+cloud, and X, Escape or Back reverses that transition. Ranked craft previews form
+a compact cloud, fit initially to the viewport, and support pan and pinch zoom.
+Ambient and selected thought bubbles use a flat grey craft silhouette, with no
+internal edges or ownership coloring. The enlarged desire space always uses
+transparent wireframes, including back edges. Its objects are read-only: tapping
+a craft neither selects it nor opens a store/crafting control.
+
+The cloud drifts with weak position forces, mutual repulsion, damped velocities,
+and soft circle separation, inspired by [D3 force bubbles](https://vallandingham.me/bubble_charts_with_d3v4.html).
+A fixed 60 Hz simulation caps catch-up work after a delayed frame. Cached icon
+paint layers move independently of the page and world; panning and zooming retain
+their camera transform while the cloud moves. Reduced motion freezes the cloud,
+and its ticker stops while hidden, backgrounded, closing, or disposed. Opening
+and closing the cloud does not mutate saved gameplay state.
+
+`CraftDefinition.iconView` declares an isometric or top camera. `CraftIconSize`
+provides small and large ink treatments while sharing cached projected geometry.
+Lamp is an assembly of one leg and two small panels; rug is a flat 50×40 pattern
+with a top-view preview. Their Lighting and Rugs books cost 12 and 8 in-game
+coins, respectively; holding the illustration learns the blueprint after purchase.
+Both are placeable furniture
+and round-trip through existing inventory and world saves.
+
+### Friend card carousel
+
+The split panel uses `RoomFriendCarousel`. Cards swipe in persisted collection
+order, and the camera and assignment overlays follow the selected friend. A
+centered bottom icon strip supports direct taps and faster multi-friend flings;
+the selected icon grows 16% and gains a white ring. The card and icon sequences
+are finite while all 52-pixel icon slots fit the available width, then wrap when
+the roster exceeds it. Resizing preserves selection and recomputes this limit.
+
+Only the active page mounts `RoomFriendCard` stats and assignment controls.
+Adjacent pages are lightweight themed covers; both page and icon builders are
+lazy. Card scroll positions are keyed by friend. The carousel hides scrollbars,
+accepts touch and mouse drags, and honors reduced-motion settings.
+`FriendCardTheme` supplies an opaque near-black default background for future
+card themes. The shared split-panel gradient and dismiss tab remain intact.
+
+`RoomFriend.discoveryOrder` is assigned at collection, survives departures and
+returns, and participates in saves and undo/redo. Older saves fall back to
+encounter order because historical collection timestamps were not recorded.
+`friend_carousel_test.dart` checks discovery ordering, persistence, card/icon
+selection, assignment return, finite/wrapping behavior, resizing, large text,
+reduced motion, and lazy rendering with a 100-friend roster.
+
+
+Carousel cards use a compact frame capped at 320 pixels, centered above the icon
+strip with a 12-pixel minimum vertical inset. Neighbor covers are 90% of that
+height and share its vertical center. The frame stays visible while contents
+scroll internally on short screens or with enlarged text. Friend icons use bare
+silhouettes; only the selected icon has a circular outline.
+
+Card width and height interpolate directly from the fractional page position:
+94% width / 90% height one page away, reaching 100% at the center. The transform
+is centered and reverses immediately with a drag; changing the selected friend
+does not trigger a separate size jump. Stats remain a cached child of the
+position listener. The icon footer reserves at least 16 pixels of bottom padding,
+or the device safe-area inset when larger.

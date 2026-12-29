@@ -1,3 +1,4 @@
+import '../paper_crafting/catalog.dart' show CraftIconStyle;
 import 'dart:ui';
 import '../rendering/gpu/renderer_controller.dart';
 import 'controller.dart';
@@ -12,6 +13,14 @@ class RoomDevSettings {
     'version': 1,
     'world': {
       'wallAlignment': world.wallAlignment.value,
+      'paperFlowVersion': 2,
+      'paperFlowAngle': world.paperFlowAngle.value,
+      'paperFlowRange': world.paperFlowRange.value,
+      'showTraversal': world.showTraversal.value,
+      'hopRise': world.hopRise.value,
+      'hopDrop': world.hopDrop.value,
+      'hopGap': world.hopGap.value,
+      'happyHopThreshold': world.happyHopThreshold.value,
       'roomSnapTolerance': world.roomSnapTolerance.value,
       'shakeTravelFraction': world.shakeTravelFraction.value,
       'shakeDurationMs': world.shakeDurationMs.value,
@@ -22,6 +31,7 @@ class RoomDevSettings {
       'showGraph': world.showGraph.value,
       'showAssignmentIcons': world.showAssignmentIcons.value,
       'assignmentIconSize': world.assignmentIconSize.value,
+      'unownedCraftStyle': world.unownedCraftStyle.value.name,
       'showFriendWaypoints': world.showFriendWaypoints.value,
     },
     'cutEffects': {
@@ -87,8 +97,20 @@ class RoomDevSettings {
       throw const FormatException('Unsupported Devtools settings version');
     }
     final w = _Values(data['world']);
+    // The previous angle controlled the center sheet, not the next sheet.
+    world.paperFlowAngle.value = w.number('paperFlowVersion') == 2
+        ? (w.number('paperFlowAngle') ?? 25).clamp(2.0, 85.0)
+        : 25;
+    final previewStyle = w.enumeration(
+      'unownedCraftStyle',
+      CraftIconStyle.values,
+    );
+    if (previewStyle != null && previewStyle != CraftIconStyle.colored) {
+      world.unownedCraftStyle.value = previewStyle;
+    }
     for (final entry in {
       'wallAlignment': world.wallAlignment,
+      'showTraversal': world.showTraversal,
       'fadeNearbyObjects': world.fadeNearbyObjects,
       'showRoomColors': world.showRoomColors,
       'showGraph': world.showGraph,
@@ -98,7 +120,11 @@ class RoomDevSettings {
       entry.value.value = w.boolean(entry.key) ?? entry.value.value;
     }
     for (final setting in [
+      ('paperFlowRange', world.paperFlowRange, 1.0, 5.0),
       ('roomSnapTolerance', world.roomSnapTolerance, .25, 3.0),
+      ('hopRise', world.hopRise, .05, 1.0),
+      ('hopDrop', world.hopDrop, .05, 2.0),
+      ('hopGap', world.hopGap, .05, 1.0),
       ('shakeTravelFraction', world.shakeTravelFraction, .05, .5),
       ('focusBackgroundOpacity', world.focusBackgroundOpacity, 0.0, 1.0),
       ('focusBackgroundSaturation', world.focusBackgroundSaturation, 0.0, 1.0),
@@ -106,6 +132,9 @@ class RoomDevSettings {
     ]) {
       final value = w.number(setting.$1);
       if (value != null) setting.$2.value = value.clamp(setting.$3, setting.$4);
+    }
+    if (w.number('happyHopThreshold') case final value?) {
+      world.happyHopThreshold.value = value.round().clamp(0, 100);
     }
     final duration = w.number('shakeDurationMs');
     if (duration != null) {

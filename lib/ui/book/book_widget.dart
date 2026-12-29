@@ -29,7 +29,22 @@ enum _Anim {
 }
 
 class BookWidget extends StatefulWidget {
-  const BookWidget({super.key});
+  const BookWidget({
+    super.key,
+    this.pages,
+    this.frontCover,
+    this.backCover,
+    this.canOpen = true,
+    this.navigationEnabled = true,
+    this.initialPage = 0,
+    this.onNavigation,
+  }) : assert(pages == null || pages.length > 0),
+       assert(initialPage >= 0);
+  final List<Widget>? pages;
+  final Widget? frontCover, backCover;
+  final bool canOpen, navigationEnabled;
+  final int initialPage;
+  final VoidCallback? onNavigation;
 
   @override
   State<BookWidget> createState() => _BookWidgetState();
@@ -71,12 +86,34 @@ class _BookWidgetState extends State<BookWidget>
   }
 
   @override
+  void didUpdateWidget(covariant BookWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.canOpen && !widget.canOpen) {
+      _controller.stop();
+      _controller.reset();
+      _phase = BookPhase.closedFront;
+      _spread = 0;
+      _focusLeft = false;
+      _anim = _Anim.none;
+    }
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     super.dispose();
   }
 
   bool get _busy => _anim != _Anim.none;
+  int get _lastSpread =>
+      widget.pages == null ? kLastSpread : widget.pages!.length ~/ 2;
+  Widget get _front => widget.frontCover ?? const CoverFront();
+  Widget get _back => widget.backCover ?? const CoverBack();
+  double _dragDistance = 0;
+  int get _openingPage =>
+      widget.initialPage.clamp(0, (widget.pages?.length ?? 1) - 1);
+  int get _openingSpread => (_openingPage + 1) ~/ 2;
+  bool get _openingLeft => _openingPage.isOdd;
 
   void _start({
     required _Anim anim,
@@ -84,7 +121,8 @@ class _BookWidgetState extends State<BookWidget>
     required int toSpread,
     required bool toFocusLeft,
   }) {
-    if (_busy) return;
+    if (_busy || !widget.navigationEnabled) return;
+    widget.onNavigation?.call();
     setState(() {
       _fromSpread = _spread;
       _fromFocusLeft = _focusLeft;
@@ -96,7 +134,11 @@ class _BookWidgetState extends State<BookWidget>
     _controller.duration = anim == _Anim.flipToFront
         ? const Duration(milliseconds: 420)
         : kTurnDuration;
-    _controller.forward(from: 0);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = 1;
+    } else {
+      _controller.forward(from: 0);
+    }
   }
 
   // ── Sizing ──────────────────────────────────────────────────────────
@@ -160,6 +202,18 @@ class _BookWidgetState extends State<BookWidget>
   // ── Pages ───────────────────────────────────────────────────────────
 
   Widget _page(int spread, {required bool left}) {
+    if (widget.pages case final pages?) {
+      final index = spread * 2 + (left ? -1 : 0);
+      final page = index >= 0 && index < pages.length
+          ? pages[index]
+          : PaperPage(spineOnLeft: !left, child: const SizedBox.expand());
+      final portrait =
+          MediaQuery.orientationOf(context) == Orientation.portrait;
+      return IgnorePointer(
+        ignoring: _busy || (portrait && left != _focusLeft),
+        child: page,
+      );
+    }
     if (spread <= 0) {
       return left ? const InsideFrontCover() : const ContentsPage();
     }
@@ -173,11 +227,7 @@ class _BookWidgetState extends State<BookWidget>
       height: height,
       decoration: const BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            Color(0xFF1A1620),
-            Color(0xFF4A3F50),
-            Color(0xFF1A1620),
-          ],
+          colors: [Color(0xFF1A1620), Color(0xFF4A3F50), Color(0xFF1A1620)],
         ),
       ),
     );
@@ -284,18 +334,19 @@ class _BookWidgetState extends State<BookWidget>
   // ── Hit testing ─────────────────────────────────────────────────────
 
   void _onTap(Offset local, Size screen, Orientation orientation) {
-    if (_busy) return;
+    if (_busy || !widget.navigationEnabled) return;
     final leftZone = local.dx < screen.width * kHitZone;
     final rightZone = local.dx > screen.width * (1 - kHitZone);
 
     switch (_phase) {
       case BookPhase.closedFront:
-        if (_closedBookRect(screen).inflate(8).contains(local)) {
+        if (widget.canOpen &&
+            _closedBookRect(screen).inflate(8).contains(local)) {
           _start(
             anim: _Anim.coverOpen,
             toPhase: BookPhase.open,
-            toSpread: 0,
-            toFocusLeft: false,
+            toSpread: _openingSpread,
+            toFocusLeft: _openingLeft,
           );
         }
         return;
@@ -308,8 +359,8 @@ class _BookWidgetState extends State<BookWidget>
           _start(
             anim: _Anim.coverOpenFromBack,
             toPhase: BookPhase.open,
-            toSpread: kLastSpread,
-            toFocusLeft: false,
+            toSpread: _lastSpread,
+            toFocusLeft: widget.pages != null && widget.pages!.length.isEven,
           );
         } else if (rightZone || onRightHalf) {
           _start(
@@ -334,6 +385,15 @@ class _BookWidgetState extends State<BookWidget>
     if (!leftZone && !rightZone) return;
 
     if (_spread == 0) {
+      if (rightZone && _lastSpread == 0) {
+        _start(
+          anim: _Anim.coverCloseBack,
+          toPhase: BookPhase.closedBack,
+          toSpread: 0,
+          toFocusLeft: false,
+        );
+        return;
+      }
       if (leftZone) {
         _start(
           anim: _Anim.coverCloseFront,
@@ -353,6 +413,17 @@ class _BookWidgetState extends State<BookWidget>
     }
 
     if (_focusLeft) {
+      if (rightZone &&
+          widget.pages != null &&
+          _spread * 2 >= widget.pages!.length) {
+        _start(
+          anim: _Anim.coverCloseBack,
+          toPhase: BookPhase.closedBack,
+          toSpread: _lastSpread,
+          toFocusLeft: false,
+        );
+        return;
+      }
       if (rightZone) {
         _start(
           anim: _Anim.pan,
@@ -379,11 +450,11 @@ class _BookWidgetState extends State<BookWidget>
         toFocusLeft: true,
       );
     } else if (rightZone) {
-      if (_spread == kLastSpread) {
+      if (_spread == _lastSpread) {
         _start(
           anim: _Anim.coverCloseBack,
           toPhase: BookPhase.closedBack,
-          toSpread: kLastSpread,
+          toSpread: _lastSpread,
           toFocusLeft: false,
         );
       } else {
@@ -398,11 +469,11 @@ class _BookWidgetState extends State<BookWidget>
   }
 
   void _landscapeNext() {
-    if (_spread == kLastSpread) {
+    if (_spread == _lastSpread) {
       _start(
         anim: _Anim.coverCloseBack,
         toPhase: BookPhase.closedBack,
-        toSpread: kLastSpread,
+        toSpread: _lastSpread,
         toFocusLeft: false,
       );
     } else {
@@ -445,6 +516,33 @@ class _BookWidgetState extends State<BookWidget>
           behavior: HitTestBehavior.opaque,
           onTapDown: (d) => _tapPos = d.localPosition,
           onTap: () => _onTap(_tapPos, screen, orientation),
+          onHorizontalDragStart: (_) => _dragDistance = 0,
+          onHorizontalDragUpdate: (d) => _dragDistance += d.delta.dx,
+          onHorizontalDragEnd: (d) {
+            if (_busy ||
+                !widget.navigationEnabled ||
+                (_dragDistance.abs() < 30 && d.primaryVelocity!.abs() < 300)) {
+              return;
+            }
+            final forward = _dragDistance.abs() >= 30
+                ? _dragDistance < 0
+                : d.primaryVelocity! < 0;
+            if (_phase == BookPhase.closedFront) {
+              _onTap(screen.center(Offset.zero), screen, orientation);
+            } else if (_phase == BookPhase.closedBack) {
+              _onTap(
+                Offset(forward ? screen.width : 0, screen.height / 2),
+                screen,
+                orientation,
+              );
+            } else if (orientation == Orientation.portrait) {
+              _portraitTap(!forward, forward);
+            } else if (forward) {
+              _landscapeNext();
+            } else {
+              _landscapePrev();
+            }
+          },
           child: AnimatedBuilder(
             animation: _curve,
             builder: (context, _) => _buildVisual(screen, orientation),
@@ -490,7 +588,10 @@ class _BookWidgetState extends State<BookWidget>
       case _Anim.coverCloseBack:
         return _buildBackHinge(screen, orientation, 1 - t);
       case _Anim.flipToFront:
-        return _buildFlip(screen, Curves.easeInOutSine.transform(_controller.value));
+        return _buildFlip(
+          screen,
+          Curves.easeInOutSine.transform(_controller.value),
+        );
     }
   }
 
@@ -501,7 +602,7 @@ class _BookWidgetState extends State<BookWidget>
           child: _closedShell(
             size: _closedPageSize(screen),
             spineOnLeft: true,
-            child: const CoverFront(),
+            child: _front,
           ),
         );
       case BookPhase.closedBack:
@@ -509,7 +610,7 @@ class _BookWidgetState extends State<BookWidget>
           child: _closedShell(
             size: _closedPageSize(screen),
             spineOnLeft: false,
-            child: const CoverBack(),
+            child: _back,
           ),
         );
       case BookPhase.open:
@@ -626,12 +727,20 @@ class _BookWidgetState extends State<BookWidget>
             Stack(
               clipBehavior: Clip.none,
               children: [
-                const ContentsPage(),
+                _page(
+                  _anim == _Anim.coverOpen ? _openingSpread : 0,
+                  left: _anim == _Anim.coverOpen && _openingLeft,
+                ),
                 TurningLeaf(
                   progress: t,
                   hingeLeft: true,
-                  front: const CoverFront(),
-                  back: const InsideFrontCover(),
+                  front: _front,
+                  back: widget.pages == null
+                      ? const InsideFrontCover()
+                      : const PaperPage(
+                          spineOnLeft: false,
+                          child: SizedBox.expand(),
+                        ),
                 ),
               ],
             ),
@@ -654,8 +763,14 @@ class _BookWidgetState extends State<BookWidget>
       dx += (pageW + kSpineWidth) / 2 * t;
     }
 
-    final lastLeft = _page(kLastSpread, left: true);
-    final lastRight = _page(kLastSpread, left: false);
+    final lastLeft = _page(_lastSpread, left: true);
+    final lastRight = _page(
+      _lastSpread,
+      left:
+          orientation == Orientation.portrait &&
+          widget.pages != null &&
+          widget.pages!.length.isEven,
+    );
 
     return Stack(
       clipBehavior: Clip.none,
@@ -665,10 +780,7 @@ class _BookWidgetState extends State<BookWidget>
           top: dy,
           width: pageW,
           height: pageH,
-          child: Opacity(
-            opacity: t.clamp(0.0, 1.0),
-            child: lastLeft,
-          ),
+          child: Opacity(opacity: t.clamp(0.0, 1.0), child: lastLeft),
         ),
         Positioned(
           left: dx,
@@ -683,7 +795,7 @@ class _BookWidgetState extends State<BookWidget>
                 TurningLeaf(
                   progress: t,
                   hingeLeft: false,
-                  front: const CoverBack(),
+                  front: _back,
                   back: const InsideBackCover(),
                 ),
               ],
@@ -725,8 +837,8 @@ class _BookWidgetState extends State<BookWidget>
             progress: t,
             size: s,
             thickness: thickness,
-            front: const CoverFront(),
-            back: const CoverBack(),
+            front: _front,
+            back: _back,
           ),
         ],
       ),

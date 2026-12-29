@@ -1,8 +1,8 @@
-import 'dart:ui' show Offset;
 import 'model.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'assignment_map.dart';
 import 'assignment_theme.dart';
+import 'assignment_support.dart';
 import 'controller.dart';
 import 'friends.dart';
 
@@ -59,17 +59,7 @@ class FriendAssignmentLinks {
             target,
             point,
             [],
-            floor: location.isGround
-                ? RoomSurface(target, 'floor', groundFrame(target), [
-                    rectangle(
-                      .6,
-                      .6,
-                      origin: location.local - const Offset(.3, .3),
-                    ),
-                  ])
-                : world.entities[location.entityId]?.item.isRoom == true
-                ? world.surface(location.entityId, 'floor')
-                : null,
+            floor: assignmentZoneSupport(world, location),
           ),
         );
         final occupant = destination.occupants

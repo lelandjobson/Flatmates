@@ -83,6 +83,9 @@ class RoomFriendActor {
   String? room;
   double pause = 1, blocked = 0, phase = 0, yaw = .35;
   bool moving = false;
+  OccupancyPosture posture = OccupancyPosture.stand;
+  double previousHeight = 0;
+  double? supportYaw;
   Iterable<Mesh> get meshes => [body, eyes];
 }
 
@@ -146,10 +149,15 @@ class RoomFriendSimulation extends ChangeNotifier {
           ? null
           : world.surface(f.homeVolume!, 'floor');
       a.groundHeight =
-          (floor?.frame.origin.y ?? 0) +
+          (f.supportLocation == null
+              ? (floor?.frame.origin.y ?? 0)
+              : world.friendSupportPoint(f).y + .003) +
           roomSurfaceDepth +
           roomBlobSurfaceGap +
           .003;
+      a.posture = f.posture;
+      a.supportYaw = _supportYaw(world, f);
+      a.previousHeight = a.groundHeight;
       if (a.mystery == f.collected) {
         a.mystery = !f.collected;
         a.body = _friendBody(f, data.$1);
@@ -177,6 +185,13 @@ class RoomFriendSimulation extends ChangeNotifier {
       _visibility(a, f);
       _pose(a, f, 1, 0, inView: true);
     }
+  }
+
+  double? _supportYaw(RoomBuilderController world, RoomFriend friend) {
+    final support = world.occupancy.surfaces[friend.supportLocation?.key];
+    if (support == null) return null;
+    // Local +V points away from the chair back / bed headboard. Mesh faces +Z.
+    return math.atan2(support.frame.v.x, support.frame.v.z);
   }
 
   void _visibility(RoomFriendActor a, RoomFriend f) {
@@ -225,6 +240,7 @@ class RoomFriendSimulation extends ChangeNotifier {
 
   void _step(RoomBuilderController world, double dt) {
     simulationSteps++;
+    final elevated = world.stepOccupancy(dt);
     final index = SpatialBuckets(.3);
     final reserved = <String, (Offset, Offset)>{};
     for (final a in actors.values.where((a) => a.body.visible)) {
@@ -235,6 +251,25 @@ class RoomFriendSimulation extends ChangeNotifier {
     }
     for (final a in actors.values) {
       a.previous = a.next;
+      a.previousHeight = a.groundHeight;
+      if (elevated.contains(a.id)) {
+        final state = world.traversal[a.id]!;
+        final p =
+            state.position ?? world.friendSupportPoint(world.friends[a.id]!);
+        a.supportYaw = _supportYaw(world, world.friends[a.id]!);
+        a.next = Offset(p.x, -p.z);
+        a.groundHeight = p.y + roomSurfaceDepth + roomBlobSurfaceGap + .006;
+        a.moving = state.moving;
+        a.posture = state.moving
+            ? OccupancyPosture.stand
+            : world.friends[a.id]!.posture;
+        final delta = a.next - a.previous;
+        if (delta.distance > 1e-6) a.yaw = math.atan2(delta.dx, -delta.dy);
+        movedSinceSave |= a.moving;
+        continue;
+      }
+      a.posture = OccupancyPosture.stand;
+      a.supportYaw = null;
       a.moving = false;
       final nav = a.nav;
       if (nav == null || !a.body.visible || a.revealProgress != null) continue;
@@ -264,6 +299,9 @@ class RoomFriendSimulation extends ChangeNotifier {
       for (final id in index.query(area)) {
         if (id == a.id) continue;
         final other = actors[id]!;
+        if ((a.groundHeight - other.groundHeight).abs() >= friendHeight) {
+          continue;
+        }
         final motion = reserved[id] ?? (other.next, other.next);
         if (segmentDistance(a.next, end, motion.$1, motion.$2) <
             friendClearance * 2 - 1e-7) {
@@ -314,24 +352,46 @@ class RoomFriendSimulation extends ChangeNotifier {
     final reveal = a.revealProgress;
     final jump = reveal == null ? 0.0 : math.sin(math.pi * reveal) * .28;
     final stretch = reveal == null ? 0.0 : math.sin(2 * math.pi * reveal) * .16;
+    final seated = a.posture == OccupancyPosture.sit;
+    final resting = a.posture == OccupancyPosture.rest;
+    final bodyY = seated ? .75 : 1.0;
+    final bottomLift = resting
+        ? -a.body.geometry.vertices.map((v) => v.z).reduce(math.min)
+        : a.lift * bodyY;
     final position = Vector3(
       p.dx,
-      a.lift * (1 + stretch) + a.groundHeight + hop + jump,
+      bottomLift * (1 + stretch) +
+          lerpDouble(a.previousHeight, a.groundHeight, t)! +
+          (resting ? 0 : hop) +
+          jump,
       -p.dy,
     );
-    a.facing.tick(
-      dt,
-      moving: a.moving,
-      travelYaw: a.yaw,
-      cameraYaw: inView && _cameraPosition != null
-          ? FriendFacing.cameraFacingYaw(position, _cameraPosition!)
-          : null,
-      rotationInertia: .2,
-    );
+    final supportYaw = seated || resting ? a.supportYaw : null;
+    if (supportYaw != null) {
+      // Reset camera-facing state while supported; the furniture owns the pose.
+      a.facing.tick(0, moving: true, travelYaw: supportYaw, rotationInertia: 0);
+    } else {
+      a.facing.tick(
+        dt,
+        moving: a.moving,
+        travelYaw: a.yaw,
+        cameraYaw: inView && _cameraPosition != null
+            ? FriendFacing.cameraFacingYaw(position, _cameraPosition!)
+            : null,
+        rotationInertia: .2,
+      );
+    }
+    final yaw = supportYaw ?? a.facing.yaw;
     for (final mesh in a.meshes) {
       mesh.setPosition(position);
-      mesh.setRotation(Vector3(0, a.facing.yaw, 0));
-      mesh.setScale(Vector3(1 - stretch * .5, 1 + stretch, 1 - stretch * .5));
+      // Lay the body back in furniture-local space, then rotate with its host.
+      // Applying pitch after world yaw would roll the body as the bed turns.
+      mesh.yawThenPitch = resting;
+      mesh.travelYaw = yaw;
+      mesh.setRotation(Vector3(resting ? -math.pi / 2 : 0, yaw, 0));
+      mesh.setScale(
+        Vector3(1 - stretch * .5, (1 + stretch) * bodyY, 1 - stretch * .5),
+      );
     }
     a.thought.tick(dt, inView: inView, hovered: false);
     if (!inView) return;

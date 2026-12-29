@@ -145,7 +145,7 @@ void main() {
         jsonDecode(
           await File('${dir.path}/world.json').readAsString(),
         )['version'],
-        9,
+        10,
       );
     },
   );

@@ -226,10 +226,17 @@ double faceSpacing(Camera camera, Size size, CraftPlane frame) {
   final a = camera.projectToScreen(frame.origin, size),
       b = camera.projectToScreen(frame.point(const Offset(1, 0)), size);
   final pixels = a == null || b == null ? 100.0 : (a - b).distance;
-  return math
+  // Small furniture faces need interior targets too: screen spacing alone can
+  // leave a desk top with only its corners and boundary dots. Keep at least four
+  // subdivisions across the short side, on the same power-of-two snap lattice.
+  final shortSide = frame.region.bounds.shortestSide;
+  final faceLimit = shortSide > geometryEpsilon
+      ? math.pow(2, (math.log(shortSide / 4) / math.ln2).floor()).toDouble()
+      : .5;
+  final zoomSpacing = math
       .pow(2, (math.log(32 / math.max(1, pixels)) / math.ln2).ceil())
-      .toDouble()
-      .clamp(1 / 64, .5);
+      .toDouble();
+  return math.min(zoomSpacing, faceLimit).clamp(1 / 64, .5);
 }
 
 class FaceScaleIndicator extends StatelessWidget {

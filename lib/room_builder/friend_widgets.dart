@@ -7,6 +7,9 @@ import 'friends.dart';
 import 'friend_simulation.dart';
 import 'selection.dart';
 import 'alerts_widget.dart';
+import 'friend_desires.dart';
+import 'friend_signals.dart';
+import '../paper_crafting/craft_icon.dart';
 
 class RoomDayControls extends StatelessWidget {
   const RoomDayControls({
@@ -162,54 +165,73 @@ class RoomFriendThought extends StatelessWidget {
   const RoomFriendThought({
     super.key,
     required this.friend,
-    required this.feeling,
     required this.urgent,
     this.onResidency,
     this.caretAlignment = Alignment.bottomCenter,
+    this.desire = 'bed',
   });
   final Alignment caretAlignment;
   final RoomFriend friend;
-  final String feeling;
+  final String desire;
   final bool urgent;
   final VoidCallback? onResidency;
   @override
-  Widget build(BuildContext context) => IgnorePointer(
-    ignoring: !urgent || onResidency == null,
-    child: GestureDetector(
-      key: ValueKey('friend-alert-${friend.id}'),
-      onTap: urgent && onResidency != null ? () => onResidency!() : null,
-      child: AlertPulse(
-        severity: urgent ? RoomAlertSeverity.urgent : RoomAlertSeverity.info,
-        child: CustomPaint(
-          painter: ThoughtBubblePainter(caretAlignment),
-          child: SizedBox(
-            width: 58,
-            height: 52,
-            child: Padding(
-              padding: const EdgeInsets.all(8),
-              child: Center(
-                child: urgent
-                    ? const Icon(
-                        Icons.home_outlined,
-                        color: Color(0xffb75145),
-                        semanticLabel: 'Residency needed',
-                      )
-                    : Text(
-                        friend.collected ? feeling : '?',
-                        key: ValueKey('friend-thought-${friend.id}'),
-                        style: TextStyle(
-                          fontSize: 23,
-                          color: const Color(0xff50565c),
-                          fontWeight: friend.collected ? null : FontWeight.bold,
-                        ),
-                      ),
+  Widget build(BuildContext context) => !urgent && friend.collected
+      ? IgnorePointer(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 58, maxHeight: 52),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.bottomLeft,
+              child: DesireBubble(kind: desire),
+            ),
+          ),
+        )
+      : IgnorePointer(
+          ignoring: !urgent || onResidency == null,
+          child: GestureDetector(
+            key: ValueKey('friend-alert-${friend.id}'),
+            onTap: urgent && onResidency != null ? () => onResidency!() : null,
+            child: AlertPulse(
+              severity: urgent
+                  ? RoomAlertSeverity.urgent
+                  : RoomAlertSeverity.info,
+              child: CustomPaint(
+                painter: ThoughtBubblePainter(caretAlignment),
+                child: SizedBox(
+                  width: 58,
+                  height: 52,
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Center(
+                      child: urgent
+                          ? const Icon(
+                              Icons.home_outlined,
+                              color: Color(0xffb75145),
+                              semanticLabel: 'Residency needed',
+                            )
+                          : friend.collected
+                          ? CraftIcon(
+                              kind: desire,
+                              detail: CraftIconSize.small,
+                              colors: const ['sage', 'ochre', 'white'],
+                            )
+                          : Text(
+                              '?',
+                              key: ValueKey('friend-thought-${friend.id}'),
+                              style: const TextStyle(
+                                fontSize: 23,
+                                color: Color(0xff50565c),
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
-        ),
-      ),
-    ),
-  );
+        );
 }
 
 class RoomFriendOverlay extends StatelessWidget {
@@ -227,8 +249,16 @@ class RoomFriendOverlay extends StatelessWidget {
     this.onResidency,
     this.heldFriend,
     this.availableBounds,
+    required this.signalSessions,
+    required this.desireCache,
+    this.cardFriendId,
+    this.onThought,
   });
   final ValueChanged<RoomFriend>? onResidency;
+  final FriendSignalSessions signalSessions;
+  final FriendDesireCache desireCache;
+  final String? cardFriendId;
+  final void Function(RoomFriend, Rect)? onThought;
   final String? heldFriend;
   final Rect? availableBounds;
   final RoomBuilderController world;
@@ -342,11 +372,7 @@ class RoomFriendOverlay extends StatelessWidget {
               ),
             ),
           );
-        } else if (!controlled &&
-            (urgent ||
-                !f.collected ||
-                actor.thought.showFeelingCard ||
-                selection.selected == target)) {
+        } else if (!controlled && !f.collected) {
           final bounds = projectedBounds(
             target,
             world,
@@ -372,12 +398,51 @@ class RoomFriendOverlay extends StatelessWidget {
               child: RoomFriendThought(
                 caretAlignment: Alignment.bottomLeft,
                 friend: f,
-                feeling: actor.thought.feeling?.icon ?? '☺',
                 urgent: urgent,
                 onResidency: onResidency == null ? null : () => onResidency!(f),
               ),
             ),
           );
+        }
+        if (projection.onScreen && f.collected) {
+          final bounds = projectedBounds(
+            target,
+            world,
+            scene,
+            camera,
+            viewport,
+          );
+          if (bounds != null) {
+            final expanded = cardFriendId == f.id;
+            final width = expanded ? 150.0 : 90.0;
+            final height = expanded ? 128.0 : 100.0;
+            children.add(
+              Positioned(
+                key: ValueKey('friend-signals-${f.id}'),
+                left: (bounds.center.dx - 20).clamp(
+                  0.0,
+                  math.max(0.0, viewport.width - width),
+                ),
+                top: math.max(4.0, bounds.top - height),
+                width: width,
+                height: height,
+                child: FriendSignals(
+                  id: f.id,
+                  desires: desireCache.read(world, f),
+                  sessions: signalSessions,
+                  selected: expanded,
+                  showBubble: !controlled || expanded,
+                  emotes: FriendEmoteSequence([
+                    actor.thought.feeling?.icon ?? '☺',
+                    f.happiness >= 50 ? '♥' : '…',
+                  ], style: FriendEmoteStyle.batch),
+                  onThought: expanded && onThought != null
+                      ? (rect) => onThought!(f, rect)
+                      : (_) => onFriend(f),
+                ),
+              ),
+            );
+          }
         }
         final progress = actor.revealProgress;
         if (projection.onScreen && progress != null) {
@@ -462,15 +527,8 @@ class ThoughtBubblePainter extends CustomPainter {
     final direction = vector.distance == 0
         ? const Offset(0, 1)
         : vector / vector.distance;
-    final tangent = Offset(-direction.dy, direction.dx) * 5;
-    canvas.drawPath(
-      Path()
-        ..moveTo((anchor + tangent).dx, (anchor + tangent).dy)
-        ..lineTo((anchor + direction * 11).dx, (anchor + direction * 11).dy)
-        ..lineTo((anchor - tangent).dx, (anchor - tangent).dy)
-        ..close(),
-      paint,
-    );
+    canvas.drawCircle(anchor + direction * 9, 3.2, paint);
+    canvas.drawCircle(anchor + direction * 17, 2, paint);
     canvas.drawRRect(
       RRect.fromRectAndRadius(body, const Radius.circular(9)),
       paint,

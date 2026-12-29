@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'model.dart';
+import '../ui/game/workspace_tab_icon.dart';
 
 const _areaPalette = [
   Color(0xff34445b),
@@ -131,14 +132,14 @@ class _CraftAreaTabsState extends State<CraftAreaTabs> {
                     final accent = craftAreaColor(space.designator);
                     final label = widget.label(space);
                     return Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
+                      padding: EdgeInsets.only(
+                        bottom: space.automated ? 6 : 18,
+                      ),
                       child: Semantics(
                         selected: active,
                         button: true,
                         onTap: () => widget.onSelected(space.id),
-                        label: space.automated
-                            ? label
-                            : 'P · Personal crafting',
+                        label: space.automated ? label : 'Personal crafting',
                         excludeSemantics: true,
                         child: Tooltip(
                           message: label,
@@ -147,12 +148,17 @@ class _CraftAreaTabsState extends State<CraftAreaTabs> {
                             width: 48,
                             height: 64,
                             decoration: BoxDecoration(
-                              color: active
+                              color: !space.automated
+                                  ? accent
+                                  : active
                                   ? Colors.white
                                   : widget.colorFill
                                   ? accent
                                   : const Color(0xff23232e),
                               borderRadius: radius,
+                              border: !space.automated && active
+                                  ? Border.all(color: Colors.white54)
+                                  : null,
                             ),
                             child: Material(
                               color: Colors.transparent,
@@ -168,36 +174,47 @@ class _CraftAreaTabsState extends State<CraftAreaTabs> {
                                       CrossAxisAlignment.stretch,
                                   children: [
                                     SizedBox(
-                                      width: 7,
+                                      width: space.automated ? 7 : 0,
                                       child: ColoredBox(color: accent),
                                     ),
                                     Expanded(
                                       child: Padding(
                                         padding: const EdgeInsets.all(8),
-                                        child: RotatedBox(
-                                          quarterTurns: 3,
-                                          child: Center(
-                                            child: AnimatedDefaultTextStyle(
-                                              duration: duration,
-                                              style: TextStyle(
-                                                fontFamily: 'Roboto',
-                                                color: active
-                                                    ? Colors.black
-                                                    : Colors.white,
-                                                fontSize: active ? 16 : 13,
-                                                fontWeight: active
-                                                    ? FontWeight.w700
-                                                    : FontWeight.w500,
-                                                letterSpacing: .6,
+                                        child: !space.automated
+                                            ? const Center(
+                                                child: WorkspaceTabIcon(
+                                                  symbol: WorkspaceTabSymbol
+                                                      .crafting,
+                                                ),
+                                              )
+                                            : RotatedBox(
+                                                quarterTurns: 3,
+                                                child: Center(
+                                                  child:
+                                                      AnimatedDefaultTextStyle(
+                                                        duration: duration,
+                                                        style: TextStyle(
+                                                          fontFamily: 'Roboto',
+                                                          color: active
+                                                              ? Colors.black
+                                                              : Colors.white,
+                                                          fontSize: active
+                                                              ? 16
+                                                              : 13,
+                                                          fontWeight: active
+                                                              ? FontWeight.w700
+                                                              : FontWeight.w500,
+                                                          letterSpacing: .6,
+                                                        ),
+                                                        child: Text(
+                                                          space.designator,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                        ),
+                                                      ),
+                                                ),
                                               ),
-                                              child: Text(
-                                                space.designator,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
                                       ),
                                     ),
                                   ],

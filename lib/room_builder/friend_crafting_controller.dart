@@ -52,6 +52,8 @@ extension FriendCrafting on RoomBuilderController {
       return floor.frame.point(location.local);
     }
     if (entity.item.category != 2) return null;
+    final occupied = occupancy.placements(entity.id).firstOrNull;
+    if (occupied != null) return occupancy.point(occupied);
     return entity.frame.point(
       entity.object.region.bounds.center,
       entity.item.height,
@@ -283,6 +285,7 @@ extension FriendCrafting on RoomBuilderController {
     Future<void> Function(RoomBuilderController) persist,
   ) async {
     if (!canAdvancePhase) return;
+    endReading();
     productionBusy = true;
     _craftingChanged();
     RoomBuilderController? staged;

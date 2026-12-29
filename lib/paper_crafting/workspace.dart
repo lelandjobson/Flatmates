@@ -1,3 +1,4 @@
+import 'paper_swatch.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -26,12 +27,14 @@ class PaperCraftWorkspace extends StatefulWidget {
     super.key,
     required this.world,
     this.initialArea = 'personal',
+    this.initialBlueprint,
     this.onClose,
     this.areaTabInsets,
     this.areaTabScrollState,
   });
   final RoomBuilderController world;
   final String initialArea;
+  final String? initialBlueprint;
   final VoidCallback? onClose;
   final EdgeInsets? areaTabInsets;
   final CraftAreaTabScrollState? areaTabScrollState;
@@ -92,6 +95,12 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
   void initState() {
     super.initState();
     economy.ensureAreaDesignators();
+    if (widget.initialBlueprint != null &&
+        economy.unlocked.contains(widget.initialBlueprint)) {
+      blueprint = widget.initialBlueprint;
+      catalog = true;
+      browserOpen = false;
+    }
     if (!economy.spaces.containsKey(area)) area = 'personal';
     widget.world.addListener(changed);
     widget.world.uiTheme.addListener(changed);
@@ -1708,7 +1717,7 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
                     selected: area,
                     label: (s) => s.automated
                         ? '${s.designator} · ${widget.world.entities[s.id]?.item.label ?? 'Work area'}'
-                        : 'P',
+                        : 'Personal crafting',
                     onSelected: selectArea,
                   ),
                 ),
@@ -1807,6 +1816,16 @@ class _PatternPainter extends CustomPainter {
               : .42,
         ),
     );
+    c.save();
+    c.clipPath(shape);
+    paintPaperPattern(
+      c,
+      Offset.zero & s,
+      node.color,
+      opacity: ghost ? .1 : .5,
+      spacing: 6,
+    );
+    c.restore();
     c.drawPath(
       shape,
       Paint()

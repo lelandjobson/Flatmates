@@ -11,15 +11,27 @@ class FriendPortrait extends StatelessWidget {
     this.size = 44,
     this.selected = false,
     this.silhouette = false,
+    this.showBackground = true,
   });
 
   final Friend friend;
   final double size;
   final bool selected;
   final bool silhouette;
+  final bool showBackground;
 
   @override
   Widget build(BuildContext context) {
+    if (!showBackground) {
+      return SizedBox.square(
+        dimension: size,
+        child: CustomPaint(
+          painter: silhouette
+              ? _SilhouettePainter(friend)
+              : _PortraitPainter(friend: friend),
+        ),
+      );
+    }
     if (silhouette) {
       return SizedBox.square(
         dimension: size,

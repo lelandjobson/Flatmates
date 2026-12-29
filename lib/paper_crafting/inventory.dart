@@ -204,10 +204,7 @@ class CraftInventoryGrid extends StatelessWidget {
   final bool showSelectedName;
   final int columns;
 
-  static int occupiedSlots(CraftSpace space) =>
-      space.inventory.stacks.length +
-      space.inventory.overflow.length +
-      space.paper.values.where((count) => count > 0).length;
+  static int occupiedSlots(CraftSpace space) => space.occupiedInventorySlots;
 
   Widget tile(Widget icon, int count, Color color, {bool selected = false}) =>
       Container(

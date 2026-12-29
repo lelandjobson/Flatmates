@@ -25,6 +25,8 @@ void main() {
         shadow: .2,
       );
       world.uiTheme.update(RoomPanelKind.build, style);
+      expect(world.uiTheme.showXpLowerLimit, isFalse);
+      world.uiTheme.showXpLowerLimit = true;
       world.uiTheme.craftingInset = .06;
       world.uiTheme.highlightColor = Colors.amber;
       world.uiTheme.update(
@@ -42,6 +44,7 @@ void main() {
       addTearDown(saved.dispose);
       expect(saved.uiTheme.toJson(), world.uiTheme.toJson());
       expect(saved.uiTheme.craftingInset, .06);
+      expect(saved.uiTheme.showXpLowerLimit, isTrue);
       expect(saved.uiTheme.highlightColor.toARGB32(), Colors.amber.toARGB32());
       world.uiTheme.reset(RoomPanelKind.build);
       world.restoreSavedWorld(saved);
@@ -60,6 +63,7 @@ void main() {
     final loaded = RoomBuilderController.fromJson(old);
     addTearDown(loaded.dispose);
     expect(loaded.uiTheme.toJson(), world.uiTheme.toJson());
+    expect(loaded.uiTheme.showXpLowerLimit, isFalse);
     loaded.uiTheme.restore({
       'craftingInset': 999,
       'build': {
@@ -130,8 +134,17 @@ void main() {
       await tester.ensureVisible(find.text('UI theme'));
       await tester.tap(find.text('UI theme'));
       await tester.pumpAndSettle();
+      final themeScroll = find.descendant(
+        of: find.byType(RoomUiThemeControls),
+        matching: find.byType(Scrollable),
+      );
+      final lowerLimit = find.byKey(const Key('ui-theme-xp-lower-limit'));
+      await tester.scrollUntilVisible(lowerLimit, 80, scrollable: themeScroll);
+      await tester.tap(lowerLimit);
+      await tester.pumpAndSettle();
+      expect(world.uiTheme.showXpLowerLimit, isTrue);
       final slider = find.byKey(const Key('ui-theme-opacity'));
-      await tester.ensureVisible(slider);
+      await tester.scrollUntilVisible(slider, 80, scrollable: themeScroll);
       await tester.pumpAndSettle();
       await tester.tapAt(
         tester.getRect(slider).centerLeft + const Offset(50, 0),

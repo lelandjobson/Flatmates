@@ -1,9 +1,18 @@
 import 'dart:ui';
+import '../room_builder/occupancy.dart';
 import '../protoplane/geometry.dart';
 import '../protoplane/models.dart' show rectangle;
 
 const paperColors = <String, Color>{
   'white': Color(0xffe8dfc6),
+  'charcoal': Color(0xff34363e),
+  'red': Color(0xffc95351),
+  'gold': Color(0xffe5bb48),
+  'emerald': Color(0xff4a9470),
+  'cobalt': Color(0xff497bb7),
+  'stripes': Color(0xffe8dfc6),
+  'dots': Color(0xffe6c3bd),
+  'gingham': Color(0xffb8d3d0),
   'sage': Color(0xff9ead8c),
   'rose': Color(0xffce9994),
   'blue': Color(0xff8faeba),
@@ -11,6 +20,10 @@ const paperColors = <String, Color>{
   'ochre': Color(0xffd6b16e),
   'peach': Color(0xffd8af91),
 };
+
+enum CraftIconView { isometric, top }
+
+enum CraftIconStyle { colored, wireframe, whiteFaces, silhouette }
 
 class CraftDefinition {
   const CraftDefinition(
@@ -21,6 +34,9 @@ class CraftDefinition {
     this.dimensions,
     this.flat = false,
     this.workSize = 0,
+    this.occupancy,
+    this.iconView = CraftIconView.isometric,
+    this.readingEnergyCost = 25,
   });
   final String id, label, shortName;
   String get fullName => label;
@@ -28,6 +44,9 @@ class CraftDefinition {
   final (double, double, double)? dimensions;
   final bool flat;
   final int workSize;
+  final OccupancyProfile? occupancy;
+  final CraftIconView iconView;
+  final double readingEnergyCost;
   bool get pattern => dimensions != null;
   double get assemblyWork => inputs.values.fold(0, (a, b) => a + b) * 10;
   List<Rect> get faces {
@@ -122,6 +141,20 @@ const craftDefinitions = <String, CraftDefinition>{
     'Twin bed',
     shortName: 'BED-TWN',
     inputs: {'bedBase': 1, 'pillow': 1},
+  ),
+  'lamp': CraftDefinition(
+    'lamp',
+    'Lamp',
+    shortName: 'LAMP',
+    inputs: {'leg': 1, 'smallPanel': 2},
+  ),
+  'rug': CraftDefinition(
+    'rug',
+    'Rug',
+    shortName: 'RUG',
+    dimensions: (50, 40, 0),
+    flat: true,
+    iconView: CraftIconView.top,
   ),
   'carpetSmall': CraftDefinition(
     'carpetSmall',

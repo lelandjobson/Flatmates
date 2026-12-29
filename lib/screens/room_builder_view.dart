@@ -1,10 +1,13 @@
+import '../ui/game/workspace_tab_icon.dart';
+import '../room_builder/friend_desires.dart';
+import '../room_builder/thought_space.dart';
 import '../ui/rotation_gizmo.dart';
 import '../room_builder/assignment_links.dart';
 import '../room_builder/assignment_links_overlay.dart';
 import '../room_builder/assignment_outline.dart';
 import '../ui/game/world_picker.dart';
 import '../ui/game/vertical_split_view.dart';
-import '../room_builder/friend_card.dart';
+import '../room_builder/friend_carousel.dart';
 import '../rendering/scene_loading_view.dart';
 import '../room_builder/blob_shadows.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
@@ -18,7 +21,6 @@ import '../paper_crafting/inventory.dart';
 import '../room_builder/statistics.dart';
 import '../room_builder/statistics_widgets.dart';
 import '../paper_crafting/shop.dart';
-import '../paper_crafting/shop_catalog.dart';
 import '../ui/game/side_workspace.dart';
 import '../paper_crafting/settings.dart';
 import '../room_builder/friend_simulation.dart';
@@ -82,6 +84,7 @@ import '../room_builder/paper_atlas.dart';
 import '../room_builder/placement_overlay.dart';
 import '../room_builder/friend_navigation.dart' show friendWallClearance;
 import '../room_builder/dev_settings.dart';
+import '../room_builder/occupancy_overlay.dart';
 import '../room_builder/dev_settings_store.dart';
 import '../room_builder/graph_display.dart';
 import '../gameplay/operation_event.dart';
@@ -251,6 +254,29 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   final _worldSurfaceKey = GlobalKey();
   final _selectionActionsKey = GlobalKey();
   final _topControlsKey = GlobalKey();
+
+  final _friendSignalSessions = FriendSignalSessions();
+  final _friendDesireCache = FriendDesireCache();
+  final _thoughtSpaceKey = GlobalKey<ThoughtSpaceState>();
+  String? _thoughtFriendId;
+  Rect _thoughtOrigin = Rect.zero;
+  void _openThoughtSpace(RoomFriend friend, Rect origin) {
+    if (overlay || _thoughtFriendId != null) return;
+    navigation.pauseForHandoff();
+    setState(() {
+      _thoughtFriendId = friend.id;
+      _thoughtOrigin = origin;
+      overlay = true;
+    });
+  }
+
+  void _closeThoughtSpace() {
+    if (!mounted) return;
+    setState(() {
+      _thoughtFriendId = null;
+      overlay = false;
+    });
+  }
 
   String? _friendCardId;
   String? _assignmentReturnFriend;
@@ -641,7 +667,14 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   RoomSurface? get _gridSurface {
-    if (_trashing || _friendPlanning) return null;
+    if (_trashing ||
+        _friendPlanning ||
+        _assigningLocations ||
+        _cardFriend != null ||
+        _moving != null ||
+        _moveActionTarget != null) {
+      return null;
+    }
     if (globalFocus) return focus;
     if (_architectureEditing) {
       return _surfaceHit(
@@ -651,10 +684,18 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         architectureOnly: true,
       )?.surface;
     }
-    if (mode != _Mode.edit || navigation.distance >= 3) return null;
-    final surface = _surfaceHit(viewport.center(Offset.zero))?.surface;
-    return surface != null &&
-            world.entities[surface.owner]!.item.isWallStructure
+    if ((mode != _Mode.properties && mode != _Mode.edit) ||
+        navigation.distance >= 3) {
+      return null;
+    }
+    // Select replaced the old Edit toolbar. Preview the same actual face that
+    // entering isolation will edit, including furniture's rendered mesh faces.
+    // This respects fading/occlusion instead of seeing walls through furniture.
+    final surface = _focusHit(
+      viewport.center(Offset.zero),
+      includeFaded: false,
+    );
+    return surface != null && world.entities.containsKey(surface.owner)
         ? surface
         : null;
   }
@@ -961,6 +1002,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   Vector3? _moveOrigin, _moveGrabOffset, _moveDelta;
   RoomPlacement? _movePlacement;
   Offset? _friendDrop;
+  SurfaceLocation? _friendSurfaceDrop;
   bool _moveValid = false, _moveGesture = false;
   RoomSurface? focus;
   bool globalFocus = false, exitedFocusGesture = false;
@@ -1100,6 +1142,15 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       world.showAssignmentIcons.addListener(_previewSettingsChanged);
       world.assignmentIconSize.addListener(_previewSettingsChanged);
       world.wallAlignment.addListener(_wallAlignmentChanged);
+      for (final setting in [
+        world.showTraversal,
+        world.hopRise,
+        world.hopDrop,
+        world.hopGap,
+        world.happyHopThreshold,
+      ]) {
+        setting.addListener(_previewSettingsChanged);
+      }
       world.fadeNearbyObjects.addListener(_previewSettingsChanged);
       world.focusBackgroundOpacity.addListener(_previewSettingsChanged);
       world.focusBackgroundSaturation.addListener(_previewSettingsChanged);
@@ -1203,6 +1254,15 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     world.showAssignmentIcons.removeListener(_previewSettingsChanged);
     world.assignmentIconSize.removeListener(_previewSettingsChanged);
     world.wallAlignment.removeListener(_wallAlignmentChanged);
+    for (final setting in [
+      world.showTraversal,
+      world.hopRise,
+      world.hopDrop,
+      world.hopGap,
+      world.happyHopThreshold,
+    ]) {
+      setting.removeListener(_previewSettingsChanged);
+    }
     world.fadeNearbyObjects.removeListener(_previewSettingsChanged);
     world.focusBackgroundOpacity.removeListener(_previewSettingsChanged);
     world.focusBackgroundSaturation.removeListener(_previewSettingsChanged);
@@ -1360,6 +1420,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _worldChanged() {
+    _friendDesireCache.invalidate();
     if (!mounted) return;
     _statisticsCache.invalidate();
     _assignmentMap = null;
@@ -1387,6 +1448,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       if (world.friends[id]?.collected != true) {
         friendReveals.remove(id)?.dispose();
       }
+    }
+    if (_thoughtFriendId != null &&
+        world.friends[_thoughtFriendId]?.collected != true) {
+      _closeThoughtSpace();
     }
     if (_friendCardId != null && _cardFriend?.collected != true) {
       _closeFriendCard();
@@ -1728,8 +1793,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     meshes.addAll(
       friendSimulation.meshes.where(
         (m) =>
-            _moving?.kind != SelectionKind.friend ||
-            !m.id.startsWith('@friend/${_moving!.id}/'),
+            (_moving?.kind != SelectionKind.friend ||
+                !m.id.startsWith('@friend/${_moving!.id}/')) &&
+            !_movingRiders.any((id) => m.id.startsWith('@friend/$id/')),
       ),
     );
     meshes.addAll(_moveMeshes());
@@ -1745,6 +1811,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       dragOffsets: {
         if (delta != null) ...{
           for (final id in _movingIds) id: Offset(delta.x, -delta.z),
+          for (final id in _movingRiders)
+            'friend/$id': Offset(delta.x, -delta.z),
           if (_moving?.kind == SelectionKind.friend)
             'friend/${_moving!.id}': Offset(delta.x, -delta.z),
         },
@@ -1828,7 +1896,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _clearWorld() {
-    _shopCart.quantities.clear();
+    _friendSignalSessions.clear();
     _clearInventoryPlacement(refresh: false);
     _closeDevTools();
     _leaveFocus();
@@ -1912,7 +1980,6 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   String? _paperArea;
   _RoomSidePage? _sidePage;
-  final _shopCart = PaperShopCart();
   late final _sideEntrance = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 280),
@@ -1977,10 +2044,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           child: SizedBox(
             width: 48,
             height: 64,
-            child: Icon(
-              Icons.storefront_outlined,
-              color: dismiss ? const Color(0xff4b3b57) : Colors.white,
-              size: 28,
+            child: Center(
+              child: WorkspaceTabIcon(
+                symbol: WorkspaceTabSymbol.shop,
+                color: dismiss ? const Color(0xff4b3b57) : Colors.white,
+                size: 28,
+              ),
             ),
           ),
         ),
@@ -2008,11 +2077,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       trailingTab: _sidePageTab(_sidePage!, dismiss: true),
       tabTop: _workAreaTabInsets.top - _paperInsets.top,
       child: switch (_sidePage!) {
-        _RoomSidePage.store => PaperShop(
-          world: world,
-          cart: _shopCart,
-          onClose: _closeSidePage,
-        ),
+        _RoomSidePage.store => PaperShop(world: world, onClose: _closeSidePage),
       },
     ),
   );
@@ -2203,6 +2268,29 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   double _menuHeight(double height) {
     final maximum = math.min(280.0, math.max(64.0, height / 2 - 80));
+    if (mode == _Mode.properties &&
+        !globalFocus &&
+        selection.assigning == null &&
+        schedulePick == null &&
+        residencyPick == null) {
+      // Keep clearance near the usual hover area without moving the actions.
+      // Short screens scroll properties instead of shifting or shrinking actions.
+      final safe = MediaQuery.paddingOf(context);
+      final actionBottom =
+          viewport.height / 2 +
+          RoomSelectionActions.radialDistance +
+          RoomSelectionActions.buttonSize / 2;
+      final toolbarHeight =
+          48 + 2 * world.uiTheme[RoomPanelKind.toolbar].padding;
+      final room =
+          viewport.height -
+          math.max(8.0, safe.bottom) -
+          toolbarHeight -
+          8 -
+          actionBottom -
+          8;
+      return math.min(maximum, math.max(1.0, room));
+    }
     if (mode != _Mode.inventory || world.paper == null) return maximum;
     final padding = world.uiTheme[RoomPanelKind.inventory].padding;
     final width = math.min(
@@ -2244,7 +2332,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       colorFill: true,
       label: (s) => s.automated
           ? '${s.designator} · ${world.entities[s.id]?.item.label ?? 'Work area'}'
-          : 'P · Personal',
+          : 'Personal crafting',
       onSelected: _openPaperSpace,
     ),
   );
@@ -2365,7 +2453,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _loadSavedWorld(RoomBuilderController saved) {
     if (world.productionBusy) throw StateError('Production is still running.');
-    _shopCart.quantities.clear();
+    _friendSignalSessions.clear();
     _clearInventoryPlacement(refresh: false);
     _cancelMove(refresh: false);
     _leaveFocus();
@@ -2537,23 +2625,32 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           ? _moveActionBounds
           : projectedBounds(target, world, scene, camera, viewport);
       if (bounds == null) return const SizedBox.shrink();
+      final worldCenter = selection.center(target, world, scene);
+      final actionCenter = worldCenter == null
+          ? bounds.center
+          : camera.projectToScreen(worldCenter, viewport);
+      if (actionCenter == null) return const SizedBox.shrink();
       final canMove = entity != null ? world.canPickUp(entity.id) : true;
       return RoomSelectionActions(
         key: ValueKey(target),
-        thought: friend == null
+        thought:
+            friend == null ||
+                (!world.needsResidency(friend) &&
+                    _friendDesireCache.read(world, friend).isEmpty)
             ? null
             : RoomFriendThought(
                 caretAlignment: Alignment.bottomLeft,
                 friend: friend,
-                feeling:
-                    friendSimulation.actors[friend.id]?.thought.feeling?.icon ??
-                    '☺',
+                desire:
+                    _friendDesireCache.read(world, friend).firstOrNull?.kind ??
+                    'bed',
                 urgent: world.needsResidency(friend),
                 onResidency: () => _pickResidency(friend),
               ),
         menuKey: _selectionActionsKey,
         style: world.uiTheme[RoomPanelKind.actions],
         bounds: bounds,
+        center: actionCenter,
         availableBounds: _floatingBounds,
         moveActive: _moveActionTarget == target,
         onMove: !canMove || _moving != null
@@ -2720,7 +2817,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     if (target.kind == SelectionKind.friend) {
       final friend = world.friends[target.id]!;
       if (!friend.collected) return;
-      _moveOrigin = Vector3(friend.position.dx, 0, -friend.position.dy);
+      _moveOrigin = world.friendSupportPoint(friend);
     } else {
       if (!world.canPickUp(target.id)) return;
       final e = world.entities[target.id]!;
@@ -2742,7 +2839,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     selection.select(null);
     _moveGesture = !carry;
     final plane = target.kind == SelectionKind.friend
-        ? groundFrame('move')
+        ? (world
+                  .occupancy
+                  .surfaces[world.friends[target.id]!.supportLocation?.key]
+                  ?.frame ??
+              groundFrame('move'))
         : world.entities[target.id]!.frame;
     final hit = _onPlane(at, plane);
     _moveGrabOffset =
@@ -2762,6 +2863,28 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     }
     HapticFeedback.selectionClick();
     _updateMove(at);
+  }
+
+  OccupancySurface? _friendOccupancyHit(Offset at) {
+    OccupancySurface? result;
+    final wall = _surfaceHit(at, architectureOnly: true);
+    var distance = wall?.surface.wall == true
+        ? (wall!.surface.frame.point(wall.point) - camera.position).length
+        : double.infinity;
+    for (final surface in world.occupancy.surfaces.values) {
+      if (!visible.contains('${surface.owner}/top')) continue;
+      final p = _onPlane(at, surface.frame, normalOffset: .015);
+      if (p == null ||
+          !surface.regions.any((r) => r.contains(surface.frame.local(p)))) {
+        continue;
+      }
+      final next = (p - camera.position).length;
+      if (next < distance) {
+        result = surface;
+        distance = next;
+      }
+    }
+    return result;
   }
 
   void _updateMove(Offset at) {
@@ -2829,19 +2952,39 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         point = entity?.frame.point(entity.object.region.bounds.center);
       }
     }
+    _friendSurfaceDrop = null;
+    if (target.kind == SelectionKind.friend) {
+      final occupied = _friendOccupancyHit(at);
+      if (occupied != null) {
+        _friendSurfaceDrop = world.placementOnFurniture(
+          occupied.owner,
+          target.id,
+        );
+        point = _friendSurfaceDrop == null
+            ? null
+            : world.occupancy.point(_friendSurfaceDrop!);
+      }
+    }
     if (point == null) {
       _moveValid = false;
       _movePlacement = const RoomPlacement(null, 'Choose a supporting surface');
       _friendDrop = null;
+      _friendSurfaceDrop = null;
       _refresh();
       setState(() {});
       return;
     }
     if (target.kind == SelectionKind.friend) {
       _friendDrop = Offset(point.x, -point.z);
-      final issue = world.friendDropIssue(target.id, _friendDrop!);
+      final issue = _friendSurfaceDrop == null
+          ? world.friendDropIssue(target.id, _friendDrop!)
+          : (world.occupancyFree(_friendSurfaceDrop!, target.id)
+                ? null
+                : 'Choose a free supported spot');
       _moveValid = issue == null;
-      final markerFrame = groundFrame('friend-drop');
+      final markerFrame = _friendSurfaceDrop == null
+          ? groundFrame('friend-drop')
+          : world.occupancy.surfaces[_friendSurfaceDrop!.key]!.frame;
       _movePlacement = RoomPlacement(
         RoomEntity(
           RoomItem.pillow,
@@ -2852,7 +2995,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             region: rectangle(
               .24,
               .24,
-              origin: _friendDrop! - const Offset(.12, .12),
+              origin:
+                  (_friendSurfaceDrop?.local ?? _friendDrop!) -
+                  const Offset(.12, .12),
             ),
             depth: 0,
           ),
@@ -2862,7 +3007,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         ),
         issue,
       );
-      _moveDelta = Vector3(point.x, 0, point.z) - _moveOrigin!;
+      _moveDelta =
+          Vector3(point.x, _friendSurfaceDrop == null ? 0 : point.y, point.z) -
+          _moveOrigin!;
     } else {
       _movePlacement =
           wallPlacement ??
@@ -2895,6 +3042,14 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
               original.alignment;
   }
 
+  Iterable<String> get _movingRiders => world.friends.values
+      .where(
+        (f) =>
+            f.supportLocation != null &&
+            _movingIds.contains(f.supportLocation!.owner),
+      )
+      .map((f) => f.id);
+
   Iterable<Mesh> _moveMeshes() sync* {
     final target = _moving, delta = _moveDelta;
     if (target == null || delta == null) return;
@@ -2914,7 +3069,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         : delta;
     final angle = _moveRotationDelta;
     final turn = Matrix3.rotationY(angle);
-    for (final source in sources) {
+    for (final source in [
+      ...sources,
+      for (final id in _movingRiders) ...?friendSimulation.actors[id]?.meshes,
+    ]) {
       yield Mesh(
         id: '@move/${source.id}',
         name: source.name,
@@ -2925,6 +3083,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                   _moveOrigin! +
                   visualDelta,
         rotation: source.rotation + Vector3(0, angle, 0),
+        yawThenPitch: source.yawThenPitch,
+        travelYaw: source.travelYaw + angle,
         scale: source.scale.clone(),
         material: MaterialModel(
           color: _moveValid ? source.material.color : const Color(0xffed8277),
@@ -2949,6 +3109,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _dropMove() {
     final target = _moving, placement = _movePlacement, point = _friendDrop;
+    final friendSurface = _friendSurfaceDrop;
     final fromSelection = target != null && _moveActionTarget == target;
     if (_moveRotation != null && placement?.valid != true) {
       _showActionAlert(placement?.issue ?? 'Choose a supporting surface');
@@ -2959,7 +3120,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     final issue = target.kind == SelectionKind.friend
         ? (point == null
               ? 'Choose clear floor space'
-              : world.moveFriend(target.id, point))
+              : friendSurface == null
+              ? world.moveFriend(target.id, point)
+              : world.moveFriendToSupport(target.id, friendSurface))
         : world.moveFurniture(
             target.id,
             placement ??
@@ -2990,6 +3153,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     _moveOrigin = _moveGrabOffset = _moveDelta = null;
     _movePlacement = null;
     _friendDrop = null;
+    _friendSurfaceDrop = null;
     _moveValid = false;
     if (restoreSelection && actionTarget != null && mode == _Mode.properties) {
       selection.select(actionTarget);
@@ -4227,6 +4391,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                     schedulePick == null &&
                     residencyPick == null)
                   RoomFriendOverlay(
+                    signalSessions: _friendSignalSessions,
+                    desireCache: _friendDesireCache,
+                    cardFriendId: _friendCardId,
+                    onThought: _openThoughtSpace,
                     availableBounds: _floatingBounds,
                     heldFriend: _moving?.kind == SelectionKind.friend
                         ? _moving!.id
@@ -4279,6 +4447,13 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                         scene: scene,
                         appearance: _assignmentAppearance,
                       ),
+                    ),
+                  ),
+                if (world.showTraversal.value)
+                  IgnorePointer(
+                    child: CustomPaint(
+                      key: const Key('occupancy-debug'),
+                      painter: OccupancyDebugPainter(world, scene),
                     ),
                   ),
                 AssignmentLinksOverlay(
@@ -4387,14 +4562,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   );
 
   Widget _menuPanel(Widget child, double height, RoomPanelKind kind) =>
-      RoomUiPanel(
-        key: const Key('room-menu-panel'),
-        theme: world.uiTheme,
-        kind: kind,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: math.max(1, height - world.uiTheme[kind].padding * 2),
-          ),
+      ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: math.max(0, height)),
+        child: RoomUiPanel(
+          key: const Key('room-menu-panel'),
+          theme: world.uiTheme,
+          kind: kind,
           child: SingleChildScrollView(child: child),
         ),
       );
@@ -4601,6 +4774,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     onKeyEvent: (_, event) {
       if (event is KeyDownEvent &&
           event.logicalKey == LogicalKeyboardKey.escape &&
+          _thoughtFriendId != null) {
+        _thoughtSpaceKey.currentState?.close();
+        return KeyEventResult.handled;
+      }
+      if (event is KeyDownEvent &&
+          event.logicalKey == LogicalKeyboardKey.escape &&
           _placementRotation != null) {
         _placementRotation = null;
         _refresh();
@@ -4660,6 +4839,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     },
     child: PopScope(
       canPop:
+          _thoughtFriendId == null &&
           _friendCardId == null &&
           _sidePage == null &&
           _paperArea == null &&
@@ -4668,7 +4848,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           schedulePick == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
-          if (_friendCardId != null &&
+          if (_thoughtFriendId != null) {
+            _thoughtSpaceKey.currentState?.close();
+          } else if (_friendCardId != null &&
               _paperArea == null &&
               _sidePage == null) {
             _closeFriendCard();
@@ -4715,28 +4897,13 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                   expanded: _cardFriend != null,
                   panel: _cardFriend == null
                       ? const SizedBox.shrink()
-                      : RoomFriendCard(
+                      : RoomFriendCarousel(
                           world: world,
-                          friend: _cardFriend!,
+                          selectedId: _cardFriend!.id,
+                          onSelected: _openFriendCard,
                           onAssignment: (slot) =>
                               _openAssignments(_cardFriend!, slot),
                           onClearAssignment: _removeAssignment,
-                          onCrafting: () {
-                            final friend = _cardFriend!;
-                            if (world.paper == null) {
-                              _friendPipeline(friend);
-                            } else {
-                              _openPaperSpace(
-                                world
-                                        .scheduledLocation(
-                                          friend,
-                                          world.activeDaytimeSlot(friend),
-                                        )
-                                        ?.entityId ??
-                                    'personal',
-                              );
-                            }
-                          },
                         ),
                   world: WorldPicker<ActivityLocation>(
                     recognizeWorldDoubleTap: false,
@@ -4883,6 +5050,20 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                 right: 16,
                 bottom: MediaQuery.paddingOf(context).bottom + 72,
                 child: _actionAlertText(),
+              ),
+            if (_thoughtFriendId != null &&
+                world.friends[_thoughtFriendId] != null)
+              Positioned.fill(
+                child: ThoughtSpace(
+                  key: _thoughtSpaceKey,
+                  origin: _thoughtOrigin,
+                  desires: _friendDesireCache.read(
+                    world,
+                    world.friends[_thoughtFriendId]!,
+                  ),
+                  name: world.friends[_thoughtFriendId]!.displayName,
+                  onClose: _closeThoughtSpace,
+                ),
               ),
             if (!loading && loadError == null && renderer.preparing)
               const Positioned.fill(

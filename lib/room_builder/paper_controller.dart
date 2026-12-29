@@ -141,55 +141,52 @@ extension PaperWorld on RoomBuilderController {
   bool get hasHousedFriends =>
       friends.values.any((f) => f.collected && f.homeVolume != null);
 
-  String? paperShopIssue(Map<String, int> quantities) {
+  String? paperShopIssue(String id, {int quantity = 1}) {
     if (productionBusy) return 'Wait for the phase to finish saving';
     final e = paper;
     if (e == null) return 'Open the paper economy first';
-    if (quantities.isEmpty) return 'Choose an item';
-    var total = 0;
-    for (final line in quantities.entries) {
-      final item = paperShopItems[line.key];
-      if (item == null) return 'Item is no longer available';
-      if (line.value < 1 || line.value > item.limit) {
-        return 'Choose a quantity from 1–${item.limit}';
-      }
-      if (!item.available(e, housedFriends: hasHousedFriends)) {
-        return item.category == PaperShopCategory.blueprints
-            ? 'Blueprint already owned'
-            : 'Supplies are not needed';
-      }
-      total += item.price * line.value;
+    final item = paperShopItems[id];
+    if (item == null) return 'Item is no longer available';
+    if (quantity < 1 || quantity > item.limit) {
+      return 'Choose a quantity from 1–${item.limit}';
     }
-    return e.coins < total ? 'Not enough coins' : null;
+    if (!item.available(e, housedFriends: hasHousedFriends)) {
+      return item.category == PaperShopCategory.library
+          ? 'Book already owned'
+          : 'Supplies are not needed';
+    }
+    if (item.category != PaperShopCategory.library &&
+        !e.personal.hasRoomForPaper(item.product)) {
+      return 'Inventory full';
+    }
+    return e.coins < item.price * quantity ? 'Not enough coins' : null;
   }
 
-  /// Validate every line, then commit the entire order as one history/save event.
-  String? checkoutPaperShop(Map<String, int> quantities) {
-    final order = Map<String, int>.of(quantities);
-    final issue = paperShopIssue(order);
+  /// Each purchase validates current funds and space before committing one
+  /// inventory/unlock update, save notification, and undo step.
+  String? buyShopItem(String id, {int quantity = 1}) {
+    final issue = paperShopIssue(id, quantity: quantity);
     if (issue != null) return issue;
+    final item = paperShopItems[id]!;
     return editPaper((e) {
-      for (final line in order.entries) {
-        final item = paperShopItems[line.key]!;
-        e.coins -= item.price * line.value;
-        if (item.category == PaperShopCategory.blueprints) {
-          e.unlock(item.product);
-        } else {
-          e.personal.paper.update(
-            item.product,
-            (n) => n + line.value,
-            ifAbsent: () => line.value,
-          );
-        }
+      e.coins -= item.price * quantity;
+      if (item.category == PaperShopCategory.library) {
+        e.ownedBooks.add(item.product);
+      } else {
+        e.personal.paper.update(
+          item.product,
+          (n) => n + quantity * item.packSize,
+          ifAbsent: () => quantity * item.packSize,
+        );
       }
       return null;
     });
   }
 
   String? buyPaper(String color, int amount) =>
-      checkoutPaperShop({'paper/$color': amount});
-  String? buyBlueprint(String id) => checkoutPaperShop({'blueprint/$id': 1});
-  String? emergencyPaper() => checkoutPaperShop({'supplies': 1});
+      buyShopItem('paper/$color', quantity: amount);
+  String? buyBook(String id) => buyShopItem('book/$id');
+  String? emergencyPaper() => buyShopItem('supplies');
   String? setRent(String id, int amount) => editPaper((e) {
     if ((!entities.containsKey(id) && !roomGraph.rooms.containsKey(id)) ||
         amount < 0 ||
@@ -285,8 +282,7 @@ extension PaperWorld on RoomBuilderController {
           duration,
         ),
       );
-      f.position =
-          _scheduledDestination(f, location, requireFree: true) ?? f.position;
+      settleFriendAtAssignment(f, location);
       final happy = switch (activity) {
         ScheduledActivity.play => 2,
         ScheduledActivity.rest => restBenefit(location),
@@ -346,6 +342,7 @@ extension PaperWorld on RoomBuilderController {
     );
     if (cell == null) return 'No free floor space';
     _change(() {
+      _recordFriendDiscovery(f);
       f.collected = true;
       f.departedDay = null;
       f.badNights = 0;

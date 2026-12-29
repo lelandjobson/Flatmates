@@ -249,7 +249,6 @@ void main() {
               world: world,
               friend: world.friends['friend-1']!,
               onAssignment: (_) => pressed++,
-              onCrafting: () {},
             ),
           ),
         ),
@@ -265,26 +264,6 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets('paper crafting opened from a friend returns to the card', (
-    tester,
-  ) async {
-    final world = RoomBuilderController(paperGame: true);
-    addTearDown(world.dispose);
-    world.place(world.preview(RoomItem.square, const Offset(.75, .75)));
-    await tester.pumpWidget(app(world));
-    await tester.pumpAndSettle();
-    await openFriendCard(tester);
-    await tester.tap(find.byKey(const Key('friend-card-crafting')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('room-crafting-overlay')), findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('room-crafting-overlay')), findsNothing);
-    expect(find.byType(RoomFriendCard), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('rename saves a trimmed personal name and can be undone', (
     tester,
   ) async {
@@ -305,6 +284,17 @@ void main() {
     expect(bars.first.value, .25);
     expect(bars.first.semanticsLabel, 'XP 75, 50 to 150');
     expect(find.text('150'), findsOneWidget);
+    final lowerLimit = find.descendant(
+      of: find.byKey(const Key('friend-xp-bar')),
+      matching: find.text('50'),
+    );
+    expect(lowerLimit, findsNothing);
+    world.uiTheme.showXpLowerLimit = true;
+    await tester.pump();
+    expect(lowerLimit, findsOneWidget);
+    world.uiTheme.showXpLowerLimit = false;
+    await tester.pump();
+    expect(lowerLimit, findsNothing);
     await tester.tap(find.byKey(const Key('friend-card-rename')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('friend-name-input')), '   ');

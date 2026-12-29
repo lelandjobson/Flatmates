@@ -2,11 +2,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'ui_theme.dart';
 
-/// Screen-space actions stay beside the selected geometry and clear of the HUD.
+/// Fixed-size actions stay centered on the entity's projected world center.
 class RoomSelectionActions extends StatelessWidget {
   const RoomSelectionActions({
     super.key,
     required this.bounds,
+    required this.center,
     required this.availableBounds,
     required this.onMove,
     required this.moveActive,
@@ -22,6 +23,8 @@ class RoomSelectionActions extends StatelessWidget {
   });
 
   static const radialDistance = 56.0;
+  static const buttonSize = 44.0;
+  final Offset center;
   final Rect bounds, availableBounds;
   final VoidCallback? onMove, onDelete, onRotate;
   final bool moveActive;
@@ -33,34 +36,16 @@ class RoomSelectionActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const size = 44.0, half = size / 2;
+    const size = buttonSize, half = size / 2;
     final safe = availableBounds;
     if (safe.width < size || safe.height < size || !safe.overlaps(bounds)) {
       return const SizedBox.shrink();
     }
-    final radial = onRotate != null || onDelete != null;
-    // Keep the clock positions together when the object meets a screen edge.
-    final radius = math.min(
-      radialDistance,
-      math.max(0.0, math.min(safe.width, safe.height) / 2 - half),
-    );
-    final rx = radius, ry = radius;
-    final slackX = math.max(0.0, safe.width / 2 - rx - half);
-    final slackY = math.max(0.0, safe.height / 2 - ry - half);
-    final center =
-        safe.center +
-        Offset(
-          (bounds.center.dx - safe.center.dx).clamp(-slackX, slackX),
-          (bounds.center.dy - safe.center.dy).clamp(-slackY, slackY),
-        );
-    final moveAt = radial
-        ? center - Offset(0, ry)
-        : Offset(
-            bounds.center.dx.clamp(safe.left + half, safe.right - half),
-            (bounds.top - 32).clamp(safe.top + half, safe.bottom - half),
-          );
-    final rotateAt = center + Offset(rx, 0);
-    final deleteAt = center + Offset(0, ry);
+    // The anchor follows the entity; offsets never resize or slide within its
+    // projected bounds. Move keeps its offset when it is the only action.
+    final moveAt = center - const Offset(0, radialDistance);
+    final rotateAt = center + const Offset(radialDistance, 0);
+    final deleteAt = center + const Offset(0, radialDistance);
     final points = [
       moveAt,
       if (onRotate != null) rotateAt,
@@ -76,8 +61,8 @@ class RoomSelectionActions extends StatelessWidget {
       VoidCallback? onTap,
       Color color,
     ) => SizedBox(
-      width: 44,
-      height: 44,
+      width: buttonSize,
+      height: buttonSize,
       child: IconButton(
         key: ValueKey(key),
         tooltip: label,
@@ -95,10 +80,10 @@ class RoomSelectionActions extends StatelessWidget {
             ),
           ),
           padding: EdgeInsets.all(style.padding),
-          minimumSize: const Size(44, 44),
+          minimumSize: const Size.square(buttonSize),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
-        icon: Icon(icon, semanticLabel: label),
+        icon: Icon(icon, size: 24, semanticLabel: label),
       ),
     );
     Widget position(Offset center, Widget child) => Positioned(

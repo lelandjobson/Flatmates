@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flatmates/paper_crafting/catalog.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,6 +38,7 @@ void main() {
       world.showGraph.value = false;
       world.showAssignmentIcons.value = false;
       world.assignmentIconSize.value = 17;
+      world.unownedCraftStyle.value = CraftIconStyle.whiteFaces;
       world.showFriendWaypoints.value = true;
       world.cutEffects.style = CutEffectStyle.fadeFall;
       for (final style in CutEffectStyle.values) {
@@ -45,6 +47,7 @@ void main() {
       world.uiTheme.highlightColor = Colors.orange;
       world.uiTheme.craftingInset = .06;
       world.uiTheme.showCraftNames = false;
+      world.uiTheme.showXpLowerLimit = true;
       for (final panel in RoomPanelKind.values) {
         world.uiTheme.update(
           panel,
@@ -150,6 +153,7 @@ void main() {
             'wallAlignment': 'no',
             'roomSnapTolerance': 100,
             'assignmentIconSize': -1,
+            'unownedCraftStyle': 'missing',
             'shakeDurationMs': double.nan,
           },
           'renderer': {
@@ -164,6 +168,7 @@ void main() {
       expect(world.wallAlignment.value, true);
       expect(world.roomSnapTolerance.value, 3);
       expect(world.assignmentIconSize.value, 6);
+      expect(world.unownedCraftStyle.value, CraftIconStyle.wireframe);
       expect(renderer.sunAngle(1), 180);
       expect(renderer.retro.pixelSize, 3);
       expect(renderer.retro.snapStrength, .5);

@@ -7,6 +7,7 @@ import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/selection.dart';
 import 'package:flatmates/room_builder/mesh_edits.dart';
+import 'package:flatmates/room_builder/grid_dots.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'package:flatmates/room_builder/presentation.dart'
     show faceSpacing, faceInkOffset;
@@ -20,6 +21,109 @@ import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
 
 void main() {
   setUpAll(loadScreenshotFonts);
+  for (final furniture in [false, true]) {
+    testWidgets(
+      'Select previews and retains a zoomable grid for ${furniture ? 'furniture' : 'walls'}',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final world = RoomBuilderController();
+        addTearDown(world.dispose);
+        world.friends.clear();
+        world.fadeNearbyObjects.value = false;
+        world.place(
+          world.preview(
+            furniture ? RoomItem.floor : RoomItem.square,
+            const Offset(.75, .75),
+          ),
+        );
+        final floor = world.surface(world.volumes.single.id, 'floor')!;
+        if (furniture) {
+          expect(
+            world.place(
+              world.preview(
+                RoomItem.desk,
+                const Offset(.75, .75),
+                support: floor,
+              ),
+            ),
+            isNull,
+          );
+        }
+        final wall = furniture ? null : world.surface(floor.owner, 'wall-0-0')!;
+        final owner = furniture
+            ? world.entities.values
+                  .singleWhere((e) => e.item == RoomItem.desk)
+                  .id
+            : floor.owner;
+        final target = furniture
+            ? Vector3(.75, RoomItem.desk.height + .015, -.75)
+            : wall!.frame.point(const Offset(.75, .5));
+        world.friends.clear();
+        await tester.pumpWidget(app(world));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Properties'));
+        await tester.pumpAndSettle();
+        final state = tester.state(find.byType(RoomBuilderView)) as dynamic;
+        void zoom(double distance) {
+          state.navigation.restorePose(
+            lookAt: target,
+            distance: distance,
+            yaw: -math.pi / 2,
+          );
+          state.navigation.followLookAt(target);
+        }
+
+        zoom(2.8);
+        await tester.pumpAndSettle();
+        final dots = state.gridDots as RoomGridDots;
+        expect(state.globalFocus, false);
+        expect(
+          dots.layers.expand((l) => l.points),
+          isNotEmpty,
+          reason: 'Current Select mode must preview the tool grid',
+        );
+        await screenshot(
+          tester,
+          'context-grid-${furniture ? 'furniture' : 'wall'}',
+        );
+        final view = find.byKey(const Key('room-world'));
+        final tap = tester.getCenter(view) + const Offset(90, -70);
+        await tester.tapAt(tap);
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tapAt(tap);
+        await tester.pumpAndSettle();
+        expect(state.globalFocus, true);
+        final surface = state.focus as RoomSurface;
+        expect(surface.owner, owner);
+        expect(surface.key, furniture ? startsWith('@mesh/') : 'wall-0-0');
+        final initialCount = dots.layers.expand((l) => l.points).length;
+        zoom(.6);
+        await tester.pumpAndSettle();
+        expect(
+          dots.layers.expand((l) => l.points).length,
+          greaterThan(initialCount),
+        );
+        expect((state.focus as RoomSurface).key, surface.key);
+        zoom(4);
+        await tester.pumpAndSettle();
+        expect(
+          dots.layers.expand((l) => l.points),
+          isNotEmpty,
+          reason: 'Isolated surfaces retain their grid even at wider zoom',
+        );
+        await tester.tap(find.byKey(const Key('exit-isolation')));
+        await tester.pumpAndSettle();
+        expect(dots.layers, isEmpty);
+        zoom(2.8);
+        await tester.pumpAndSettle();
+        expect(dots.layers.expand((l) => l.points), isNotEmpty);
+        await tester.pumpWidget(const SizedBox());
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
   for (final size in [const Size(390, 844), const Size(844, 390)]) {
     testWidgets(
       'selection isolates a wall, cuts it, pans empty space and pinches without exiting at $size',
@@ -238,6 +342,16 @@ void main() {
             expect((state.focus as RoomSurface).key, startsWith('@mesh/'));
           } else if (subject == 'floor') {
             expect((state.focus as RoomSurface).key, 'floor');
+          }
+          if (subject == 'desk') {
+            final bounds = (state.focus as RoomSurface).frame.region.bounds
+                .deflate(.001);
+            final dots = state.gridDots as RoomGridDots;
+            expect(
+              dots.layers.expand((l) => l.points).where(bounds.contains).length,
+              greaterThanOrEqualTo(6),
+              reason: 'Furniture must have usable interior snap dots',
+            );
           }
           final exit = find.byKey(const Key('exit-isolation'));
           expect(exit, findsOneWidget);

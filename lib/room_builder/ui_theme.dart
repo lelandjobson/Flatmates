@@ -123,6 +123,14 @@ class RoomUiTheme extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool _showXpLowerLimit = false;
+  bool get showXpLowerLimit => _showXpLowerLimit;
+  set showXpLowerLimit(bool value) {
+    if (_showXpLowerLimit == value) return;
+    _showXpLowerLimit = value;
+    notifyListeners();
+  }
+
   double _craftingInset = .035;
   double get craftingInset => _craftingInset;
   set craftingInset(double value) {
@@ -142,6 +150,7 @@ class RoomUiTheme extends ChangeNotifier {
     'highlightColor': highlightColor.toARGB32(),
     'craftingInset': craftingInset,
     'showCraftNames': showCraftNames,
+    'showXpLowerLimit': showXpLowerLimit,
     for (final kind in RoomPanelKind.values) kind.name: this[kind].toJson(),
   };
   void restore(dynamic data) {
@@ -151,6 +160,9 @@ class RoomUiTheme extends ChangeNotifier {
     _showCraftNames = data is Map && data['showCraftNames'] is bool
         ? data['showCraftNames'] as bool
         : true;
+    _showXpLowerLimit = data is Map && data['showXpLowerLimit'] is bool
+        ? data['showXpLowerLimit'] as bool
+        : false;
     final inset = data is Map ? data['craftingInset'] : null;
     _craftingInset = inset is num && inset.isFinite
         ? inset.toDouble().clamp(.01, .1)
@@ -299,6 +311,12 @@ class _RoomUiThemeControlsState extends State<RoomUiThemeControls> {
               (color) => widget.theme.highlightColor = color,
               title: 'Selection highlight',
             ),
+          ),
+          SwitchListTile(
+            key: const Key('ui-theme-xp-lower-limit'),
+            title: const Text('XP lower-limit label'),
+            value: widget.theme.showXpLowerLimit,
+            onChanged: (value) => widget.theme.showXpLowerLimit = value,
           ),
           DropdownButtonFormField<RoomPanelKind>(
             key: const Key('ui-theme-group'),

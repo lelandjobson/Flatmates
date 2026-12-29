@@ -6,6 +6,8 @@ import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/grid_dots.dart';
 import 'package:flatmates/room_builder/gpu_ink.dart';
+import 'package:flatmates/room_builder/mesh_edits.dart';
+import 'package:flatmates/room_builder/presentation.dart';
 import 'package:flatmates/rendering/scene/camera.dart';
 
 void main() {
@@ -100,6 +102,72 @@ void main() {
       expect(dots.animating, false);
       dots.update(floor, .125);
       expect(dots.layers.every((l) => l.opacity == 1), true);
+    },
+  );
+
+  test(
+    'furniture has interior grid targets that refine on zoom and sit above its face',
+    () {
+      world.place(
+        world.preview(RoomItem.desk, const Offset(.5, .5), support: floor),
+      );
+      final desk = world.entities.values.singleWhere(
+        (e) => e.item == RoomItem.desk,
+      );
+      final top = itemMeshes(desk).singleWhere((m) => m.id.endsWith('/top'));
+      final edits = RoomMeshEdits();
+      final faces = [
+        for (var i = 0; i < top.geometry.faces.length; i++)
+          edits.surface(top, i)!,
+      ]..sort((a, b) => b.frame.origin.y.compareTo(a.frame.origin.y));
+      final surface = faces.firstWhere((s) => s.frame.normal.y.abs() > .99);
+      final center = surface.frame.point(surface.frame.region.bounds.center);
+      final camera = Camera(
+        name: 'furniture dots',
+        position: center + Vector3(0, 2, 0),
+        target: center,
+        up: Vector3(0, 0, -1),
+        projection: ProjectionType.orthographic,
+        orthographicScale: 1.2,
+      );
+      const viewport = Size(800, 600);
+      final coarse = faceSpacing(camera, viewport, surface.frame);
+      dots.update(surface, coarse);
+      final interior = surface.frame.region.bounds.deflate(.001);
+      expect(
+        dots.layers.expand((l) => l.points).where(interior.contains).length,
+        greaterThanOrEqualTo(6),
+      );
+      camera.orthographicScale = .2;
+      final fine = faceSpacing(camera, viewport, surface.frame);
+      expect(fine, lessThan(coarse));
+      dots.update(surface, fine);
+      expect(dots.animating, true);
+      expect(dots.layers.any((l) => l.target == 1 && l.opacity == 0), true);
+      dots.advance(RoomGridDots.duration);
+      final meshes = RoomGpuInk()
+          .build(world, camera, viewport, {}, focus: surface, gridDots: dots)
+          .where((m) => m.id.startsWith('@grid/'))
+          .toList();
+      expect(meshes, isNotEmpty);
+      expect(
+        meshes
+            .expand((m) => m.geometry.vertices)
+            .every((p) => p.y > center.y && p.y < center.y + .005),
+        true,
+      );
+      expect(
+        meshes.fold<int>(0, (n, m) => n + m.geometry.faces.length),
+        dots.layers.expand((l) => l.points).length,
+      );
+      camera.orthographicScale = 1.2;
+      dots.update(surface, faceSpacing(camera, viewport, surface.frame));
+      expect(dots.layers.any((l) => l.target == 0 && l.opacity == 1), true);
+      dots.advance(RoomGridDots.duration);
+      expect(
+        dots.layers.expand((l) => l.points).where(interior.contains).length,
+        greaterThanOrEqualTo(6),
+      );
     },
   );
 

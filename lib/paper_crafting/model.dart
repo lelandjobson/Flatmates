@@ -4,6 +4,7 @@ import 'dart:ui';
 import '../protoplane/geometry.dart';
 import '../protoplane/models.dart' show rectangle;
 import 'catalog.dart';
+import 'book_catalog.dart';
 
 List<double> xy(Offset p) => [p.dx, p.dy];
 Offset point(dynamic j) =>
@@ -247,6 +248,19 @@ class CraftSpace {
   double get extent => automated ? size * 200.0 : 1000;
   CraftInventory inventory;
   final Map<String, int> paper = {};
+
+  /// Slots displayed by the unified inventory, including legacy overflow.
+  int get occupiedInventorySlots =>
+      inventory.stacks.length +
+      inventory.overflow.length +
+      paper.values.where((count) => count > 0).length;
+
+  /// Shop deliveries reuse an existing color stack or need one free slot.
+  /// Paper quantities remain unbounded within a color, as in existing saves.
+  bool hasRoomForPaper(String color) =>
+      occupiedInventorySlots < inventory.capacity ||
+      (occupiedInventorySlots == inventory.capacity && (paper[color] ?? 0) > 0);
+
   final List<CraftNode> nodes = [];
   final List<CraftRoute> routes = [];
   final Map<String, int> cursors = {};
@@ -323,10 +337,20 @@ class PaperEconomy {
         ..add(CraftItem('desk'))
         ..add(CraftItem('bed'), 2);
     }
-    unlocked.addAll(craftDefinitions.keys.where((id) => id != 'twinBed'));
+    unlocked.addAll(
+      craftDefinitions.keys.where(
+        (id) => !const {'twinBed', 'lamp', 'rug'}.contains(id),
+      ),
+    );
   }
   int coins = 20;
   double work = 1200;
+  double readingEnergy = 100;
+  final Set<String> ownedBooks = {};
+  final Map<String, double> readingProgress = {};
+  double readProgress(String craft) =>
+      unlocked.contains(craft) ? 1 : readingProgress[craft] ?? 0;
+
   final balance = CraftBalance();
   final Map<String, CraftSpace> spaces = {};
   int _nextAreaNumber = 0;
@@ -372,6 +396,11 @@ class PaperEconomy {
     'nextAreaNumber': _nextAreaNumber,
     'coins': coins,
     'work': work,
+    'library': {
+      'energy': readingEnergy,
+      'owned': ownedBooks.toList(),
+      'progress': Map<String, double>.from(readingProgress),
+    },
     'balance': balance.toJson(),
     'spaces': spaces.map((k, v) => MapEntry(k, v.toJson())),
     'unlocked': unlocked.toList(),
@@ -406,6 +435,29 @@ class PaperEconomy {
     e.unlocked
       ..clear()
       ..addAll(List<String>.from(j['unlocked']));
+    final library = j['library'];
+    if (library == null) {
+      // Earlier purchases unlocked recipes directly; retain ownership and knowledge.
+      e.ownedBooks.addAll(
+        craftBooks.values
+            .where((book) => e.unlocked.contains(book.legacyRecipe))
+            .map((book) => book.id),
+      );
+    } else {
+      e.readingEnergy = (library['energy'] as num).toDouble();
+      e.ownedBooks.addAll(List<String>.from(library['owned']));
+      e.readingProgress.addAll(
+        (library['progress'] as Map).map(
+          (key, value) => MapEntry(key as String, (value as num).toDouble()),
+        ),
+      );
+      if (!e.readingEnergy.isFinite ||
+          e.readingEnergy < 0 ||
+          e.readingEnergy > 100 ||
+          e.readingProgress.values.any((p) => !p.isFinite || p < 0 || p > 1)) {
+        throw const FormatException('Invalid reading progress');
+      }
+    }
     e.rents.addAll(Map<String, int>.from(j['rents']));
     if (e.rents.values.any((n) => n < 0 || n > 20)) {
       throw const FormatException('Invalid rent');

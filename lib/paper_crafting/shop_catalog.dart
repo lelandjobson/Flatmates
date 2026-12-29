@@ -1,7 +1,8 @@
 import 'catalog.dart';
 import 'model.dart';
+import 'book_catalog.dart';
 
-enum PaperShopCategory { paper, blueprints, supplies }
+enum PaperShopCategory { paper, library, supplies }
 
 class PaperShopItem {
   const PaperShopItem(
@@ -11,21 +12,50 @@ class PaperShopItem {
     this.product,
     this.price, {
     this.limit = 9999,
+    this.packSize = 1,
   });
   final String id, label, product;
   final PaperShopCategory category;
-  final int price, limit;
+  final int price, limit, packSize;
 
   bool available(PaperEconomy economy, {required bool housedFriends}) =>
       switch (category) {
         PaperShopCategory.paper => true,
-        PaperShopCategory.blueprints => !economy.unlocked.contains(product),
+        PaperShopCategory.library => !economy.ownedBooks.contains(product),
         PaperShopCategory.supplies =>
           economy.coins == 0 &&
               (economy.personal.paper['white'] ?? 0) == 0 &&
               !housedFriends,
       };
 }
+
+const patternedPapers = {'stripes', 'dots', 'gingham'};
+
+class PaperCollection {
+  const PaperCollection(this.id, this.label, this.papers);
+  final String id, label;
+  final List<String> papers;
+}
+
+const paperCollections = [
+  PaperCollection('basic', 'Basic colors', [
+    'white',
+    'charcoal',
+    'red',
+    'gold',
+    'emerald',
+    'cobalt',
+  ]),
+  PaperCollection('pastel', 'Pastel', [
+    'sage',
+    'rose',
+    'blue',
+    'lilac',
+    'ochre',
+    'peach',
+  ]),
+  PaperCollection('patterned', 'Patterned', ['stripes', 'dots', 'gingham']),
+];
 
 final paperShopItems = <String, PaperShopItem>{
   for (final color in paperColors.keys)
@@ -34,16 +64,22 @@ final paperShopItems = <String, PaperShopItem>{
       '${color[0].toUpperCase()}${color.substring(1)}',
       PaperShopCategory.paper,
       color,
-      color == 'white' ? 1 : 2,
+      color == 'white'
+          ? 1
+          : patternedPapers.contains(color)
+          ? 3
+          : 2,
+      packSize: 10,
     ),
-  'blueprint/twinBed': const PaperShopItem(
-    'blueprint/twinBed',
-    'Twin bed',
-    PaperShopCategory.blueprints,
-    'twinBed',
-    25,
-    limit: 1,
-  ),
+  for (final book in craftBooks.values)
+    'book/${book.id}': PaperShopItem(
+      'book/${book.id}',
+      book.title,
+      PaperShopCategory.library,
+      book.id,
+      book.price,
+      limit: 1,
+    ),
   'supplies': const PaperShopItem(
     'supplies',
     'Emergency supplies',
@@ -53,22 +89,3 @@ final paperShopItems = <String, PaperShopItem>{
     limit: 1,
   ),
 };
-
-/// Session-only basket. No inventory or coins change until checkout succeeds.
-class PaperShopCart {
-  final quantities = <String, int>{};
-  int get total => quantities.entries.fold(
-    0,
-    (sum, line) => sum + (paperShopItems[line.key]?.price ?? 0) * line.value,
-  );
-  void setQuantity(String id, int quantity) {
-    final item = paperShopItems[id];
-    if (item == null) return;
-    final count = quantity.clamp(0, item.limit);
-    if (count == 0) {
-      quantities.remove(id);
-    } else {
-      quantities[id] = count;
-    }
-  }
-}

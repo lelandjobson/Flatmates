@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../rendering/scene/camera.dart';
 import 'assignment_theme.dart';
+import 'assignment_support.dart';
 import 'assignment_map.dart';
 export 'assignment_map.dart' show explicitAssignment;
 import 'controller.dart';
@@ -88,7 +89,7 @@ class AssignmentPatch {
     this.divisions = 3,
     this.zoneCenter,
   });
-  static const occupationRadius = .3;
+  static const occupationRadius = assignmentOccupationRadius;
   final Offset? zoneCenter;
   final int divisions;
   final String key;
@@ -110,13 +111,11 @@ AssignmentPatch? assignmentPatch(
   final entity = world.entities[location.entityId];
   final isZone = location.isGround || entity?.item.isRoom == true;
   final key = isZone ? occupationZoneKey(location) : location.entityId;
-  final surface = location.isGround
-      ? RoomSurface(key, 'floor', groundFrame(key), [
-          rectangle(.6, .6, origin: location.local - const Offset(.3, .3)),
-        ])
+  final surface = isZone
+      ? assignmentZoneSupport(world, location)
       : entity == null
       ? null
-      : world.surface(entity.id, isZone ? 'floor' : 'top');
+      : world.surface(entity.id, 'top');
   return surface == null || surface.regions.isEmpty
       ? null
       : AssignmentPatch(

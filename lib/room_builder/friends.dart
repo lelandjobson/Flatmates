@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'dart:math' as math;
+import 'occupancy.dart';
 import '../gameplay/friends/friend_instance.dart';
 import '../user/friend_provider.dart';
 import '../user/friend_names.dart';
@@ -42,9 +43,12 @@ class RoomFriend {
     required this.discovery,
     String? name,
     this.collected = false,
+    this.discoveryOrder,
     this.homeVolume,
     this.residency,
     Offset? position,
+    this.supportLocation,
+    this.posture = OccupancyPosture.stand,
     this.experience = 0,
     this.happiness = 50,
     this.activity,
@@ -87,9 +91,12 @@ class RoomFriend {
   final int kind, level;
   final Offset discovery;
   bool collected;
+  int? discoveryOrder;
   String? homeVolume;
   FriendResidency? residency;
   Offset position;
+  SurfaceLocation? supportLocation;
+  OccupancyPosture posture;
   // `level` is the encounter unlock level, part of the persistent identity.
   int experience, happiness;
   FriendActivity? activity;
@@ -164,9 +171,12 @@ class RoomFriend {
     'level': level,
     'discovery': [discovery.dx, discovery.dy],
     'collected': collected,
+    if (discoveryOrder != null) 'discoveryOrder': discoveryOrder,
     'homeVolume': homeVolume,
     'residency': residency?.toJson(),
     'position': [position.dx, position.dy],
+    if (supportLocation != null) 'supportLocation': supportLocation!.toJson(),
+    if (posture != OccupancyPosture.stand) 'posture': posture.name,
     'experience': experience,
     'happiness': happiness,
     'activity': activity?.toJson(),
@@ -199,6 +209,11 @@ class RoomFriend {
     final experience = (j['experience'] ?? 0) as int;
     final happiness = (j['happiness'] ?? 50) as int;
     final visits = Map<String, int>.from(j['visits'] ?? {});
+    final discoveryOrder = j['discoveryOrder'];
+    if (discoveryOrder != null &&
+        (discoveryOrder is! int || discoveryOrder < 0)) {
+      throw const FormatException('Invalid friend discovery order');
+    }
     final divisions = (j['daytimeDivisions'] ?? 1) as int;
     final initialized =
         (j['initializedDaytimeSlots'] ?? (j['schedule'] == null ? 1 : 3))
@@ -231,7 +246,12 @@ class RoomFriend {
       level: level,
       discovery: point('discovery'),
       position: point('position'),
+      supportLocation: j['supportLocation'] == null
+          ? null
+          : SurfaceLocation.fromJson(j['supportLocation']),
+      posture: OccupancyPosture.values.byName(j['posture'] ?? 'stand'),
       collected: j['collected'] as bool,
+      discoveryOrder: discoveryOrder as int?,
       homeVolume: j['homeVolume'],
       residency: j['residency'] == null
           ? null
