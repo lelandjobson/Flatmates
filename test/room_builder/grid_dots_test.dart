@@ -1,4 +1,5 @@
 import 'dart:ui';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart' show Colors;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
@@ -35,7 +36,7 @@ void main() {
     'refinement fades only added dots, and coarsening fades them out in 200ms',
     () {
       const coarse = Offset(.5, .5), fine = Offset(.25, .25);
-      dots.update(floor, .5);
+      dots.update(floor, .5, reducedMotion: true);
       expect(opacity(coarse), 1);
       dots.update(floor, .25);
       expect(opacity(coarse), 1);
@@ -61,7 +62,7 @@ void main() {
     'rapid threshold reversals start from current opacity without blinking',
     () {
       const fine = Offset(.25, .25);
-      dots.update(floor, .5);
+      dots.update(floor, .5, reducedMotion: true);
       dots.update(floor, .25);
       dots.advance(const Duration(milliseconds: 80));
       expect(opacity(fine), closeTo(.4, 1e-9));
@@ -83,7 +84,7 @@ void main() {
   test(
     'focus changes, removed material and reduced motion leave no stale dots',
     () {
-      dots.update(floor, .5);
+      dots.update(floor, .5, reducedMotion: true);
       dots.update(floor, .25);
       dots.update(floor, .25, reducedMotion: true);
       expect(dots.animating, false);
@@ -97,11 +98,105 @@ void main() {
         dots.layers.expand((l) => l.points).every((p) => p.dx <= .5),
         true,
       );
-      dots.update(null, .125);
+      dots.update(null, .125, reducedMotion: true);
       expect(dots.layers, isEmpty);
       expect(dots.animating, false);
-      dots.update(floor, .125);
+      dots.update(floor, .125, reducedMotion: true);
       expect(dots.layers.every((l) => l.opacity == 1), true);
+    },
+  );
+
+  test(
+    'whole grids fade in and out, reverse smoothly, and retain each face',
+    () {
+      const point = Offset(.5, .5);
+      dots.update(floor, .5);
+      expect(opacity(point), 0);
+      dots.advance(const Duration(milliseconds: 100));
+      expect(opacity(point), .5);
+      dots.update(null, .5);
+      expect(opacity(point), .5);
+      expect(dots.layers.single.surface, same(floor));
+      dots.advance(const Duration(milliseconds: 100));
+      expect(opacity(point), .25);
+      dots.update(floor, .5);
+      expect(opacity(point), .25);
+      dots.advance(RoomGridDots.duration);
+      expect(opacity(point), 1);
+      final wall = world.surface(floor.owner, 'wall-0-0')!;
+      dots.update(wall, .25);
+      expect(
+        gridDotFaces(dots.layers).map((f) => f.surface.key),
+        containsAll(['floor', 'wall-0-0']),
+      );
+      dots.advance(const Duration(milliseconds: 100));
+      expect(gridDotFaces(dots.layers).every((f) => f.opacity == .5), true);
+      dots.update(wall, .25); // A camera refresh cannot restart either fade.
+      dots.advance(const Duration(milliseconds: 100));
+      expect(
+        dots.layers.every((l) => l.surface.key == wall.key && l.opacity == 1),
+        true,
+      );
+      dots.update(null, .25);
+      dots.advance(RoomGridDots.duration);
+      expect(dots.layers, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'Canvas and GPU keep departing dots and vertices until their fade completes',
+    (tester) async {
+      final center = floor.frame.point(const Offset(.5, .5));
+      final camera = Camera(
+        name: 'departing grid',
+        position: center + Vector3(0, 2, 0),
+        target: center,
+        up: Vector3(0, 0, -1),
+        projection: ProjectionType.orthographic,
+        orthographicScale: 1,
+      );
+      const viewport = Size(200, 200);
+      dots.update(floor, .5, reducedMotion: true);
+      dots.update(null, .5);
+      final ink = RoomGpuInk();
+      final meshes = ink.build(world, camera, viewport, {}, gridDots: dots);
+      expect(
+        meshes.map((m) => m.id.split('/').first),
+        containsAll(['@grid', '@vertices']),
+      );
+      final geometries = [for (final mesh in meshes) mesh.geometry];
+      Future<int> alpha() async {
+        final recorder = ui.PictureRecorder();
+        FaceInkPainter(
+          world,
+          camera,
+          {},
+          gridDots: dots,
+        ).paint(Canvas(recorder), viewport);
+        final picture = recorder.endRecording();
+        final value = await tester.runAsync(() async {
+          final image = await picture.toImage(200, 200);
+          final data = (await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!;
+          final value = data.getUint8((100 * 200 + 100) * 4 + 3);
+          image.dispose();
+          return value;
+        });
+        picture.dispose();
+        return value!;
+      }
+
+      expect(await alpha(), 255);
+      dots.advance(const Duration(milliseconds: 100));
+      expect(ink.updateGridOpacity(dots), containsAll(meshes));
+      expect(meshes.every((m) => m.material.opacity == .5), true);
+      expect([for (final mesh in meshes) mesh.geometry], geometries);
+      expect(await alpha(), inInclusiveRange(127, 128));
+      dots.advance(const Duration(milliseconds: 100));
+      ink.updateGridOpacity(dots);
+      expect(meshes.every((m) => m.material.opacity == 0), true);
+      expect(await alpha(), 0);
     },
   );
 
@@ -132,7 +227,7 @@ void main() {
       );
       const viewport = Size(800, 600);
       final coarse = faceSpacing(camera, viewport, surface.frame);
-      dots.update(surface, coarse);
+      dots.update(surface, coarse, reducedMotion: true);
       final interior = surface.frame.region.bounds.deflate(.001);
       expect(
         dots.layers.expand((l) => l.points).where(interior.contains).length,
@@ -183,7 +278,7 @@ void main() {
         orthographicScale: 1,
       );
       final ink = RoomGpuInk();
-      dots.update(floor, .5);
+      dots.update(floor, .5, reducedMotion: true);
       dots.update(floor, .25);
       final meshes = ink
           .build(

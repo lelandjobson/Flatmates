@@ -118,7 +118,7 @@ void main() {
       final worldRect = tester.getRect(find.byKey(const Key('room-world')));
       final craftRect = tester.getRect(find.byType(PaperCraftWorkspace));
       expect(craftRect.left, greaterThan(worldRect.left));
-      expect(craftRect.right, lessThan(worldRect.right));
+      expect(craftRect.right, worldRect.right);
       expect(craftRect.top, greaterThan(worldRect.top));
       expect(craftRect.bottom, lessThan(worldRect.bottom));
       expect(find.byType(BackdropFilter), findsWidgets);
@@ -127,7 +127,7 @@ void main() {
           .scene;
       final camera = scene.camera!, before = camera.target.clone();
       await screenshot(tester, 'crafting-overlay');
-      await tester.tap(find.byTooltip('Close crafting'));
+      await tester.tap(find.byKey(const ValueKey('craft-area-tab-personal')));
       await tester.pump(const Duration(milliseconds: 90));
       expect(find.byType(PaperCraftWorkspace), findsOneWidget);
       await tester.pumpAndSettle();

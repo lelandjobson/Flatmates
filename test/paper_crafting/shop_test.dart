@@ -1,12 +1,17 @@
+import 'package:flatmates/paper_crafting/price_tag.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/paper_crafting/shop.dart';
+import 'package:flatmates/paper_crafting/library_area.dart';
+import 'package:flatmates/paper_crafting/shop_inventory_tray.dart';
+import 'package:flatmates/paper_crafting/store_exchange.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import '../room_builder/view_test.dart' show app, screenshot;
 import 'visual_test_helpers.dart';
+import 'paper_shop_helpers.dart';
 
 void fillSlots(CraftSpace space) {
   for (
@@ -34,9 +39,9 @@ void main() {
     expect(world.paper!.personal.paper['white'], white + 30);
     expect(notifications, 1);
     final afterPaper = world.encode();
-    expect(world.buyBook('bedroom'), isNull);
-    expect(world.paper!.coins, 72);
-    expect(world.paper!.ownedBooks, contains('bedroom'));
+    expect(world.buyPaper('gold', 1), isNull);
+    expect(world.paper!.coins, 95);
+    expect(world.paper!.ownedBooks, isEmpty);
     expect(notifications, 2);
     final restored = RoomBuilderController.fromJson(world.toJson());
     addTearDown(restored.dispose);
@@ -47,12 +52,12 @@ void main() {
     expect(world.encode(), before);
     world.history(true);
     world.history(true);
-    expect(world.paper!.coins, 72);
-    expect(world.paper!.ownedBooks, contains('bedroom'));
+    expect(world.paper!.coins, 95);
+    expect(world.paper!.ownedBooks, isEmpty);
   });
 
   test(
-    'invalid, owned, busy and unaffordable purchases leave state unchanged',
+    'invalid, retired, busy and unaffordable purchases leave state unchanged',
     () {
       final world = RoomBuilderController(paperGame: true);
       addTearDown(world.dispose);
@@ -70,9 +75,8 @@ void main() {
         expect(world.canUndo, false);
       }
       world.paper!.coins = 100;
-      expect(world.buyBook('bedroom'), isNull);
       final owned = world.encode();
-      expect(world.buyBook('bedroom'), 'Book already owned');
+      expect(world.buyShopItem('book/bedroom'), 'Item is no longer available');
       expect(world.encode(), owned);
       world.productionBusy = true;
       expect(world.buyPaper('white', 1), 'Wait for the phase to finish saving');
@@ -95,8 +99,9 @@ void main() {
       expect(world.buyPaper('white', 2), isNull);
       expect(world.paper!.personal.paper['white'], white + 20);
       expect(world.paper!.personal.occupiedInventorySlots, 16);
-      // Recipe knowledge does not occupy a physical inventory slot.
-      expect(world.buyBook('lighting'), isNull);
+      // Legacy book ownership does not occupy stock slots.
+      world.paper!.ownedBooks.add('lighting');
+      expect(world.buyPaper('white', 1), isNull);
       expect(world.paper!.personal.occupiedInventorySlots, 16);
     },
   );
@@ -159,39 +164,36 @@ void main() {
     },
   );
 
-  testWidgets('rapid taps buy immediately and stop when funds are exhausted', (
-    tester,
-  ) async {
-    final world = RoomBuilderController(paperGame: true);
-    addTearDown(world.dispose);
-    world.paper!.coins = 2;
-    final before = world.paper!.personal.paper['white']!;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: PaperShop(world: world, onClose: () {}),
+  testWidgets(
+    'single taps buy once after departure and stop when funds run out',
+    (tester) async {
+      final world = RoomBuilderController(paperGame: true);
+      addTearDown(world.dispose);
+      world.paper!.coins = 2;
+      final before = world.paper!.personal.paper['white']!;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PaperShop(world: world, onClose: () {}),
+          ),
         ),
-      ),
-    );
-    final white = find.byKey(const Key('paper-buy-pack'));
-    await tester.tap(white);
-    await tester.pump();
-    expect(world.paper!.coins, 1);
-    expect(world.paper!.personal.paper['white'], before + 10);
-    await tester.pump(const Duration(milliseconds: 80));
-    await tester.tap(white);
-    await tester.pump();
-    expect(world.paper!.coins, 0);
-    expect(world.paper!.personal.paper['white'], before + 20);
-    expect(tester.widget<FilledButton>(white).onPressed, isNull);
-    await tester.tap(white);
-    await tester.pump();
-    expect(world.paper!.personal.paper['white'], before + 20);
-    expect(find.byKey(const Key('shop-category-cart')), findsNothing);
-    expect(find.byKey(const Key('shop-checkout')), findsNothing);
-    expect(find.byKey(const Key('shop-quantity')), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-  });
+      );
+      final white = find.byKey(const Key('paper-buy-pack'));
+
+      for (var count = 1; count <= 2; count++) {
+        await tapPaper(tester);
+        expect(world.paper!.personal.paper['white'], before + (count - 1) * 10);
+        expect(tester.widget<GestureDetector>(white).onTap, isNull);
+        await tester.pump(const Duration(milliseconds: 380));
+        expect(world.paper!.personal.paper['white'], before + count * 10);
+        await tester.pumpAndSettle();
+      }
+      expect(world.paper!.coins, 0);
+      expect(tester.widget<GestureDetector>(white).onTap, isNull);
+      expect(find.byKey(const Key('shop-checkout')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('full inventory disables purchases and stale taps revalidate', (
     tester,
@@ -218,13 +220,13 @@ void main() {
     }
     expect(find.text('Red'), findsOneWidget);
     final red = find.byKey(const Key('paper-buy-pack'));
-    final staleTap = tester.widget<FilledButton>(red).onPressed!;
+    final staleTap = tester.widget<GestureDetector>(red).onTap!;
     world.editPaper((e) {
       fillSlots(e.personal);
       return null;
     });
     await tester.pump();
-    expect(tester.widget<FilledButton>(red).onPressed, isNull);
+    expect(tester.widget<GestureDetector>(red).onTap, isNull);
     expect(
       tester.widget<Text>(find.byKey(const Key('paper-purchase-issue'))).data,
       'Inventory full',
@@ -238,9 +240,9 @@ void main() {
       return null;
     });
     await tester.pump();
-    expect(tester.widget<FilledButton>(red).onPressed, isNotNull);
-    await tester.tap(red);
-    await tester.pump();
+    expect(tester.widget<GestureDetector>(red).onTap, isNotNull);
+    await tapPaper(tester);
+    await tester.pumpAndSettle();
     expect(world.paper!.personal.paper['red'], 10);
     expect(world.paper!.personal.occupiedInventorySlots, 16);
     await tester.pumpWidget(const SizedBox());
@@ -269,16 +271,81 @@ void main() {
     expect(world.paper!.personal.paper['white'], 1);
     expect(world.paper!.coins, 0);
     expect(find.byKey(const Key('shop-category-supplies')), findsNothing);
-    expect(
-      tester.widget<Text>(find.byKey(const Key('shop-category-title'))).data,
-      'Paper',
-    );
+    expect(find.byKey(const Key('paper-buy-pack')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(PaperShop), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'icon header centers the wallet and unaffordable prices turn red without an alert',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final world = RoomBuilderController(paperGame: true);
+      addTearDown(world.dispose);
+      world.paper!.coins = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PaperShop(world: world, onClose: () {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Paper'), findsNothing);
+      expect(find.text('Library'), findsNothing);
+      expect(find.byKey(const Key('shop-category-tabs')), findsNothing);
+      expect(find.byTooltip('Library'), findsNothing);
+      expect(find.byKey(const Key('shop-inventory-space')), findsNothing);
+      final balance = find
+          .ancestor(
+            of: find.byKey(const Key('shop-wallet')),
+            matching: find.byType(Row),
+          )
+          .first;
+      expect(tester.getCenter(balance).dx, closeTo(160, .01));
+      final tag = find.descendant(
+        of: find.byKey(const Key('paper-buy-pack')),
+        matching: find.byType(ShopPriceTag),
+      );
+      expect(tester.widget<ShopPriceTag>(tag).affordable, isFalse);
+      expect(
+        tester
+            .widget<Icon>(
+              find.descendant(of: tag, matching: find.byIcon(Icons.toll)),
+            )
+            .color,
+        ShopPriceTag.unaffordable,
+      );
+      expect(
+        tester
+            .widget<Text>(find.descendant(of: tag, matching: find.byType(Text)))
+            .style!
+            .color,
+        ShopPriceTag.unaffordable,
+      );
+      expect(find.text('Not enough coins'), findsNothing);
+      world.editPaper((e) {
+        e.coins = 1;
+        return null;
+      });
+      await tester.pumpAndSettle();
+      expect(tester.widget<ShopPriceTag>(tag).affordable, isTrue);
+      expect(
+        tester
+            .widget<Icon>(
+              find.descendant(of: tag, matching: find.byIcon(Icons.toll)),
+            )
+            .color,
+        ShopPriceTag.gold,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   for (final size in [
     const Size(320, 568),
@@ -302,6 +369,17 @@ void main() {
       final viewport = tester.getRect(find.byType(SceneView));
       final storeTab = find.byKey(const Key('room-side-tab-store'));
       final tabTop = tester.getTopLeft(storeTab).dy;
+      Color? tabColor(Finder tab) => tester
+          .widget<Material>(
+            find.ancestor(of: tab, matching: find.byType(Material)).first,
+          )
+          .color;
+      final storeColor = tabColor(storeTab);
+      final libraryColor = tabColor(
+        find.byKey(const Key('room-side-tab-library')),
+      );
+      expect(storeColor, isNot(libraryColor));
+      await screenshot(tester, 'room-left-tabs-${size.width.toInt()}');
       await tester.tap(storeTab);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 60));
@@ -310,12 +388,15 @@ void main() {
       expect(tester.getRect(find.byType(SceneView)), viewport);
       expect(scene.camera!.target, target);
       final panel = tester.getRect(find.byType(PaperShop));
-      final close = find.byKey(const Key('shop-close'));
-      expect(tester.getRect(close).left, closeTo(panel.left + 8, .01));
-      expect(tester.getRect(close).top, closeTo(panel.top + 8, .01));
+      expect(find.byKey(const Key('shop-close')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('craft-area-tab-personal')).hitTestable(),
+        findsNothing,
+      );
       final dismissTab = find.byKey(const Key('room-side-tab-store-close'));
-      expect(tester.getRect(dismissTab).left, closeTo(panel.right, .01));
+      expect(tester.getRect(dismissTab).right, closeTo(panel.right, .01));
       expect(tester.getRect(dismissTab).top, closeTo(tabTop, .01));
+      expect(tabColor(dismissTab), storeColor);
       expect(find.byKey(const ValueKey('paper-stack-basic')), findsOneWidget);
       expect(
         tester.widget<Text>(find.byKey(const Key('paper-selected-name'))).data,
@@ -323,27 +404,56 @@ void main() {
       );
       expect(find.text('10 sheets'), findsOneWidget);
       await screenshot(tester, 'store-direct-paper-${size.width.toInt()}');
-      await tester.tap(find.byKey(const Key('paper-buy-pack')));
+      await tapPaper(tester);
       await tester.pumpAndSettle();
       expect(world.paper!.coins, 99);
       expect(world.paper!.personal.paper['white'], paperBefore + 10);
-      expect(find.byIcon(Icons.check), findsOneWidget);
-      await tester.tap(find.byKey(const Key('shop-category-library')));
+      expect(find.byKey(const Key('paper-replacement')), findsNothing);
+      expect(find.byKey(const Key('shop-category-library')), findsNothing);
+      await tester.tap(dismissTab);
       await tester.pumpAndSettle();
+      final libraryTab = find.byKey(const Key('room-side-tab-library'));
+      expect(tester.getRect(libraryTab).left, tester.getRect(storeTab).left);
+      expect(
+        tester.getRect(libraryTab).top,
+        tester.getRect(storeTab).bottom + 18,
+      );
+      await tester.tap(libraryTab);
+      await tester.pumpAndSettle();
+      expect(find.byType(PaperShop), findsNothing);
+      expect(find.byType(LibraryArea), findsOneWidget);
+      expect(find.byKey(const Key('library-close')), findsNothing);
+      expect(find.byKey(const Key('shop-wallet')), findsNothing);
+      expect(find.byType(ShopInventoryTray), findsNothing);
+      expect(find.byType(StoreDropTarget), findsNothing);
+      await screenshot(tester, 'library-flow-area-${size.width.toInt()}');
+      final libraryDismiss = find.byKey(
+        const Key('room-side-tab-library-close'),
+      );
+      expect(tester.getRect(libraryDismiss).top, closeTo(tabTop + 82, .01));
+      expect(tabColor(libraryDismiss), libraryColor);
       await tester.tap(find.byKey(const Key('library-book-bedroom')));
+      await tester.pump(const Duration(milliseconds: 200));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('library-buy-book')));
-      await tester.pumpAndSettle();
-      expect(world.paper!.coins, 74);
-      expect(world.paper!.ownedBooks, contains('bedroom'));
+
+      expect(world.paper!.coins, 99);
+      expect(world.paper!.ownedBooks, isEmpty);
       expect(world.paper!.unlocked, isNot(contains('twinBed')));
       expect(find.byKey(const Key('library-buy-book')), findsNothing);
-      await screenshot(tester, 'store-library-${size.width.toInt()}');
-      await tester.tap(dismissTab);
+      await screenshot(tester, 'room-library-${size.width.toInt()}');
+      expect(libraryDismiss, findsNothing);
+      await tester.tapAt(
+        tester.getTopLeft(find.byKey(const Key('library-reader-backdrop'))) +
+            const Offset(12, 12),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(libraryDismiss, findsOneWidget);
+      await tester.tap(libraryDismiss);
       await tester.pumpAndSettle();
       await tester.tap(storeTab);
       await tester.pumpAndSettle();
-      expect(world.paper!.coins, 74);
+      expect(world.paper!.coins, 99);
       expect(world.paper!.personal.paper['white'], paperBefore + 10);
       expect(find.byKey(const Key('shop-category-cart')), findsNothing);
       expect(find.byKey(const Key('shop-checkout')), findsNothing);

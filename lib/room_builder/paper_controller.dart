@@ -151,12 +151,12 @@ extension PaperWorld on RoomBuilderController {
       return 'Choose a quantity from 1–${item.limit}';
     }
     if (!item.available(e, housedFriends: hasHousedFriends)) {
-      return item.category == PaperShopCategory.library
-          ? 'Book already owned'
-          : 'Supplies are not needed';
+      return 'Supplies are not needed';
     }
-    if (item.category != PaperShopCategory.library &&
-        !e.personal.hasRoomForPaper(item.product)) {
+    final occupied = e.personal.occupiedInventorySlots;
+    final reusesSlot = (e.personal.paper[item.product] ?? 0) > 0;
+    if (occupied > e.personal.inventory.capacity ||
+        (occupied == e.personal.inventory.capacity && !reusesSlot)) {
       return 'Inventory full';
     }
     return e.coins < item.price * quantity ? 'Not enough coins' : null;
@@ -170,22 +170,17 @@ extension PaperWorld on RoomBuilderController {
     final item = paperShopItems[id]!;
     return editPaper((e) {
       e.coins -= item.price * quantity;
-      if (item.category == PaperShopCategory.library) {
-        e.ownedBooks.add(item.product);
-      } else {
-        e.personal.paper.update(
-          item.product,
-          (n) => n + quantity * item.packSize,
-          ifAbsent: () => quantity * item.packSize,
-        );
-      }
+      e.personal.paper.update(
+        item.product,
+        (n) => n + quantity * item.packSize,
+        ifAbsent: () => quantity * item.packSize,
+      );
       return null;
     });
   }
 
   String? buyPaper(String color, int amount) =>
       buyShopItem('paper/$color', quantity: amount);
-  String? buyBook(String id) => buyShopItem('book/$id');
   String? emergencyPaper() => buyShopItem('supplies');
   String? setRent(String id, int amount) => editPaper((e) {
     if ((!entities.containsKey(id) && !roomGraph.rooms.containsKey(id)) ||

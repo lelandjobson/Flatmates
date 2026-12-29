@@ -144,37 +144,49 @@ class FaceInkPainter extends CustomPainter {
         );
       }
     }
-    final s = focus;
-    if (s == null) return;
     final layers =
-        gridDots?.layers ?? [GridDotLayer(0, faceDots(s, spacing), 1, 1)];
+        gridDots?.layers ??
+        [
+          if (focus case final surface?)
+            GridDotLayer(0, faceDots(surface, spacing), 1, 1, surface: surface),
+        ];
     for (final layer in layers) {
       if (layer.opacity <= 0) continue;
+      final frame = layer.surface.frame;
       final dotPaint = Paint()
         ..color = roomDotColor.withValues(alpha: layer.opacity);
       for (final p in layer.points) {
         final at = camera.projectToScreen(
-          s.frame.point(p, faceInkOffset(camera, s.frame)),
+          frame.point(p, faceInkOffset(camera, frame)),
           size,
         );
         if (at != null) canvas.drawCircle(at, 1.7, dotPaint);
       }
     }
-    for (final vertex
-        in s.regions.expand((r) => r.rings).expand((ring) => ring)) {
-      if (!s.regions.any((r) => r.contains(vertex))) continue;
-      final at = camera.projectToScreen(
-        s.frame.point(vertex, faceInkOffset(camera, s.frame)),
-        size,
-      );
-      if (at != null) {
-        canvas.drawCircle(
-          at,
-          2.5,
-          Paint()..color = cutting ? roomCutColor : roomAccent,
+    for (final face in gridDotFaces(layers)) {
+      if (face.opacity <= 0) continue;
+      final s = face.surface;
+      for (final vertex
+          in s.regions.expand((r) => r.rings).expand((ring) => ring)) {
+        if (!s.regions.any((r) => r.contains(vertex))) continue;
+        final at = camera.projectToScreen(
+          s.frame.point(vertex, faceInkOffset(camera, s.frame)),
+          size,
         );
+        if (at != null) {
+          canvas.drawCircle(
+            at,
+            2.5,
+            Paint()
+              ..color = (cutting ? roomCutColor : roomAccent).withValues(
+                alpha: face.opacity,
+              ),
+          );
+        }
       }
     }
+    final s = focus;
+    if (s == null) return;
     if (cutting) {
       final region = contourCut(
         stroke,

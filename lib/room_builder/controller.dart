@@ -112,6 +112,24 @@ class RoomBuilderController extends ChangeNotifier {
       ? _lastCraftArea
       : 'personal';
 
+  String _lastShopPaper = 'white', _lastLibraryBook = 'bedroom';
+  String get lastShopPaper =>
+      paperColors.containsKey(_lastShopPaper) ? _lastShopPaper : 'white';
+  String get lastLibraryBook =>
+      craftBooks.containsKey(_lastLibraryBook) ? _lastLibraryBook : 'bedroom';
+
+  void rememberShopPaper(String paper) {
+    if (!paperColors.containsKey(paper) || _lastShopPaper == paper) return;
+    _lastShopPaper = paper;
+    notifyListeners();
+  }
+
+  void rememberLibraryBook(String book) {
+    if (!craftBooks.containsKey(book) || _lastLibraryBook == book) return;
+    _lastLibraryBook = book;
+    notifyListeners();
+  }
+
   // Navigation is saved with UI preferences, outside the gameplay undo stack.
   void rememberCraftArea(String id) {
     if (paper?.spaces.containsKey(id) != true || _lastCraftArea == id) return;
@@ -1566,6 +1584,8 @@ class RoomBuilderController extends ChangeNotifier {
     'version': 10,
     'uiTheme': uiTheme.toJson(),
     'lastCraftArea': lastCraftArea,
+    'lastShopPaper': lastShopPaper,
+    'lastLibraryBook': lastLibraryBook,
     'roomSide': roomSide,
     ..._worldJson(),
     'preset': preset.map((k, v) => MapEntry(k.name, v)),
@@ -1724,6 +1744,12 @@ class RoomBuilderController extends ChangeNotifier {
     c._restoreWorld(j);
     c.uiTheme.restore(j['uiTheme']);
     c._lastCraftArea = j['lastCraftArea'] as String? ?? 'personal';
+    c._lastShopPaper = j['lastShopPaper'] is String
+        ? j['lastShopPaper']
+        : 'white';
+    c._lastLibraryBook = j['lastLibraryBook'] is String
+        ? j['lastLibraryBook']
+        : 'bedroom';
     if (j['version'] == 1) c._expandLegacyWorld();
     for (final item in RoomItem.values) {
       final count = c.entities.values.where((e) => e.item == item).length;
@@ -1793,6 +1819,8 @@ class RoomBuilderController extends ChangeNotifier {
     _restoreWorld(snapshot);
     uiTheme.restore(snapshot['uiTheme']);
     _lastCraftArea = saved.lastCraftArea;
+    _lastShopPaper = saved.lastShopPaper;
+    _lastLibraryBook = saved.lastLibraryBook;
     drafts
       ..clear()
       ..addAll(saved.drafts.map((key, value) => MapEntry(key, value.clone())));

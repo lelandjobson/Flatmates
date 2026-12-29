@@ -18,21 +18,32 @@ class RoomGpuInk {
   final RoomPencilInk ink;
   final _cache = <String, (Object, Mesh)>{};
   final _gridMeshes = <int, Mesh>{};
+  final _vertexMeshes = <(String, String), Mesh>{};
 
   /// Update only material coverage while a refinement fades; geometry is shared.
   Set<Mesh> updateGridOpacity(RoomGridDots dots) {
     final opacity = {for (final layer in dots.layers) layer.id: layer.opacity};
+    final vertices = {
+      for (final face in gridDotFaces(dots.layers))
+        (face.surface.owner, face.surface.key): face.opacity,
+    };
     final changed = <Mesh>{};
-    for (final entry in _gridMeshes.entries) {
-      final value = opacity[entry.key] ?? 0;
-      if (entry.value.material.opacity == value) continue;
-      entry.value.material = MaterialModel(
-        color: roomDotColor,
+    void update(Mesh mesh, double value) {
+      if (mesh.material.opacity == value) return;
+      mesh.material = MaterialModel(
+        color: mesh.material.color,
         opacity: value,
         doubleSided: true,
         strokeEdges: false,
       );
-      changed.add(entry.value);
+      changed.add(mesh);
+    }
+
+    for (final entry in _gridMeshes.entries) {
+      update(entry.value, opacity[entry.key] ?? 0);
+    }
+    for (final entry in _vertexMeshes.entries) {
+      update(entry.value, vertices[entry.key] ?? 0);
     }
     return changed;
   }
@@ -48,6 +59,7 @@ class RoomGpuInk {
     RoomGridDots? gridDots,
   }) {
     _gridMeshes.clear();
+    _vertexMeshes.clear();
     final output = <Mesh>[];
     final used = <String>{};
     void add(
@@ -130,34 +142,59 @@ class RoomGpuInk {
         lineWidth: appearance.worldWidth,
       );
     }
-    if (focus != null) {
-      final s = focus,
-          f = s.frame,
-          spacing = faceSpacing(camera, viewport, focus.frame);
+    List<Offset> disc(Offset at, double radius) => [
+      for (var i = 0; i < 12; i++)
+        at +
+            Offset(math.cos(i * math.pi / 6), math.sin(i * math.pi / 6)) *
+                radius,
+    ];
+    final layers =
+        gridDots?.layers ??
+        [
+          if (focus case final s?)
+            GridDotLayer(
+              0,
+              faceDots(s, faceSpacing(camera, viewport, s.frame)),
+              1,
+              1,
+              surface: s,
+            ),
+        ];
+    for (final layer in layers) {
+      final s = layer.surface, f = s.frame;
       final unit = pixel(f);
-      List<Offset> disc(Offset at, double radius) => [
-        for (var i = 0; i < 12; i++)
-          at +
-              Offset(math.cos(i * math.pi / 6), math.sin(i * math.pi / 6)) *
-                  radius,
-      ];
-      final layers =
-          gridDots?.layers ?? [GridDotLayer(0, faceDots(s, spacing), 1, 1)];
-      for (final layer in layers) {
-        final id = '@grid/${s.owner}/${s.key}/${layer.id}';
-        add(
-          id,
-          f,
-          [for (final p in layer.points) disc(p, unit * 1.7)],
-          roomDotColor,
-          coverage: layer.opacity,
-        );
-        if (_cache[id] case final cached?) _gridMeshes[layer.id] = cached.$2;
+      final id = '@grid/${s.owner}/${s.key}/${layer.id}';
+      add(
+        id,
+        f,
+        [for (final p in layer.points) disc(p, unit * 1.7)],
+        roomDotColor,
+        coverage: layer.opacity,
+      );
+      if (_cache[id] case final cached?) _gridMeshes[layer.id] = cached.$2;
+    }
+    for (final face in gridDotFaces(layers)) {
+      final s = face.surface, f = s.frame;
+      final unit = pixel(f);
+      final id = '@vertices/${s.owner}/${s.key}';
+      add(
+        id,
+        f,
+        [
+          for (final p
+              in s.regions.expand((r) => r.rings).expand((ring) => ring))
+            if (s.regions.any((r) => r.contains(p))) disc(p, unit * 2.5),
+        ],
+        cutting ? roomCutColor : roomAccent,
+        coverage: face.opacity,
+      );
+      if (_cache[id] case final cached?) {
+        _vertexMeshes[(s.owner, s.key)] = cached.$2;
       }
-      add('@vertices/${s.owner}/${s.key}', f, [
-        for (final p in s.regions.expand((r) => r.rings).expand((ring) => ring))
-          if (s.regions.any((r) => r.contains(p))) disc(p, unit * 2.5),
-      ], cutting ? roomCutColor : roomAccent);
+    }
+    if (focus != null) {
+      final s = focus, f = s.frame, spacing = faceSpacing(camera, viewport, f);
+      final unit = pixel(f);
       add(
         '@stroke',
         f,

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-enum WorkspaceTabSymbol { crafting, shop }
+enum WorkspaceTabSymbol { crafting, shop, library }
 
 /// Outline tab symbols with a shared, light stroke at their displayed size.
 class WorkspaceTabIcon extends StatelessWidget {
@@ -66,6 +66,20 @@ class _WorkspaceTabIconPainter extends CustomPainter {
           ..lineTo(20, 8)
           ..moveTo(4, 16)
           ..lineTo(8, 20);
+      case WorkspaceTabSymbol.library:
+        path
+          ..moveTo(12, 6)
+          ..quadraticBezierTo(7, 3, 2, 5)
+          ..lineTo(2, 20)
+          ..quadraticBezierTo(7, 18, 12, 21)
+          ..quadraticBezierTo(17, 18, 22, 20)
+          ..lineTo(22, 5)
+          ..quadraticBezierTo(17, 3, 12, 6)
+          ..lineTo(12, 21)
+          ..moveTo(5, 9)
+          ..quadraticBezierTo(7, 8.5, 9, 10)
+          ..moveTo(15, 10)
+          ..quadraticBezierTo(17, 8.5, 19, 9);
       case WorkspaceTabSymbol.shop:
         path
           ..moveTo(2, 9)

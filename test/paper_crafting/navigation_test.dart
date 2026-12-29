@@ -1,6 +1,7 @@
 import 'package:flatmates/ui/game/workspace_tab_icon.dart';
 import 'dart:ui' show Tristate;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/paper_crafting/area_tabs.dart';
 import 'package:flatmates/paper_crafting/workspace.dart';
@@ -41,6 +42,35 @@ void main() {
       craftAreaColor(migrated.spaces['desk-1']!.designator),
     );
   });
+
+  test(
+    'paper and book browsing persist outside gameplay undo with legacy fallbacks',
+    () {
+      final world = RoomBuilderController(paperGame: true);
+      addTearDown(world.dispose);
+      world.rememberShopPaper('sage');
+      world.rememberLibraryBook('lighting');
+      expect(world.canUndo, false);
+      world.place(world.preview(RoomItem.floor, Offset.zero));
+      world.history(false);
+      expect(world.lastShopPaper, 'sage');
+      expect(world.lastLibraryBook, 'lighting');
+      final restored = RoomBuilderController.fromJson(world.toJson());
+      addTearDown(restored.dispose);
+      expect(restored.lastShopPaper, 'sage');
+      expect(restored.lastLibraryBook, 'lighting');
+      final legacy = world.toJson()
+        ..remove('lastShopPaper')
+        ..remove('lastLibraryBook');
+      final older = RoomBuilderController.fromJson(legacy);
+      addTearDown(older.dispose);
+      expect(older.lastShopPaper, 'white');
+      expect(older.lastLibraryBook, 'bedroom');
+      older.restoreSavedWorld(restored);
+      expect(older.lastShopPaper, 'sage');
+      expect(older.lastLibraryBook, 'lighting');
+    },
+  );
 
   test('last workspace is saved UI state, outside gameplay undo', () {
     final world = RoomBuilderController(paperGame: true);
@@ -121,12 +151,15 @@ void main() {
         expect(craftPersonal.top, closeTo(worldPersonal.top, .01));
         expect(craftPersonal.bottom, closeTo(worldPersonal.bottom, .01));
         expect(find.byType(PaperCraftWorkspace), findsOneWidget);
-        final workspaceBounds = tester.getRect(
-          find.byType(PaperCraftWorkspace),
+        expect(find.byTooltip('Close crafting'), findsNothing);
+        expect(
+          find.byKey(const Key('room-side-tab-store')).hitTestable(),
+          findsNothing,
         );
-        final closeBounds = tester.getRect(find.byTooltip('Close crafting'));
-        expect(closeBounds.top, closeTo(workspaceBounds.top + 8, .01));
-        expect(closeBounds.right, closeTo(workspaceBounds.right - 8, .01));
+        expect(
+          find.byKey(const Key('room-side-tab-library')).hitTestable(),
+          findsNothing,
+        );
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('craft-area-tab-personal')),
@@ -169,10 +202,15 @@ void main() {
         await tester.tap(last);
         await tester.pumpAndSettle();
         final craftLast = tester.getRect(last);
-        await tester.tap(find.byTooltip('Close crafting'));
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(tester.getRect(last).top, closeTo(craftLast.top, .01));
         expect(tester.getRect(last).bottom, closeTo(craftLast.bottom, .01));
+        expect(
+          tester.getSemantics(last).flagsCollection.isSelected,
+          Tristate.isFalse,
+        );
+        expect(world.lastCraftArea, 'desk-19');
         await tester.ensureVisible(last);
         await tester.pumpAndSettle();
         final worldLast = tester.getRect(last);
@@ -206,7 +244,7 @@ void main() {
         await tester.ensureVisible(browsed);
         await tester.pumpAndSettle();
         final browsedTop = tester.getTopLeft(browsed).dy;
-        await tester.tap(find.byTooltip('Close crafting'));
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(tester.getTopLeft(browsed).dy, closeTo(browsedTop, .01));
         expect(tester.takeException(), isNull);

@@ -106,7 +106,7 @@ void main() {
           greaterThan(initialCount),
         );
         expect((state.focus as RoomSurface).key, surface.key);
-        zoom(4);
+        zoom(7);
         await tester.pumpAndSettle();
         expect(
           dots.layers.expand((l) => l.points),
@@ -116,9 +116,22 @@ void main() {
         await tester.tap(find.byKey(const Key('exit-isolation')));
         await tester.pumpAndSettle();
         expect(dots.layers, isEmpty);
-        zoom(2.8);
+        zoom(5);
         await tester.pumpAndSettle();
-        expect(dots.layers.expand((l) => l.points), isNotEmpty);
+        expect(
+          dots.layers.expand((l) => l.points),
+          isNotEmpty,
+          reason:
+              'Preview grids remain visible beyond the previous 3-unit range',
+        );
+        zoom(7);
+        await tester.pump();
+        expect(dots.layers, isNotEmpty);
+        expect(dots.animating, true);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(dots.layers.every((l) => l.opacity > 0 && l.opacity < 1), true);
+        await tester.pumpAndSettle();
+        expect(dots.layers, isEmpty);
         await tester.pumpWidget(const SizedBox());
         expect(tester.takeException(), isNull);
       },

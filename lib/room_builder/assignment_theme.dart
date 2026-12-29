@@ -57,6 +57,7 @@ class FriendAssignmentTheme {
   }
 
   static const wallOpacity = .5;
+  static const occupationOpacity = .25;
 }
 
 const friendAssignmentTheme = FriendAssignmentTheme();

@@ -218,7 +218,7 @@ void main() {
   );
 
   testWidgets(
-    'floor occupancy draws the assigned area perimeter and clips missing floor',
+    'floor occupancy fills at 25 percent without a stroke and clips missing floor',
     (tester) async {
       final f = fixture();
       final friend = f.world.friends['friend-1']!;
@@ -254,13 +254,15 @@ void main() {
             format: ui.ImageByteFormat.rawRgba,
           ))!;
           int alpha(int x, int y) => bytes.getUint8((y * 400 + x) * 4 + 3);
-          expect(alpha(200, 200), 0); // Ring, not a filled dot.
+          expect(alpha(200, 200), inInclusiveRange(63, 64));
           expect(
             alpha(140, 200),
             greaterThan(0),
           ); // .3 world units at this zoom.
-          expect(alpha(260, 200), cut ? 0 : greaterThan(0));
-          expect(alpha(220, 200), 0);
+          expect(alpha(260, 200), 0);
+          expect(alpha(220, 200), inInclusiveRange(63, 64));
+          expect(alpha(259, 200), cut ? 0 : inInclusiveRange(1, 64));
+          expect(alpha(262, 200), 0); // No stroke outside the radius.
           image.dispose();
           picture.dispose();
         }

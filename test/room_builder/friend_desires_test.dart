@@ -82,15 +82,13 @@ void main() {
       final world = RoomBuilderController(paperGame: true);
       addTearDown(world.dispose);
       expect(world.paper!.unlocked, isNot(contains('lamp')));
-      expect(world.buyBook('lighting'), isNull);
       expect(world.beginReading('lighting', 'lamp'), isNull);
       world.advanceReading(5);
-      expect(world.buyBook('rugs'), isNull);
       expect(world.beginReading('rugs', 'rug'), isNull);
       world.advanceReading(5);
       expect(world.paper!.unlocked, containsAll(['lamp', 'rug']));
-      expect(world.paper!.coins, 0);
-      expect(paperShopItems['book/lighting']!.limit, 1);
+      expect(world.paper!.coins, 20);
+      expect(paperShopItems.containsKey('book/lighting'), isFalse);
       expect(craftDefinitions['lamp']!.inputs, isNotEmpty);
       expect(craftDefinitions['rug']!.iconView, CraftIconView.top);
       expect(RoomItem.rug.isCarpet, true);

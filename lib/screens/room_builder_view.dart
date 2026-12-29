@@ -1,3 +1,4 @@
+import '../room_builder/map_transform_gesture.dart';
 import '../ui/game/workspace_tab_icon.dart';
 import '../room_builder/friend_desires.dart';
 import '../room_builder/thought_space.dart';
@@ -21,6 +22,8 @@ import '../paper_crafting/inventory.dart';
 import '../room_builder/statistics.dart';
 import '../room_builder/statistics_widgets.dart';
 import '../paper_crafting/shop.dart';
+import '../paper_crafting/library_area.dart';
+import '../paper_crafting/store_exchange.dart';
 import '../ui/game/side_workspace.dart';
 import '../paper_crafting/settings.dart';
 import '../room_builder/friend_simulation.dart';
@@ -93,7 +96,7 @@ import 'friend_pipeline_view.dart';
 
 enum _Mode { build, edit, properties, work, inventory, statistics }
 
-enum _RoomSidePage { store }
+enum _RoomSidePage { store, library }
 
 // Edit remains an internal interaction mode; scissors live in the Build catalog.
 const _toolbarModes = [
@@ -685,7 +688,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       )?.surface;
     }
     if ((mode != _Mode.properties && mode != _Mode.edit) ||
-        navigation.distance >= 3) {
+        navigation.distance >= RoomGridDots.previewDistance) {
       return null;
     }
     // Select replaced the old Edit toolbar. Preview the same actual face that
@@ -1028,6 +1031,89 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   Offset? _focusPointer;
   Offset? pointerStart;
   final Set<int> pointers = {};
+  final _mapTransform = MapTransformGesture();
+  final _touchPositions = <int, Offset>{};
+  bool _touchTransformPending = false;
+  bool _touchTransformScheduled = false;
+  bool _extraTouch = false;
+
+  void _touchDown(PointerDownEvent event) {
+    if (event.kind != PointerDeviceKind.touch) return;
+    if (_touchPositions.isEmpty) _extraTouch = false;
+    _touchTransformPending = false;
+    _touchPositions[event.pointer] = event.localPosition;
+    if (_touchPositions.length > 2) _extraTouch = true;
+    if (_touchPositions.length == 2 && !_extraTouch) {
+      _mapTransform.startTouches(
+        _touchPositions.values.first,
+        _touchPositions.values.last,
+      );
+    }
+  }
+
+  bool get _rawMapTransform =>
+      !globalFocus &&
+      !_extraTouch &&
+      _touchPositions.length == 2 &&
+      _mapTransform.hasTouchPair;
+
+  void _touchMove(PointerMoveEvent event) {
+    if (!_touchPositions.containsKey(event.pointer)) return;
+    _touchPositions[event.pointer] = event.localPosition;
+    if (!_rawMapTransform) return;
+    _touchTransformPending = true;
+    if (_touchTransformScheduled) return;
+    _touchTransformScheduled = true;
+    // Pointer events arrive separately. Judge both contacts together rather
+    // than locking a pinch from the first half of a finger/thumb movement.
+    WidgetsBinding.instance.scheduleFrameCallback((_) {
+      _touchTransformScheduled = false;
+      if (mounted) _flushTouchTransform();
+    });
+  }
+
+  void _flushTouchTransform() {
+    if (!_touchTransformPending) return;
+    _touchTransformPending = false;
+    if (!_rawMapTransform) return;
+    _applyMapTransform(
+      _mapTransform.updateTouches(
+        _touchPositions.values.first,
+        _touchPositions.values.last,
+      ),
+    );
+  }
+
+  void _applyMapTransform(({double zoom, int turn}) change) {
+    if (change.turn != 0) {
+      // Match the projected map: clockwise moves its right-hand side down.
+      if (change.turn > 0) {
+        navigation.rotateClockwise();
+      } else {
+        navigation.rotateCounterClockwise();
+      }
+    } else if (change.zoom != 1) {
+      if (_friendCardId == null && change.zoom < 1) _restoreAtZoomLimit();
+      navigation.zoomByScale(change.zoom);
+    }
+  }
+
+  void _mapScaleUpdate(ScaleUpdateDetails details) {
+    if (_rawMapTransform) return;
+    if (_touchPositions.isNotEmpty) {
+      // Three-finger input keeps the existing zoom behavior, without turning.
+      navigation.zoomByScale(details.scale / lastScale);
+    } else {
+      _applyMapTransform(
+        _mapTransform.update(
+          scale: details.scale,
+          rotation: details.rotation,
+          allowRotation: details.pointerCount == 2,
+        ),
+      );
+    }
+  }
+
   double lastScale = 1;
   bool multitouch = false;
   @override
@@ -1675,6 +1761,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       world.volumeGraph,
       renderCache.surfaceGeometry,
     );
+    renderCache.wallEdges.update(world.surfaces, renderCache.surfaceGeometry);
     visibility.retainOwners(world.entities.keys.toSet());
     for (final s in world.surfaces) {
       if (s.key == 'roof') continue;
@@ -1709,7 +1796,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           edgeCategory: s.key == 'floor'
               ? MeshEdgeCategory.floors
               : MeshEdgeCategory.walls,
-          edgeTopology: renderCache.floorEdges.topology[geometry],
+          edgeTopology:
+              renderCache.floorEdges.topology[geometry] ??
+              renderCache.wallEdges.topology[geometry],
           textureUp: s.frame.u,
           material: MaterialModel(
             color: volumeCreationColor(
@@ -1980,10 +2069,13 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   String? _paperArea;
   _RoomSidePage? _sidePage;
+  bool _libraryReading = false;
+  final _libraryAreaKey = GlobalKey<LibraryAreaState>();
+  static const _sidePageTabGap = 18.0;
   late final _sideEntrance = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 280),
-    reverseDuration: const Duration(milliseconds: 220),
+    duration: SideWorkspace.entranceDuration,
+    reverseDuration: SideWorkspace.exitDuration,
   );
 
   void _openSidePage(_RoomSidePage page) {
@@ -2008,6 +2100,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   Future<void> _closeSidePage() async {
+    if (_libraryReading) {
+      await _libraryAreaKey.currentState?.closeBook();
+      return;
+    }
     if (_sidePage == null || _sideEntrance.status == AnimationStatus.reverse) {
       return;
     }
@@ -2031,23 +2127,39 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       left: dismiss ? const Radius.circular(10) : Radius.zero,
       right: dismiss ? Radius.zero : const Radius.circular(10),
     );
-    return Semantics(
-      label: dismiss ? 'Close store' : 'Store',
+    final label = page == _RoomSidePage.store ? 'Store' : 'Library';
+    final accent = page == _RoomSidePage.store
+        ? const Color(0xff4b3b57)
+        : const Color(0xff3b5045);
+    final tab = Semantics(
+      label: dismiss ? 'Close ${label.toLowerCase()}' : label,
       button: true,
       child: Material(
-        color: dismiss ? Colors.white : const Color(0xff4b3b57),
-        borderRadius: radius,
+        color: accent,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: dismiss
+              ? const BorderSide(color: Colors.white54)
+              : BorderSide.none,
+        ),
         child: InkWell(
           key: ValueKey('room-side-tab-${page.name}${dismiss ? '-close' : ''}'),
           borderRadius: radius,
-          onTap: dismiss ? _closeSidePage : () => _openSidePage(page),
+          onTap: dismiss
+              ? _closeSidePage
+              : () async {
+                  if (_paperArea != null) await _closePaperSpace();
+                  if (mounted) _openSidePage(page);
+                },
           child: SizedBox(
             width: 48,
             height: 64,
             child: Center(
               child: WorkspaceTabIcon(
-                symbol: WorkspaceTabSymbol.shop,
-                color: dismiss ? const Color(0xff4b3b57) : Colors.white,
+                symbol: page == _RoomSidePage.store
+                    ? WorkspaceTabSymbol.shop
+                    : WorkspaceTabSymbol.library,
+                color: Colors.white,
                 size: 28,
               ),
             ),
@@ -2055,6 +2167,9 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         ),
       ),
     );
+    return page == _RoomSidePage.store
+        ? StoreDropTarget(world: world, child: tab)
+        : tab;
   }
 
   Widget _sidePageTabs() => Positioned(
@@ -2064,6 +2179,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     width: 48,
     child: Column(
       mainAxisSize: MainAxisSize.min,
+      spacing: _sidePageTabGap,
       children: [for (final page in _RoomSidePage.values) _sidePageTab(page)],
     ),
   );
@@ -2075,9 +2191,29 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       insets: _paperInsets,
       onDismiss: _closeSidePage,
       trailingTab: _sidePageTab(_sidePage!, dismiss: true),
-      tabTop: _workAreaTabInsets.top - _paperInsets.top,
+      showTrailingTab: !_libraryReading,
+      backgroundColor: _sidePage == _RoomSidePage.store
+          ? const Color(0xff30263e)
+          : const Color(0xff20362f),
+      tabTop:
+          _workAreaTabInsets.top -
+          _paperInsets.top +
+          _sidePage!.index * (64 + _sidePageTabGap),
       child: switch (_sidePage!) {
-        _RoomSidePage.store => PaperShop(world: world, onClose: _closeSidePage),
+        _RoomSidePage.store => PaperShop(
+          world: world,
+          onClose: _closeSidePage,
+          transparentBackground: true,
+        ),
+        _RoomSidePage.library => LibraryArea(
+          key: _libraryAreaKey,
+          onReaderChanged: (reading) {
+            if (mounted) setState(() => _libraryReading = reading);
+          },
+          transparentBackground: true,
+          world: world,
+          onClose: _closeSidePage,
+        ),
       },
     ),
   );
@@ -2105,14 +2241,23 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     );
     final top = math
         .max(_floatingBounds.top, inset.top + 80)
-        .clamp(0.0, math.max(0.0, viewport.height - bottom - 64));
+        .clamp(
+          0.0,
+          math.max(
+            0.0,
+            viewport.height -
+                bottom -
+                64 * _RoomSidePage.values.length -
+                _sidePageTabGap * (_RoomSidePage.values.length - 1),
+          ),
+        );
     return EdgeInsets.only(top: top.toDouble(), bottom: bottom);
   }
 
   late final AnimationController _paperEntrance = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 280),
-    reverseDuration: const Duration(milliseconds: 220),
+    duration: SideWorkspace.entranceDuration,
+    reverseDuration: SideWorkspace.exitDuration,
   );
 
   void _openPaperSpace([String? id]) {
@@ -2160,71 +2305,21 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   Widget _paperOverlay() => Positioned.fill(
-    child: AnimatedBuilder(
-      animation: Listenable.merge([_paperEntrance, world.uiTheme]),
-      builder: (context, child) {
-        final t = Curves.easeOutCubic.transform(_paperEntrance.value);
-        final inset = _paperInsets;
-        return Stack(
-          key: const Key('room-crafting-overlay'),
-          children: [
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _closePaperSpace,
-                child: BackdropFilter(
-                  filter: ui.ImageFilter.blur(sigmaX: 9 * t, sigmaY: 9 * t),
-                  child: ColoredBox(
-                    color: Colors.black.withValues(alpha: .18 * t),
-                  ),
-                ),
-              ),
-            ),
-            Positioned.fill(
-              child: Padding(
-                padding: inset,
-                child: FractionalTranslation(
-                  translation: Offset(1.08 * (1 - t), 0),
-                  child: AbsorbPointer(
-                    absorbing: _paperEntrance.isAnimating,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(22),
-                        boxShadow: const [
-                          BoxShadow(color: Colors.black54, blurRadius: 28),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(22),
-                        child: MediaQuery.removePadding(
-                          context: context,
-                          removeLeft: true,
-                          removeTop: true,
-                          removeRight: true,
-                          removeBottom: true,
-                          child: child!,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-      child: Material(
-        type: MaterialType.transparency,
-        child: PaperCraftWorkspace(
-          key: ValueKey('paper-workspace-$_paperArea'),
-          world: world,
-          initialArea: _paperArea!,
-          onClose: _closePaperSpace,
-          areaTabScrollState: _craftAreaTabScroll,
-          areaTabInsets: EdgeInsets.only(
-            top: _workAreaTabInsets.top - _paperInsets.top,
-            bottom: _workAreaTabInsets.bottom - _paperInsets.bottom,
-          ),
+    child: SideWorkspace(
+      key: const Key('room-crafting-overlay'),
+      animation: _paperEntrance,
+      insets: _paperInsets,
+      fromLeft: false,
+      onDismiss: _closePaperSpace,
+      child: PaperCraftWorkspace(
+        key: ValueKey('paper-workspace-$_paperArea'),
+        world: world,
+        initialArea: _paperArea!,
+        onClose: _closePaperSpace,
+        areaTabScrollState: _craftAreaTabScroll,
+        areaTabInsets: EdgeInsets.only(
+          top: _workAreaTabInsets.top - _paperInsets.top,
+          bottom: _workAreaTabInsets.bottom - _paperInsets.bottom,
         ),
       ),
     ),
@@ -2328,6 +2423,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       scrollState: _craftAreaTabScroll,
       spaces: world.paper?.spaces.values.toList() ?? [_personalCraftTab],
       selected: world.lastCraftArea,
+      showSelection: false,
       rightSide: true,
       colorFill: true,
       label: (s) => s.automated
@@ -3184,7 +3280,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _worldTap(Offset at) {
-    if (_friendCardId != null) return;
+    if (multitouch || _friendCardId != null) return;
     if (_assigningLocations) {
       _pickAssignmentTap(at);
       return;
@@ -3529,6 +3625,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   void _start(ScaleStartDetails d) {
     _resetSelectTap();
     lastScale = 1;
+    if (_touchPositions.isEmpty) _mapTransform.reset();
     panShake.reset(
       time: d.sourceTimeStamp,
       viewportWidth: viewport.width,
@@ -3544,7 +3641,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         ? _shakeHit()
         : null;
     exitedFocusGesture = false;
-    multitouch = d.pointerCount > 1;
+    multitouch = multitouch || d.pointerCount > 1;
     if (_moving != null && !_moveWithCamera && !multitouch) return;
     _drawingGesture = false;
     stroke.clear();
@@ -3565,8 +3662,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
 
   void _update(ScaleUpdateDetails d) {
     if (_friendCardId != null) {
-      // Pan cannot detach the selected friend; pinch only changes magnification.
-      if (d.pointerCount > 1) navigation.zoomByScale(d.scale / lastScale);
+      // Keep the selected friend centered while pinching or turning the map.
+      if (d.pointerCount > 1) _mapScaleUpdate(d);
       lastScale = d.scale;
       return;
     }
@@ -3582,9 +3679,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       multitouch = true;
       stroke.clear();
       _drawingGesture = false;
-      if (!globalFocus && d.scale < lastScale) _restoreAtZoomLimit();
-      navigation.zoomByScale(d.scale / lastScale);
-      if (globalFocus) navigation.pan(d.focalPointDelta);
+      if (globalFocus) {
+        navigation.zoomByScale(d.scale / lastScale);
+        navigation.pan(d.focalPointDelta);
+      } else {
+        _mapScaleUpdate(d);
+      }
     } else if (!multitouch) {
       if (_moving != null && !_moveWithCamera) return;
       if (globalFocus && !_drawingGesture) {
@@ -4222,10 +4322,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                 ? e.localPosition
                 : null;
             if (pointers.isEmpty) {
+              multitouch = false;
               _moveGesture = false;
               pointerStart = e.localPosition;
             }
             pointers.add(e.pointer);
+            _touchDown(e);
             if (pointers.length == 1 &&
                 mode == _Mode.edit &&
                 tool == RoomEditTool.move) {
@@ -4248,6 +4350,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             }
           },
           onPointerMove: (e) {
+            _touchMove(e);
             if (_trashing) _trashPointerEvent(e);
             if (_moving != null &&
                 !_moveWithCamera &&
@@ -4260,7 +4363,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             }
           },
           onPointerUp: (e) {
+            _flushTouchTransform();
             pointers.remove(e.pointer);
+            if (_rawMapTransform) navigation.endZoom();
+            _touchPositions.remove(e.pointer);
             if (e.kind != PointerDeviceKind.mouse && _focusPointer != null) {
               setState(() => _focusPointer = null);
             }
@@ -4269,7 +4375,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             }
           },
           onPointerCancel: (e) {
+            _touchTransformPending = false;
             pointers.remove(e.pointer);
+            if (_rawMapTransform) navigation.endZoom();
+            _touchPositions.remove(e.pointer);
             _focusPointer = null;
             _cancelMove(restoreSelection: true);
             setState(() => stroke.clear());
@@ -4287,9 +4396,12 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                 ? () => _doubleTapAt = null
                 : null,
             onDoubleTap: _friendCardId != null
-                ? _closeFriendCard
+                ? () {
+                    if (!multitouch) _closeFriendCard();
+                  }
                 : _canDoubleTapFocus
                 ? () {
+                    if (multitouch) return;
                     final at = _doubleTapAt;
                     _doubleTapAt = null;
                     _toggleFocus(at: at);
@@ -4461,6 +4573,20 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                   scene: scene,
                   showIcons: world.showAssignmentIcons.value,
                   badgeSize: world.assignmentIconSize.value,
+                  // The selected friend's slot colors own these fills. Avoid
+                  // stacking a second occupation fill over the same area.
+                  hiddenAreas: {
+                    if (_assignmentFriend != null || _cardFriend != null) ...{
+                      for (final patch in [
+                        ..._assignmentAppearance.patches,
+                        if (_assignmentAppearance.progress < 1)
+                          ..._assignmentAppearance.previousPatches,
+                      ])
+                        if (patch.zoneCenter != null) patch.key,
+                      if (assignmentCandidate != null)
+                        occupationZoneKey(assignmentCandidate),
+                    },
+                  },
                   links: FriendAssignmentLinks.build(
                     world,
                     _assignmentFriend ?? _cardFriend,
@@ -4571,20 +4697,6 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
           child: SingleChildScrollView(child: child),
         ),
       );
-
-  Widget _rotationControl({required bool clockwise}) => RoomUiPanel(
-    theme: world.uiTheme,
-    kind: RoomPanelKind.toolbar,
-    child: _button(
-      clockwise ? Icons.rotate_right : Icons.rotate_left,
-      clockwise ? 'Rotate right' : 'Rotate left',
-      globalFocus
-          ? null
-          : clockwise
-          ? navigation.rotateClockwise
-          : navigation.rotateCounterClockwise,
-    ),
-  );
 
   Widget _buildToolControls(
     double menuHeight,
@@ -4933,17 +5045,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                   final menuHeight = _menuHeight(
                                     constraints.maxHeight,
                                   );
-                                  final rotationWidth =
-                                      48 +
-                                      world
-                                              .uiTheme[RoomPanelKind.toolbar]
-                                              .padding *
-                                          2;
-                                  final toolbarWidth = math.max(
-                                    48.0,
-                                    constraints.maxWidth -
-                                        2 * (rotationWidth + 8),
-                                  );
+                                  final toolbarWidth = constraints.maxWidth;
                                   return Stack(
                                     children: [
                                       Align(
@@ -5006,18 +5108,6 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                           ),
                                         ),
                                       ),
-                                      Align(
-                                        alignment: Alignment.bottomLeft,
-                                        child: _rotationControl(
-                                          clockwise: false,
-                                        ),
-                                      ),
-                                      Align(
-                                        alignment: Alignment.bottomRight,
-                                        child: _rotationControl(
-                                          clockwise: true,
-                                        ),
-                                      ),
                                     ],
                                   );
                                 },
@@ -5032,11 +5122,11 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             if (!loading &&
                 _friendCardId == null &&
                 !_assigningLocations &&
-                loadError == null &&
-                _paperArea == null &&
-                _sidePage == null) ...[
-              _workAreaTabs(),
-              _sidePageTabs(),
+                loadError == null) ...[
+              // Opposite-side tabs remain in the world layer, beneath the
+              // panel and its blur/dismiss barrier, never above its controls.
+              if (_paperArea == null) _workAreaTabs(),
+              if (_sidePage == null) _sidePageTabs(),
             ],
             if (_paperArea != null) _paperOverlay(),
             if (_sidePage != null) _sidePageOverlay(),

@@ -8,6 +8,7 @@ import '../room_builder/ui_theme.dart';
 import '../room_builder/presentation.dart' show roomAccent, roomBackground;
 import 'catalog.dart';
 import 'craft_icon.dart';
+import 'paper_swatch.dart';
 
 class StockDrag {
   const StockDrag(this.source, {this.item, this.paper});
@@ -23,6 +24,7 @@ Future<void> transferStock(
   String? target,
 ) async {
   if (drag.source == target) return;
+  final step = drag.paper != null && target != null ? 10 : 1;
   int available() {
     final s = world.paper?.spaces[drag.source];
     if (s == null) return 0;
@@ -34,16 +36,20 @@ Future<void> transferStock(
   int capacity() => target == null || drag.paper != null
       ? available()
       : world.paper?.spaces[target]?.inventory.roomFor(drag.item!) ?? 0;
-  final max = math.min(available(), capacity());
+  final max = (math.min(available(), capacity()) ~/ step) * step;
   if (max < 1) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('No space available')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          step == 10 ? 'At least 10 sheets required' : 'No space available',
+        ),
+      ),
+    );
     return;
   }
-  var amount = 1;
-  final count = max == 1 && target != null
-      ? 1
+  var amount = step;
+  final count = max == step && target != null
+      ? step
       : await showDialog<int>(
           context: context,
           builder: (ctx) => StatefulBuilder(
@@ -58,7 +64,9 @@ Future<void> transferStock(
                 children: [
                   IconButton(
                     tooltip: 'Less',
-                    onPressed: amount > 1 ? () => update(() => amount--) : null,
+                    onPressed: amount > step
+                        ? () => update(() => amount -= step)
+                        : null,
                     icon: const Icon(Icons.remove),
                   ),
                   Text(
@@ -71,7 +79,7 @@ Future<void> transferStock(
                   IconButton(
                     tooltip: 'More',
                     onPressed: amount < max
-                        ? () => update(() => amount++)
+                        ? () => update(() => amount += step)
                         : null,
                     icon: const Icon(Icons.add),
                   ),
@@ -192,6 +200,12 @@ class CraftInventoryGrid extends StatelessWidget {
     this.selectedItem,
     this.showSelectedName = false,
     this.columns = 4,
+    this.visibleRows,
+    this.scrollController,
+    this.scrollPhysics,
+    this.showScrollIndicator = false,
+    this.deliveryId,
+    this.deliverySerial = 0,
   });
   final RoomBuilderController world;
   final String area;
@@ -203,6 +217,12 @@ class CraftInventoryGrid extends StatelessWidget {
   final CraftItem? selectedItem;
   final bool showSelectedName;
   final int columns;
+  final int? visibleRows;
+  final ScrollController? scrollController;
+  final ScrollPhysics? scrollPhysics;
+  final bool showScrollIndicator;
+  final String? deliveryId;
+  final int deliverySerial;
 
   static int occupiedSlots(CraftSpace space) => space.occupiedInventorySlots;
 
@@ -237,6 +257,20 @@ class CraftInventoryGrid extends StatelessWidget {
           ],
         ),
       );
+
+  Widget delivery(String id, Widget child) => Builder(
+    builder: (context) => TweenAnimationBuilder<double>(
+      key: ValueKey('$id/${deliveryId == id ? deliverySerial : 0}'),
+      tween: Tween(begin: deliveryId == id ? 1.3 : 1, end: 1),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 360),
+      curve: Curves.easeOutBack,
+      builder: (context, scale, child) =>
+          Transform.scale(scale: scale, child: child),
+      child: child,
+    ),
+  );
 
   Widget draggable(
     StockDrag drag,
@@ -301,18 +335,21 @@ class CraftInventoryGrid extends StatelessWidget {
       ])
         draggable(
           StockDrag(area, item: stack.item),
-          tile(
-            SizedBox(
-              width: 36,
-              height: 36,
-              child: CraftIcon(
-                kind: stack.item.kind,
-                colors: stack.item.colors,
+          delivery(
+            'craft/${stack.item.key}',
+            tile(
+              SizedBox(
+                width: 36,
+                height: 36,
+                child: CraftIcon(
+                  kind: stack.item.kind,
+                  colors: stack.item.colors,
+                ),
               ),
+              stack.count,
+              paperColors[stack.item.colors.first]!,
+              selected: selectedItem?.key == stack.item.key,
             ),
-            stack.count,
-            paperColors[stack.item.colors.first]!,
-            selected: selectedItem?.key == stack.item.key,
           ),
           label: stack.item.fullName,
           onTap: onWithdraw == null ? null : () => onWithdraw!(stack.item),
@@ -322,10 +359,17 @@ class CraftInventoryGrid extends StatelessWidget {
           key: ValueKey('paper-${paper.key}'),
           child: draggable(
             StockDrag(area, paper: paper.key),
-            tile(
-              Icon(Icons.note, color: paperColors[paper.key], size: 26),
-              paper.value,
-              paperColors[paper.key]!,
+            delivery(
+              'paper/${paper.key}',
+              tile(
+                SizedBox(
+                  width: 30,
+                  height: 30,
+                  child: PaperSwatch(paper: paper.key),
+                ),
+                paper.value,
+                paperColors[paper.key]!,
+              ),
             ),
             onTap: onPaperWithdraw == null
                 ? null
@@ -344,7 +388,10 @@ class CraftInventoryGrid extends StatelessWidget {
             columns,
             math.max(1, ((constraints.maxWidth - 10) / _stockTileSize).floor()),
           );
-          final rows = math.max(1, (tiles.length / count).ceil());
+          final rows = math.max(
+            visibleRows ?? 1,
+            (tiles.length / count).ceil(),
+          );
           return Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
@@ -378,27 +425,35 @@ class CraftInventoryGrid extends StatelessWidget {
                   ),
                 SizedBox(
                   key: const ValueKey('inventory-stock-body'),
-                  height: math.min(4, rows) * _stockTileSize,
-                  child: SingleChildScrollView(
-                    key: const ValueKey('inventory-stock-scroll'),
-                    child: Center(
-                      child: SizedBox(
-                        width: count * _stockTileSize,
-                        child: Wrap(
-                          children: [
-                            ...tiles,
-                            for (var i = tiles.length; i < rows * count; i++)
-                              Container(
-                                width: _stockTileSize - 2,
-                                height: _stockTileSize - 2,
-                                margin: const EdgeInsets.all(1),
-                                decoration: BoxDecoration(
-                                  color: roomBackground,
-                                  border: Border.all(color: Colors.white10),
-                                  borderRadius: BorderRadius.circular(5),
+                  height: (visibleRows ?? math.min(4, rows)) * _stockTileSize,
+                  child: Scrollbar(
+                    controller: scrollController,
+                    thumbVisibility: showScrollIndicator,
+                    thickness: 2,
+                    radius: const Radius.circular(1),
+                    child: SingleChildScrollView(
+                      controller: scrollController,
+                      physics: scrollPhysics,
+                      key: const ValueKey('inventory-stock-scroll'),
+                      child: Center(
+                        child: SizedBox(
+                          width: count * _stockTileSize,
+                          child: Wrap(
+                            children: [
+                              ...tiles,
+                              for (var i = tiles.length; i < rows * count; i++)
+                                Container(
+                                  width: _stockTileSize - 2,
+                                  height: _stockTileSize - 2,
+                                  margin: const EdgeInsets.all(1),
+                                  decoration: BoxDecoration(
+                                    color: roomBackground,
+                                    border: Border.all(color: Colors.white10),
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),

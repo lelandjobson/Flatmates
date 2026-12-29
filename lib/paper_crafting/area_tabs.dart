@@ -41,14 +41,17 @@ class CraftAreaTabs extends StatefulWidget {
     this.rightSide = false,
     this.colorFill = false,
     this.scrollState,
+    this.onDismiss,
+    this.showSelection = true,
   });
 
   final List<CraftSpace> spaces;
   final String selected;
-  final bool rightSide, colorFill;
+  final bool rightSide, colorFill, showSelection;
   final CraftAreaTabScrollState? scrollState;
   final String Function(CraftSpace) label;
   final ValueChanged<String> onSelected;
+  final VoidCallback? onDismiss;
 
   @override
   State<CraftAreaTabs> createState() => _CraftAreaTabsState();
@@ -128,7 +131,16 @@ class _CraftAreaTabsState extends State<CraftAreaTabs> {
                 Builder(
                   key: keys.putIfAbsent(space.id, GlobalKey.new),
                   builder: (context) {
-                    final active = space.id == widget.selected;
+                    final active =
+                        widget.showSelection && space.id == widget.selected;
+                    void activate() {
+                      if (active && widget.onDismiss != null) {
+                        widget.onDismiss!();
+                      } else {
+                        widget.onSelected(space.id);
+                      }
+                    }
+
                     final accent = craftAreaColor(space.designator);
                     final label = widget.label(space);
                     return Padding(
@@ -138,8 +150,12 @@ class _CraftAreaTabsState extends State<CraftAreaTabs> {
                       child: Semantics(
                         selected: active,
                         button: true,
-                        onTap: () => widget.onSelected(space.id),
-                        label: space.automated ? label : 'Personal crafting',
+                        onTap: activate,
+                        label: active && widget.onDismiss != null
+                            ? 'Close crafting'
+                            : space.automated
+                            ? label
+                            : 'Personal crafting',
                         excludeSemantics: true,
                         child: Tooltip(
                           message: label,
@@ -156,6 +172,9 @@ class _CraftAreaTabsState extends State<CraftAreaTabs> {
                                   ? accent
                                   : const Color(0xff23232e),
                               borderRadius: radius,
+                            ),
+                            foregroundDecoration: BoxDecoration(
+                              borderRadius: radius,
                               border: !space.automated && active
                                   ? Border.all(color: Colors.white54)
                                   : null,
@@ -165,7 +184,7 @@ class _CraftAreaTabsState extends State<CraftAreaTabs> {
                               child: InkWell(
                                 key: ValueKey('craft-area-tab-${space.id}'),
                                 borderRadius: radius,
-                                onTap: () => widget.onSelected(space.id),
+                                onTap: activate,
                                 child: Row(
                                   textDirection: widget.rightSide
                                       ? TextDirection.rtl

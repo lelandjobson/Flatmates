@@ -2,31 +2,53 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../room_builder/controller.dart';
-import 'paper_swatch.dart';
+import 'paper_pack.dart';
 import 'paper_flow_layout.dart';
 import 'catalog.dart';
 import 'shop_catalog.dart';
 
-/// Cyclic collections, each remembering its own paper selection.
 class PaperCoverFlow extends StatefulWidget {
-  const PaperCoverFlow({super.key, required this.world});
+  const PaperCoverFlow({super.key, required this.world, this.onPurchased});
   final RoomBuilderController world;
+  final ValueChanged<String>? onPurchased;
   @override
   State<PaperCoverFlow> createState() => _PaperCoverFlowState();
 }
 
 class _PaperCoverFlowState extends State<PaperCoverFlow> {
-  final _collections = PageController(initialPage: 3000);
+  late final PageController _collections;
   final _papers = <String, int>{};
-  int _collection = 0;
+  final _navigation = ValueNotifier<int>(0);
+  late int _page;
+  @override
+  void initState() {
+    super.initState();
+    final paper = widget.world.lastShopPaper;
+    final index = paperCollections.indexWhere((c) => c.papers.contains(paper));
+    final collection = paperCollections[index < 0 ? 0 : index];
+    _page = 3000 - 3000 % paperCollections.length + (index < 0 ? 0 : index);
+    _papers[collection.id] = collection.papers
+        .indexOf(paper)
+        .clamp(0, collection.papers.length - 1);
+    _collections = PageController(initialPage: _page);
+  }
+
+  void _rememberPaper() {
+    final collection = paperCollections[_page % paperCollections.length];
+    widget.world.rememberShopPaper(
+      collection.papers[_papers[collection.id] ?? 0],
+    );
+  }
+
   @override
   void dispose() {
     _collections.dispose();
+    _navigation.dispose();
     super.dispose();
   }
 
-  void _step(int delta) {
-    final page = (_collections.page ?? 3000).round() + delta;
+  void _goTo(int page) {
+    _navigation.value++;
     if (MediaQuery.disableAnimationsOf(context)) {
       _collections.jumpToPage(page);
     } else {
@@ -46,55 +68,132 @@ class _PaperCoverFlowState extends State<PaperCoverFlow> {
     child: Column(
       children: [
         Expanded(
-          child: Stack(
-            children: [
-              PageView.builder(
-                key: const Key('paper-collections'),
-                controller: _collections,
-                onPageChanged: (page) => setState(
-                  () => _collection = page % paperCollections.length,
-                ),
-                itemBuilder: (context, page) {
-                  final collection =
-                      paperCollections[page % paperCollections.length];
-                  return _PaperStack(
-                    key: ValueKey(page),
-                    world: widget.world,
-                    collection: collection,
-                    initial: _papers[collection.id] ?? 0,
-                    onSelected: (index) => _papers[collection.id] = index,
-                  );
-                },
-              ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: IconButton(
-                  key: const Key('paper-collection-previous'),
-                  tooltip: 'Previous collection',
-                  color: Colors.white70,
-                  onPressed: () => _step(-1),
-                  icon: const Icon(Icons.chevron_left),
-                ),
-              ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: IconButton(
-                  key: const Key('paper-collection-next'),
-                  tooltip: 'Next collection',
-                  color: Colors.white70,
-                  onPressed: () => _step(1),
-                  icon: const Icon(Icons.chevron_right),
-                ),
-              ),
-            ],
+          child: NotificationListener<ScrollStartNotification>(
+            onNotification: (notification) {
+              if (notification.dragDetails != null) _navigation.value++;
+              return false;
+            },
+            child: PageView.builder(
+              key: const Key('paper-collections'),
+              controller: _collections,
+              onPageChanged: (page) {
+                setState(() => _page = page);
+                _rememberPaper();
+              },
+              itemBuilder: (context, page) {
+                final collection =
+                    paperCollections[page % paperCollections.length];
+                return _PaperStack(
+                  key: ValueKey(page),
+                  world: widget.world,
+                  onPurchased: widget.onPurchased,
+                  collection: collection,
+                  active: page == _page,
+                  navigation: _navigation,
+                  initial: _papers[collection.id] ?? 0,
+                  onSelected: (index) {
+                    _papers[collection.id] = index;
+                    if (page == _page) _rememberPaper();
+                  },
+                );
+              },
+            ),
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-          child: Text(
-            paperCollections[_collection].label,
-            key: const Key('paper-collection-name'),
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 24),
+          child: SizedBox(
+            height: 52,
+            child: LayoutBuilder(
+              builder: (context, bounds) => AnimatedBuilder(
+                animation: _collections,
+                builder: (context, _) {
+                  final position =
+                      _collections.hasClients &&
+                          _collections.position.hasContentDimensions
+                      ? _collections.page!
+                      : _page.toDouble();
+                  final width = bounds.maxWidth / 3;
+                  return ClipRect(
+                    child: Stack(
+                      children: [
+                        for (
+                          var index = position.floor() - 2;
+                          index <= position.ceil() + 2;
+                          index++
+                        )
+                          Positioned(
+                            key: ValueKey('collection-label-$index'),
+                            left:
+                                bounds.maxWidth / 2 +
+                                (index - position) * width -
+                                width / 2,
+                            width: width,
+                            top: 0,
+                            bottom: 0,
+                            child: GestureDetector(
+                              key: index == _page - 1
+                                  ? const Key('paper-collection-previous')
+                                  : index == _page + 1
+                                  ? const Key('paper-collection-next')
+                                  : null,
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => _goTo(index),
+                              child: Center(
+                                child: Opacity(
+                                  opacity:
+                                      .7 +
+                                      .3 *
+                                          (1 -
+                                              (index - position).abs().clamp(
+                                                0.0,
+                                                1.0,
+                                              )),
+                                  child: Transform.scale(
+                                    key: ValueKey(
+                                      'collection-name-scale-$index',
+                                    ),
+                                    scale:
+                                        .76 +
+                                        .24 *
+                                            (1 -
+                                                (index - position).abs().clamp(
+                                                  0.0,
+                                                  1.0,
+                                                )),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                      ),
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          paperCollections[index %
+                                                  paperCollections.length]
+                                              .label,
+                                          key: index == _page
+                                              ? const Key(
+                                                  'paper-collection-name',
+                                                )
+                                              : null,
+                                          style: const TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ],
@@ -106,24 +205,33 @@ class _PaperStack extends StatefulWidget {
   const _PaperStack({
     super.key,
     required this.world,
+    this.onPurchased,
     required this.collection,
     required this.initial,
     required this.onSelected,
+    required this.active,
+    required this.navigation,
   });
   final RoomBuilderController world;
+  final ValueChanged<String>? onPurchased;
   final PaperCollection collection;
   final int initial;
   final ValueChanged<int> onSelected;
+  final bool active;
+  final ValueNotifier<int> navigation;
   @override
   State<_PaperStack> createState() => _PaperStackState();
 }
 
 class _PaperStackState extends State<_PaperStack>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _animation;
+  late final AnimationController _purchase;
   late double _focus, _from, _to;
   String? _error;
-  bool _purchased = false;
+  int? _buyingIndex;
+  int _purchaseToken = 0;
+  bool _dragging = false;
   int get _count => widget.collection.papers.length;
   int get _selected => _focus.round() % _count;
   String get _paper => widget.collection.papers[_selected];
@@ -131,6 +239,11 @@ class _PaperStackState extends State<_PaperStack>
   void initState() {
     super.initState();
     _focus = _from = _to = widget.initial.toDouble();
+    widget.navigation.addListener(_cancelPurchase);
+    _purchase = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 540),
+    );
     _animation =
         AnimationController(
             vsync: this,
@@ -151,24 +264,44 @@ class _PaperStackState extends State<_PaperStack>
   }
 
   @override
+  void didUpdateWidget(covariant _PaperStack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active && !widget.active) _cancelPurchase();
+  }
+
+  @override
   void dispose() {
+    _purchaseToken++;
+    widget.navigation.removeListener(_cancelPurchase);
     _animation.dispose();
+    _purchase.dispose();
     super.dispose();
+  }
+
+  void _cancelPurchase() {
+    if (_buyingIndex == null) return;
+    _purchaseToken++;
+    _buyingIndex = null;
+    _purchase.stop();
+    _purchase.value = 0;
   }
 
   void _setFocus(double value) {
     final previous = _selected;
     setState(() {
       _focus = value;
-      if (previous != _selected) {
-        _error = null;
-        _purchased = false;
-      }
+      if (previous != _selected) _error = null;
     });
     widget.onSelected(_selected);
   }
 
   void _settle(double target) {
+    _cancelPurchase();
+    if ((_focus - target).abs() < .000001) {
+      _animation.stop();
+      _setFocus(target);
+      return;
+    }
     _from = _focus;
     _to = target;
     if (MediaQuery.disableAnimationsOf(context)) {
@@ -179,206 +312,267 @@ class _PaperStackState extends State<_PaperStack>
     }
   }
 
-  void _buy() {
-    final issue = widget.world.buyShopItem('paper/$_paper');
+  Future<void> _buy() async {
+    if (_buyingIndex != null ||
+        !widget.active ||
+        _animation.isAnimating ||
+        (_focus - _focus.round()).abs() > .01) {
+      return;
+    }
+    final id = 'paper/$_paper';
+    final issue = widget.world.paperShopIssue(id);
+    if (issue != null) {
+      setState(() => _error = issue);
+      return;
+    }
+    final token = ++_purchaseToken;
+    final reduced = MediaQuery.disableAnimationsOf(context);
     setState(() {
-      _error = issue;
-      _purchased = issue == null;
+      _buyingIndex = _focus.round();
+      _error = null;
     });
-    if (issue == null) HapticFeedback.lightImpact();
+    try {
+      if (!reduced) {
+        await _purchase
+            .animateTo(2 / 3, duration: const Duration(milliseconds: 360))
+            .orCancel;
+      }
+      if (!mounted || token != _purchaseToken) return;
+      // Commit only after departure, rechecking current funds and capacity.
+      final result = widget.world.buyShopItem(id);
+      if (result != null) {
+        setState(() => _error = result);
+        if (!reduced) {
+          await _purchase
+              .animateBack(0, duration: const Duration(milliseconds: 220))
+              .orCancel;
+        }
+      } else {
+        HapticFeedback.mediumImpact();
+        widget.onPurchased?.call(id);
+        if (!reduced) {
+          await _purchase
+              .animateTo(1, duration: const Duration(milliseconds: 180))
+              .orCancel;
+        }
+      }
+    } on TickerCanceled {
+      /* Leaving the collection cancels an undelivered pack. */
+    } finally {
+      if (mounted && token == _purchaseToken) {
+        setState(() => _buyingIndex = null);
+        _purchase.value = 0;
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: Listenable.merge([
       widget.world,
+      widget.world.uiTheme,
       widget.world.paperFlowAngle,
       widget.world.paperFlowRange,
+      _purchase,
     ]),
-    builder: (context, _) {
-      final product = paperShopItems['paper/$_paper']!;
-      final issue = widget.world.paperShopIssue(product.id);
-      return Column(
-        children: [
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final layout = PaperFlowLayout(
-                  box.biggest,
-                  neighborAngle: widget.world.paperFlowAngle.value,
-                  range: widget.world.paperFlowRange.value,
-                );
-                final side = layout.side;
-                final center = box.biggest.center(Offset.zero);
-                final layers = layout.layers(_focus);
-                return Listener(
-                  onPointerSignal: (event) {
-                    if (event is PointerScrollEvent &&
-                        event.scrollDelta.dy != 0) {
-                      GestureBinding.instance.pointerSignalResolver.register(
-                        event,
-                        (_) {
-                          _settle(
-                            (_focus + event.scrollDelta.dy.sign)
-                                .roundToDouble(),
-                          );
-                        },
-                      );
-                    }
-                  },
-                  child: GestureDetector(
-                    key: ValueKey('paper-stack-${widget.collection.id}'),
-                    behavior: HitTestBehavior.opaque,
-                    onVerticalDragStart: (_) {
-                      _animation.stop();
-                    },
-                    onVerticalDragUpdate: (details) => _setFocus(
-                      _focus - details.delta.dy / layout.separation,
-                    ),
-                    onVerticalDragEnd: (details) => _settle(
-                      (_focus - (details.primaryVelocity! / 1400).clamp(-2, 2))
-                          .roundToDouble(),
-                    ),
-                    onVerticalDragCancel: () => _settle(_focus.roundToDouble()),
-                    child: ClipRect(
-                      child: Stack(
-                        children: [
-                          for (final layer in layers)
-                            Positioned(
-                              key: ValueKey('paper-layer-${layer.index}'),
-                              left: center.dx - side / 2,
-                              top: center.dy + layer.pose.offset - side / 2,
-                              width: side,
-                              height: side,
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  Positioned.fill(
-                                    child: IgnorePointer(
-                                      child: CustomPaint(
-                                        painter: _PaperEdges(
-                                          layer.pose,
-                                          paperColors[widget
-                                              .collection
-                                              .papers[layer.index % _count]]!,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  Positioned.fill(
-                                    child: Transform(
-                                      key: ValueKey(
-                                        'paper-tilt-${layer.index}',
-                                      ),
-                                      alignment: Alignment.center,
-                                      transform: layer.pose.transform,
-                                      child: Semantics(
-                                        label:
-                                            paperShopItems['paper/${widget.collection.papers[layer.index % _count]}']!
-                                                .label,
-                                        selected: layer.index == _focus.round(),
-                                        button: true,
-                                        child: GestureDetector(
-                                          onTap: () =>
-                                              _settle(layer.index.toDouble()),
-                                          child: DecoratedBox(
-                                            position:
-                                                DecorationPosition.foreground,
-                                            decoration: BoxDecoration(
-                                              border: Border.all(
-                                                color:
-                                                    layer.index ==
-                                                        _focus.round()
-                                                    ? Colors.white
-                                                    : Colors.white38,
-                                                width:
-                                                    layer.index ==
-                                                        _focus.round()
-                                                    ? 1.5
-                                                    : .75,
-                                              ),
-                                            ),
-                                            child: RepaintBoundary(
-                                              child: PaperSwatch(
-                                                key: ValueKey(
-                                                  'paper-swatch-${layer.index}',
-                                                ),
-                                                paper:
-                                                    widget
-                                                        .collection
-                                                        .papers[layer.index %
-                                                        _count],
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          if (_error ?? issue case final message?)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                message,
-                key: const Key('paper-purchase-issue'),
-                style: const TextStyle(color: Color(0xffffaaa5)),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-            child: Row(
+    builder: (context, _) => LayoutBuilder(
+      builder: (context, box) {
+        final layout = PaperFlowLayout(
+          box.biggest,
+          neighborAngle: widget.world.paperFlowAngle.value,
+          range: widget.world.paperFlowRange.value,
+        );
+        final side = layout.side, center = box.biggest.center(Offset.zero);
+        final issue = widget.world.paperShopIssue('paper/$_paper');
+        Widget sheet(
+          int index,
+          PaperFlowPose pose, {
+          bool replacement = false,
+        }) {
+          final paper = widget.collection.papers[index % _count];
+          final centered = index == _focus.round();
+          final details = (1 - pose.distance.abs() / .8).clamp(0.0, 1.0);
+          final canBuy =
+              centered &&
+              widget.active &&
+              issue == null &&
+              _buyingIndex == null;
+          return Opacity(
+            opacity:
+                (1 -
+                        pose.distance.abs() *
+                            widget.world.uiTheme.coverFlowOpacityStep)
+                    .clamp(0.0, 1.0),
+            child: Stack(
+              clipBehavior: Clip.none,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        product.label,
-                        key: const Key('paper-selected-name'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        '${product.packSize} sheets',
-                        style: const TextStyle(color: Colors.white60),
-                      ),
-                    ],
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _PaperEdges(pose, paperColors[paper]!),
+                    ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  key: const Key('paper-buy-pack'),
-                  onPressed: issue == null ? _buy : null,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(_purchased ? Icons.check : Icons.toll, size: 18),
-                      const SizedBox(width: 6),
-                      Text('${product.price}'),
-                    ],
+                Positioned.fill(
+                  child: Transform(
+                    key: replacement ? null : ValueKey('paper-tilt-$index'),
+                    alignment: Alignment.center,
+                    transform: pose.transform,
+                    child: Semantics(
+                      label:
+                          '${paperShopItems['paper/$paper']!.label}, 10 sheets, ${paperShopItems['paper/$paper']!.price} coins',
+                      selected: centered,
+                      button: true,
+                      enabled: !centered || canBuy,
+                      onTap: centered
+                          ? (canBuy ? _buy : null)
+                          : () => _settle(index.toDouble()),
+                      child: GestureDetector(
+                        key: !replacement && centered
+                            ? const Key('paper-buy-pack')
+                            : null,
+                        excludeFromSemantics: true,
+                        onTap: centered
+                            ? (canBuy ? _buy : null)
+                            : _buyingIndex == null
+                            ? () => _settle(index.toDouble())
+                            : null,
+                        child: RepaintBoundary(
+                          child: PaperPack(
+                            paper: paper,
+                            details: details,
+                            affordable:
+                                widget.world.paper!.coins >=
+                                paperShopItems['paper/$paper']!.price,
+                            swatchKey: replacement
+                                ? null
+                                : ValueKey('paper-swatch-$index'),
+                            nameKey: !replacement && centered
+                                ? const Key('paper-selected-name')
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ],
             ),
+          );
+        }
+
+        return Listener(
+          onPointerSignal: (event) {
+            if (event is PointerScrollEvent && event.scrollDelta.dy != 0) {
+              GestureBinding.instance.pointerSignalResolver.register(
+                event,
+                (_) => _settle(
+                  (_focus + event.scrollDelta.dy.sign).roundToDouble(),
+                ),
+              );
+            }
+          },
+          child: GestureDetector(
+            key: ValueKey('paper-stack-${widget.collection.id}'),
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragStart: (_) {
+              _dragging = true;
+              _animation.stop();
+              _cancelPurchase();
+            },
+            onVerticalDragUpdate: (details) =>
+                _setFocus(_focus - details.delta.dy / layout.separation),
+            onVerticalDragEnd: (details) {
+              _dragging = false;
+              _settle(
+                (_focus - (details.primaryVelocity! / 1400).clamp(-2, 2))
+                    .roundToDouble(),
+              );
+            },
+            onVerticalDragCancel: () {
+              // A tap winning the gesture arena does not cancel a started purchase.
+              if (!_dragging) return;
+              _dragging = false;
+              _settle(_focus.roundToDouble());
+            },
+            child: ClipRect(
+              child: Stack(
+                children: [
+                  for (final layer in layout.layers(_focus))
+                    Positioned(
+                      key: ValueKey('paper-layer-${layer.index}'),
+                      left: center.dx - side / 2,
+                      top: center.dy + layer.pose.offset - side / 2,
+                      width: side,
+                      height: side,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          if (_buyingIndex == layer.index)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: Transform.scale(
+                                  key: const Key('paper-replacement'),
+                                  scale:
+                                      .9 +
+                                      .1 *
+                                          Curves.easeOutCubic.transform(
+                                            ((_purchase.value - 2 / 3) * 3)
+                                                .clamp(0.0, 1.0),
+                                          ),
+                                  child: sheet(
+                                    layer.index,
+                                    layer.pose,
+                                    replacement: true,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          Positioned.fill(
+                            child: Transform.translate(
+                              key: _buyingIndex == layer.index
+                                  ? const Key('paper-departure')
+                                  : null,
+                              offset: Offset(
+                                _buyingIndex == layer.index
+                                    ? -(box.maxWidth / 2 + side) *
+                                          Curves.easeInCubic.transform(
+                                            (_purchase.value * 1.5).clamp(
+                                              0.0,
+                                              1.0,
+                                            ),
+                                          )
+                                    : 0,
+                                0,
+                              ),
+                              child: sheet(layer.index, layer.pose),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if ((_error ?? issue) != 'Not enough coins')
+                    if (_error ?? issue case final message?)
+                      Positioned(
+                        left: 12,
+                        right: 12,
+                        bottom: 6,
+                        child: IgnorePointer(
+                          child: Text(
+                            message,
+                            key: const Key('paper-purchase-issue'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Color(0xffffaaa5)),
+                          ),
+                        ),
+                      ),
+                ],
+              ),
+            ),
           ),
-        ],
-      );
-    },
+        );
+      },
+    ),
   );
 }
 

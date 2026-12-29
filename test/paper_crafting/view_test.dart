@@ -58,11 +58,9 @@ void main() {
       await screenshot(tester, 'paper-statistics-${size.width.toInt()}');
       await tester.tap(find.byKey(const Key('room-side-tab-store')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shop-category-blueprints')));
-      await tester.pumpAndSettle();
-      expect(find.text('Twin bed'), findsOneWidget);
+      expect(find.byKey(const Key('paper-buy-pack')), findsOneWidget);
       await screenshot(tester, 'paper-shop-${size.width.toInt()}');
-      await tester.tap(find.byKey(const Key('shop-close')));
+      await tester.tap(find.byKey(const Key('room-side-tab-store-close')));
       await tester.pumpAndSettle();
       await tester.ensureVisible(
         find.byKey(const ValueKey('craft-area-tab-personal')),

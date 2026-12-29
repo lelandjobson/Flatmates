@@ -131,6 +131,16 @@ class RoomUiTheme extends ChangeNotifier {
     notifyListeners();
   }
 
+  double _coverFlowOpacityStep = .05;
+  double get coverFlowOpacityStep => _coverFlowOpacityStep;
+  set coverFlowOpacityStep(double value) {
+    if (!value.isFinite) return;
+    final next = value.clamp(0.0, 1.0);
+    if (next == _coverFlowOpacityStep) return;
+    _coverFlowOpacityStep = next;
+    notifyListeners();
+  }
+
   double _craftingInset = .035;
   double get craftingInset => _craftingInset;
   set craftingInset(double value) {
@@ -149,6 +159,7 @@ class RoomUiTheme extends ChangeNotifier {
   Map<String, dynamic> toJson() => {
     'highlightColor': highlightColor.toARGB32(),
     'craftingInset': craftingInset,
+    'coverFlowOpacityStep': coverFlowOpacityStep,
     'showCraftNames': showCraftNames,
     'showXpLowerLimit': showXpLowerLimit,
     for (final kind in RoomPanelKind.values) kind.name: this[kind].toJson(),
@@ -163,6 +174,10 @@ class RoomUiTheme extends ChangeNotifier {
     _showXpLowerLimit = data is Map && data['showXpLowerLimit'] is bool
         ? data['showXpLowerLimit'] as bool
         : false;
+    final fade = data is Map ? data['coverFlowOpacityStep'] : null;
+    _coverFlowOpacityStep = fade is num && fade.isFinite
+        ? fade.toDouble().clamp(0.0, 1.0)
+        : .05;
     final inset = data is Map ? data['craftingInset'] : null;
     _craftingInset = inset is num && inset.isFinite
         ? inset.toDouble().clamp(.01, .1)
@@ -423,6 +438,18 @@ class _RoomUiThemeControlsState extends State<RoomUiThemeControls> {
             tooltip: 'Reset panel style',
             onPressed: () => widget.theme.reset(selected),
             icon: const Icon(Icons.restore),
+          ),
+          ListTile(
+            title: const Text('Cover flow fade'),
+            trailing: Text(
+              '${(widget.theme.coverFlowOpacityStep * 100).round()}%',
+            ),
+          ),
+          Slider(
+            key: const Key('ui-theme-cover-flow-fade'),
+            value: widget.theme.coverFlowOpacityStep,
+            divisions: 20,
+            onChanged: (v) => widget.theme.coverFlowOpacityStep = v,
           ),
           ListTile(
             title: const Text('Crafting inset'),

@@ -26,12 +26,10 @@ void main() {
         await tester.pumpAndSettle();
         final button = tester.getRect(find.byType(DevToolsButton));
         final label = tester.getRect(find.text('devtools'));
-        final rotation = tester.getRect(find.byTooltip('Rotate left'));
         final viewport = tester.getRect(find.byKey(const Key('room-world')));
         expect(button.topLeft, const Offset(8, 8));
         expect(button.width, greaterThanOrEqualTo(80));
         expect(button.height, greaterThanOrEqualTo(48));
-        expect(button.bottom, lessThanOrEqualTo(rotation.top));
         expect(viewport, Offset.zero & size);
         expect(viewport.contains(button.bottomRight), isTrue);
         final before = world.encode();

@@ -6,14 +6,18 @@ their own behavior and state.
 
 ## Crafting
 
-The room view’s scrollable work-area tabs on the right open an inset, rounded workspace over the room, with a
-blurred 3D view visible around its edges. It does not push a navigation route.
+The room view’s scrollable work-area tabs on the right open inset panels with
+rounded corners on all sides and the blurred 3D world visible around every edge.
+They do not push a navigation route. Store and Library use the same panel
+container, entering from the left; crafting enters from the right.
 Devtools → UI theme → Crafting inset sets the margin as a percentage of the
 shorter screen edge (3.5% by default), saved with the world's UI preferences.
-The top-right X, Escape, or Back dismisses it and returns to the room with its
-camera preserved. Reduced
-motion opens/closes immediately. The canvas uses its workspace's dark pastel
-theme, with the room UI's configurable floating panels and centered controls.
+Opening takes 560 ms and closing 440 ms, with blur and sliding synchronized.
+The active tab, exposed background, Escape, or Back dismisses the panel with its
+world camera preserved. There is no X. Reduced motion opens/closes immediately.
+Panels keep their diagonal gradients and centered, full-width content beneath
+floating tabs. Store is dark purple, Library dark green, and crafting retains
+its workspace's dark pastel theme and configurable floating controls.
 There is no bottom crafting button. Each right-side tab opens that specific
 workspace; tabs use the workspace palette and display only its short designator.
 The last viewed workspace is saved per world outside gameplay undo history.
@@ -176,35 +180,35 @@ determine demolition refunds. Nonempty work-area hosts cannot be removed.
 
 The shop sells 10-sheet packs: white paper for one coin, solid colored paper for
 two, and patterned paper for three. Blueprint knowledge comes from reading
-purchased Library books, independently of paper stock.
-The Store icon lives on the world's left-side tab rail. It slides an inset page
-in from the left over the blurred, unchanged 3D viewport; its top-left X, Escape,
-Back, the exposed background, or its active right-edge Store tab dismiss it.
-The active tab keeps the same vertical anchor and has a reserved rail, clear of
-store items and controls. The paper browser's Buy button purchases the selected
-10-sheet pack immediately; supply tiles also buy immediately.
-Successful purchases deduct their price and add paper to the personal inventory
-or grant book ownership. There is no basket, quantity
+freely readable Library books, independently of paper stock.
+The Store icon lives on the world's left-side tab rail. Its gradient panel
+is inset over the blurred, unchanged 3D viewport; Escape, Back, the exposed
+background, or its active right-edge Store tab dismiss it. The active tab keeps
+the same vertical anchor and floats over the full-width content. Tapping the centered paper once purchases a
+10-sheet pack after its departure animation; supply tiles buy immediately.
+Successful purchases deduct their price and add paper to the personal inventory. There is no basket, quantity
 stepper, or checkout. Each purchase is one save notification and undo step.
-Text tabs switch between Paper and Library, with Supplies available only when
-emergency paper is eligible. The category, wallet, and occupied inventory slots
-remain at the top (reading energy replaces occupied slots in Library).
+The Library has its own left-side room tab below Store. Store category icons
+appear only when emergency Supplies are available, to switch between Paper and
+Supplies. The wallet is centered at the top; there is no
+inventory counter. Unaffordable price tags use a red amount and coin icon instead
+of a separate insufficient-coins message. Other actionable purchase errors remain.
 A short purchase confirmation and haptic feedback acknowledge
-success. Owned, unaffordable, busy, and full-inventory purchases are disabled;
+success. Unaffordable, busy, and full-inventory purchases are disabled;
 the controller rechecks these conditions before changing any state.
 Shop deliveries count both craft stacks (including migration overflow) and
 nonempty paper colors against the personal inventory's 16 displayed slots.
 A new color needs a free slot; an existing color can accept more sheets when
 at capacity. An already overfull inventory must be reduced before buying paper.
-Books and blueprint knowledge require no physical slot. Emergency paper
+Books and learned blueprint knowledge use no inventory slots. Emergency paper
 uses the same space check. Paper quantities within each color and existing saves
 remain unchanged. Closing or reopening the store does not alter completed purchases.
 `SideWorkspace` remains reusable for additional non-3D pages.
 
 Paper browsing uses a vertical cover flow within three wrapping collections:
-Basic colors, Pastel, and Patterned. Horizontal swipes or side chevrons change
-collections; vertical drags, mouse-wheel scrolling, or tapping a swatch select
-paper without purchasing. Each collection remembers its selection. The centered
+Basic colors, Pastel, and Patterned. Horizontal swipes or adjacent collection names change
+collections; vertical drags, mouse-wheel scrolling, or tapping a neighboring swatch select
+paper without purchasing. Tapping the centered pack purchases it. Each collection remembers its selection. The centered
 sheet faces the viewer squarely at 90 degrees. Papers are two-thirds their
 previous side length. The neighboring sheets start at 25 degrees from edge-on,
 with opposite X rotations above and below center. More distant sheets flatten
@@ -215,8 +219,24 @@ the gap to retain the nearest sheets. Stable layer keys and center-out painting 
 beneath its stack. Farther sheets paint above it so all of their edges remain
 visible, including during transitions; the next sheet may be partially covered.
 Motion follows drag position and settles over 320 ms; reduced motion skips
-settling. The paper name, pack quantity, and price remain below the flow, with
-the collection name at the bottom. There are no scrollbars.
+settling. Packs have neutral transparent plastic wrap, including sealed seams,
+corner folds, and a diagonal reflection. The paper name appears at the top right
+of the pack, with coin price and quantity along its lower edge. These labels
+are only instantiated as a sheet approaches the center, fading with proximity.
+Black or white ink is selected by contrast against the paper color; translucent
+matching backings keep the print readable over patterns.
+
+A single tap on the settled center pack slides it offscreen to the left over
+360 ms. Funds and capacity are checked before departure and again before the
+atomic inventory/coin change. A pack underneath starts at 90% size, then grows
+to full size over 180 ms after delivery. Repeated taps cannot queue duplicate
+purchases. Navigating away or disposing before departure completes cancels the
+undelivered pack; a late validation failure brings it back without a charge.
+Reduced motion skips both animations. Accessibility activation performs the
+same purchase. The raised footer contains only the current collection and its
+two neighbors. Name size (76–100%) and opacity (70–100%) follow the fractional
+horizontal page position continuously, like the friend carousel. There are no
+scrollbars.
 
 Devtools' Paper neighbor angle (25 degrees by default) and Paper fan range
 (three positions beyond the nearest sheet) update the preview live and persist
@@ -224,19 +244,70 @@ through the universal settings Save button. The earlier center-angle setting
 migrates to the new 25-degree neighbor default; saved new controls retain their
 values. The [Cover Flow reference](https://addyosmani.com/blog/coverflow/) informed
 the front-facing center, mirrored stacks, and depth-based transitions.
-Stripes, dots, and gingham retain distinct material IDs in
-inventory and saved pipelines. Their procedural patterns appear in the store
+Stripes, dots, and gingham use grey ink on white paper and retain distinct
+material IDs in inventory and saved pipelines. Their procedural patterns appear in the store
 and unfolded crafting sheets; folded 3D materials currently use their base color.
+
+### Store inventory and exchanges
+
+Paper purchases give one medium haptic on success and animate into the bottom
+inventory tray. The tray shows two 48-pixel rows, snaps scrolling to whole rows,
+and uses a two-pixel scrollbar. Buying a new stack requires free space; existing
+paper stacks can grow at capacity. Store and Library have separate tabs on the
+left edge of the main room UI, also accessible from crafting. The store contains
+paper purchases, emergency supplies when available, and the inventory tray; books
+open in the standalone Library without store controls. Reading energy appears in
+the reader header.
+
+Drag inventory stock onto the store tab in the room or crafting view, or onto the
+store's product area, to open a sale exchange. Outside taps and Cancel dismiss
+without mutations. Paper sales and inventory transfers use ten-sheet increments;
+All leaves any remainder. The exchange displays the total refund before Sell.
+Paper refunds 100% of its catalog purchase price. Crafts use their
+recursive sheet-area material value and paper colors, rounded up to a whole coin
+(minimum one). Books are not purchased, held in stock, or sold.
+Sales use the same atomic save/undo path as purchases and revalidate stock.
+
+Both paper packs and book volumes fade by five percentage points per position
+away from center (100%, 95%, 90%, ...), interpolating during movement. The shared
+`RoomUiTheme.coverFlowOpacityStep` preference is saved with the world and exposed
+as Cover flow fade in UI settings. Purchase and exchange price tags use
+`ShopPriceTag`: black background with gold text/icon when affordable and red
+text/icon when unaffordable; sale quotes remain gold.
 
 ### Library and reading
 
-The Library shelf contains Bedroom (25 coins), Lighting (12), and Rugs (8).
-Selection pulls a spine forward for 180 ms, then a separate closed book slides
-in over 320 ms. Buying permits opening the book; it does not learn its recipes.
-The reusable `BookWidget` retains the original demo's cover hinges, page turns,
-portrait page focus, and back-cover flip. Edge taps and horizontal swipes
-navigate; passing the final page closes the book. A desired locked craft routes
-to its book and the relevant page when opened.
+All current catalog books (Bedroom, Lighting, and Rugs) are freely readable,
+regardless of coins, inventory space, or legacy ownership. Opening is not a
+purchase and does not learn recipes. Retired `book/...` shop IDs cannot charge
+coins; future book discovery can be added separately.
+
+The Library uses horizontal, cyclic overlapping stacks. It shares the paper
+neighbor-angle and fan-range settings, smooth recession, and center-out painter
+order: each arriving book slides beneath the farther books. The centered cover
+is face-on, with a wider gap (double the previous preferred gap, constrained on
+small screens) before the adjacent stack. Side-stack spacing accounts for the
+projected cover and slab thickness, leaving the next cover visible and tappable
+while farther books still overlap it. `BookVolume` uses a consistent camera
+convention: positive Z faces the viewer and negative Z recedes. Front/back covers
+and page edges form a closed slab instead of an inverted extrusion. Faces paint
+directly through their perspective transforms; raster image filtering drops
+steeply angled cover regions and must not be applied to these transforms. Distinct
+vector cover illustrations show a bedroom scene, a lamp, and a woven rug, with
+decorative print lines, with no text on the covers.
+
+Tapping the centered book zooms it from its actual cover-flow bounds into the
+reader over 420 ms while darkening the background, then opens its front cover.
+The hidden flow retains its library frame while the reader is open. Returning
+lands in the current flow bounds with no extra cover-scale animation, so restoring
+the library header does not shift the book.
+Pinch zoom ranges from 1× (the default view) to 3× (`BookWidget.maxZoom`). At 1×,
+swipes navigate; above 1× they pan, bounded to the enlarged viewport. Double taps
+on a left or right page turn in that direction at any zoom. Turning past either
+inside cover closes the book and returns to the flow; the X also returns. Inside
+covers use the outer cover color lightened by 16%. Reading gestures and energy
+remain unchanged. Reduced motion skips entrance and turn animations. A desired
+craft routes to the relevant page directly.
 
 Authored book pages hold one, two, or four craft illustrations. Bedroom has two
 pages of two crafts; Lighting has one Lamp; Rugs has four rug/carpet patterns.
@@ -258,12 +329,12 @@ player has a shared 0–100 reading-energy pool, distinct from crafting work,
 refilled only on the night-to-new-day transition. Energy drains proportionally
 to newly earned progress; zero energy pauses the hold. Reading known recipes is
 free and has no effect. `beginReading`, `advanceReading`, and `endReading` enforce
-ownership, book membership, one active reader, and production/save locks without
+book membership, one active reader, energy, and production/save locks without
 requiring a renderer. Progress/energy checkpoints occur every 250 ms and on
 interruption; each hold has one undo snapshot. Visual frames do not mutate the
-world. Ownership, energy, and progress are persisted in `paperEconomy.library`.
-Old saves preserve every unlock and gain the relevant book if its formerly paid
-recipe was already known; new saves do not infer ownership from starter recipes.
+world. Energy and progress are persisted in `paperEconomy.library`. The legacy
+owned-book field is retained for lossless save compatibility, but no longer
+gates reading or occupies inventory slots. Existing unlocks remain intact.
 
 Fresh worlds receive 20 coins, 36 white sheets, two sage and two rose sheets,
 one desk, and two beds, with the

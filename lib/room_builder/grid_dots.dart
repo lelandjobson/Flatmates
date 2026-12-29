@@ -10,9 +10,11 @@ class GridDotLayer {
     this.id,
     this.points,
     this.from,
-    this.target, [
+    this.target, {
+    required this.surface,
     this.elapsed = Duration.zero,
-  ]);
+  });
+  final RoomSurface surface;
   final int id;
   final List<Offset> points;
   final double from, target;
@@ -27,9 +29,25 @@ class GridDotLayer {
   bool get animating => from != target && elapsed < RoomGridDots.duration;
 }
 
-/// Visual refinement only: snapping continues to use the current faceSpacing.
-/// Common/coarse dots never blink when the finer subdivision is exchanged.
+/// Corner markers share the highest remaining dot opacity on their own face.
+Iterable<({RoomSurface surface, double opacity})> gridDotFaces(
+  Iterable<GridDotLayer> layers,
+) {
+  final faces = <(String, String), ({RoomSurface surface, double opacity})>{};
+  for (final layer in layers) {
+    final key = (layer.surface.owner, layer.surface.key);
+    final previous = faces[key];
+    if (previous == null || layer.opacity > previous.opacity) {
+      faces[key] = (surface: layer.surface, opacity: layer.opacity);
+    }
+  }
+  return faces.values;
+}
+
+/// Visual fades only: snapping continues to use the current faceSpacing.
+/// Common dots stay steady during refinement; departing faces retain their frames.
 class RoomGridDots extends ChangeNotifier {
+  static const previewDistance = 6.0;
   static const duration = Duration(milliseconds: 200);
   final List<GridDotLayer> _layers = [];
   Iterable<GridDotLayer> get layers => _layers;
@@ -47,37 +65,63 @@ class RoomGridDots extends ChangeNotifier {
     double spacing, {
     bool reducedMotion = false,
   }) {
+    GridDotLayer fadeOut(GridDotLayer layer) => layer.target == 0
+        ? layer
+        : GridDotLayer(
+            layer.id,
+            layer.points,
+            layer.opacity,
+            0,
+            surface: layer.surface,
+          );
     if (surface == null) {
-      if (_surface == null) return;
+      if (_surface == null && !(reducedMotion && _layers.isNotEmpty)) return;
       _surface = null;
       _shape = null;
       _spacing = null;
-      _layers.clear();
+      final outgoing = reducedMotion
+          ? <GridDotLayer>[]
+          : _layers.where((l) => l.opacity > 0).map(fadeOut).toList();
+      _layers
+        ..clear()
+        ..addAll(outgoing);
       notifyListeners();
       return;
     }
     final id = (surface.owner, surface.key);
-    final shape = Object.hash(
-      Object.hashAll(surface.frame.region.rings.expand((r) => r)),
+    Object shapeOf(RoomSurface s) => Object.hash(
+      Object.hashAll(s.frame.region.rings.expand((r) => r)),
       Object.hashAll(
-        surface.regions.map((r) => Object.hashAll(r.rings.map(Object.hashAll))),
+        s.regions.map((r) => Object.hashAll(r.rings.map(Object.hashAll))),
       ),
+      (s.frame.origin.x, s.frame.origin.y, s.frame.origin.z),
+      (s.frame.u.x, s.frame.u.y, s.frame.u.z),
+      (s.frame.v.x, s.frame.v.y, s.frame.v.z),
     );
+    final shape = shapeOf(surface);
     final reset = id != _surface || shape != _shape;
     if (!reset && spacing == _spacing && !(reducedMotion && animating)) return;
     final next = {for (final p in faceDots(surface, spacing)) _key(p): p};
-    if (reset || reducedMotion) {
+    if (reducedMotion) {
       _layers
         ..clear()
-        ..add(GridDotLayer(_nextId++, next.values.toList(), 1, 1));
+        ..add(
+          GridDotLayer(_nextId++, next.values.toList(), 1, 1, surface: surface),
+        );
     } else {
       final result = <GridDotLayer>[];
       for (final layer in _layers) {
+        if ((layer.surface.owner, layer.surface.key) != id) {
+          if (layer.opacity > 0) result.add(fadeOut(layer));
+          continue;
+        }
+        final shapeChanged = shapeOf(layer.surface) != shape;
         final kept = <Offset>[], removed = <Offset>[];
         for (final p in layer.points) {
           if (next.remove(_key(p)) != null) {
             kept.add(p);
-          } else {
+          } else if (!shapeChanged) {
+            // Cut-away material must not retain obsolete targets while fading.
             removed.add(p);
           }
         }
@@ -89,7 +133,8 @@ class RoomGridDots extends ChangeNotifier {
               points,
               target == layer.target ? layer.from : layer.opacity,
               target,
-              target == layer.target ? layer.elapsed : Duration.zero,
+              surface: surface,
+              elapsed: target == layer.target ? layer.elapsed : Duration.zero,
             ),
           );
         }
@@ -98,7 +143,9 @@ class RoomGridDots extends ChangeNotifier {
         add(removed, 0);
       }
       if (next.isNotEmpty) {
-        result.add(GridDotLayer(_nextId++, next.values.toList(), 0, 1));
+        result.add(
+          GridDotLayer(_nextId++, next.values.toList(), 0, 1, surface: surface),
+        );
       }
       _layers
         ..clear()

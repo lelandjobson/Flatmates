@@ -29,12 +29,7 @@ class TurningLeaf extends StatelessWidget {
     final t = progress.clamp(0.0, 1.0);
     final angle = (hingeLeft ? -math.pi : math.pi) * t;
     final showFront = t < 0.5;
-    final alignment =
-        hingeLeft ? Alignment.centerLeft : Alignment.centerRight;
-
-    final matrix = Matrix4.identity()
-      ..setEntry(3, 2, perspective)
-      ..rotateY(angle);
+    final alignment = hingeLeft ? Alignment.centerLeft : Alignment.centerRight;
 
     final shade = math.sin(t * math.pi) * 0.32;
 
@@ -57,6 +52,10 @@ class TurningLeaf extends StatelessWidget {
         ),
       ],
     );
+
+    final matrix = Matrix4.identity()
+      ..setEntry(3, 2, perspective)
+      ..rotateY(angle);
 
     return Transform(
       alignment: alignment,
@@ -91,44 +90,76 @@ class BookVolumeFlip extends StatelessWidget {
   final double perspective;
 
   @override
+  Widget build(BuildContext context) => BookVolume(
+    angle: math.pi * (1 + progress.clamp(0.0, 1.0)),
+    size: size,
+    thickness: thickness,
+    perspective: perspective,
+    front: front,
+    back: back,
+  );
+}
+
+/// Positive Z faces the viewer; negative Z recedes, matching the paper fan.
+Matrix4 bookVolumeProjection({
+  required double angle,
+  required double perspective,
+  double depth = 0,
+}) => Matrix4.identity()
+  ..setEntry(3, 2, -perspective)
+  ..translateByDouble(0, 0, depth, 1)
+  ..rotateY(angle);
+
+/// Closed book with separate covers, spine, and page edges at any viewing angle.
+class BookVolume extends StatelessWidget {
+  const BookVolume({
+    super.key,
+    required this.angle,
+    required this.size,
+    required this.front,
+    required this.back,
+    this.thickness = 18,
+    this.perspective = .0022,
+    this.spineColor = const Color(0xff1a1630),
+    this.viewDepth = 0,
+  });
+  final double angle, thickness, perspective, viewDepth;
+  final Size size;
+  final Widget front, back;
+  final Color spineColor;
+
+  @override
   Widget build(BuildContext context) {
-    final t = progress.clamp(0.0, 1.0);
-    // Start showing the back (π) and rotate to the front (2π).
-    final angle = math.pi * (1 + t);
     final depth = thickness;
     final w = size.width;
     final h = size.height;
 
-    final matrix = Matrix4.identity()
-      ..setEntry(3, 2, perspective)
-      ..rotateY(angle);
-
-    final facingBack = t < 0.5;
+    final facingBack = math.cos(angle) < 0;
 
     final frontFace = _face(
-      transform: Matrix4.identity()..translate(0.0, 0.0, depth / 2),
+      transform: Matrix4.identity()..translateByDouble(0.0, 0.0, depth / 2, 1),
       child: SizedBox(width: w, height: h, child: front),
     );
     final backFace = _face(
       transform: Matrix4.identity()
-        ..translate(0.0, 0.0, -depth / 2)
+        ..translateByDouble(0.0, 0.0, -depth / 2, 1)
         ..rotateY(math.pi),
       child: SizedBox(width: w, height: h, child: back),
     );
     final spine = _face(
       transform: Matrix4.identity()
-        ..translate(-w / 2, 0.0, 0.0)
+        ..translateByDouble(-w / 2, 0.0, 0.0, 1)
         ..rotateY(math.pi / 2),
       child: SizedBox(
         width: depth,
         height: h,
-        child: const DecoratedBox(
+        child: DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               colors: [
-                Color(0xFF0C0A14),
-                Color(0xFF1A1630),
-                Color(0xFF0C0A14),
+                Color.lerp(spineColor, Colors.black, .55)!,
+                spineColor,
+                Color.lerp(spineColor, Colors.black, .55)!,
               ],
             ),
           ),
@@ -137,7 +168,7 @@ class BookVolumeFlip extends StatelessWidget {
     );
     final foreEdge = _face(
       transform: Matrix4.identity()
-        ..translate(w / 2, 0.0, 0.0)
+        ..translateByDouble(w / 2, 0.0, 0.0, 1)
         ..rotateY(-math.pi / 2),
       child: SizedBox(
         width: depth,
@@ -147,7 +178,7 @@ class BookVolumeFlip extends StatelessWidget {
     );
     final top = _face(
       transform: Matrix4.identity()
-        ..translate(0.0, -h / 2, 0.0)
+        ..translateByDouble(0.0, -h / 2, 0.0, 1)
         ..rotateX(-math.pi / 2),
       child: SizedBox(
         width: w,
@@ -157,7 +188,7 @@ class BookVolumeFlip extends StatelessWidget {
     );
     final bottom = _face(
       transform: Matrix4.identity()
-        ..translate(0.0, h / 2, 0.0)
+        ..translateByDouble(0.0, h / 2, 0.0, 1)
         ..rotateX(math.pi / 2),
       child: SizedBox(
         width: w,
@@ -176,27 +207,29 @@ class BookVolumeFlip extends StatelessWidget {
       if (facingBack) backFace else frontFace,
     ];
 
-    return Transform(
-      alignment: Alignment.center,
-      transform: matrix,
-      filterQuality: FilterQuality.medium,
-      child: SizedBox(
-        width: w,
-        height: h,
-        child: Stack(
-          alignment: Alignment.center,
-          clipBehavior: Clip.none,
-          children: faces,
-        ),
+    return SizedBox(
+      width: w,
+      height: h,
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: faces,
       ),
     );
   }
 
   Widget _face({required Matrix4 transform, required Widget child}) {
+    // Compose before projecting: nested 2D layers lose each face's depth.
+    final projected = bookVolumeProjection(
+      angle: angle,
+      perspective: perspective,
+      depth: viewDepth,
+    )..multiply(transform);
     return Transform(
       alignment: Alignment.center,
-      transform: transform,
-      filterQuality: FilterQuality.medium,
+      // Paint through the perspective transform directly. Image filtering can
+      // drop steeply angled faces, leaving background-colored gaps in the fan.
+      transform: projected,
       child: child,
     );
   }

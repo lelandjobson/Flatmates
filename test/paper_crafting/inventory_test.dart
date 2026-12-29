@@ -195,7 +195,7 @@ void main() {
   );
 
   testWidgets(
-    'inventory is second and tapping a craft keeps slots and a shadowed name above them',
+    'inventory follows Build and tapping a craft keeps slots and a shadowed name above them',
     (tester) async {
       final world = RoomBuilderController(paperGame: true);
       addTearDown(world.dispose);
@@ -207,10 +207,8 @@ void main() {
       final toolbar = tester.widget<ControlSetSwitcher>(
         find.byType(ControlSetSwitcher),
       );
-      expect(toolbar.sets.take(2).map((s) => s.label), [
-        'Build controls',
-        'Inventory',
-      ]);
+      final labels = toolbar.sets.map((s) => s.label).toList();
+      expect(labels.indexOf('Inventory'), labels.indexOf('Build controls') + 1);
       await tester.tap(find.byTooltip('Inventory'));
       await tester.pumpAndSettle();
       final tile = find.byWidgetPredicate(
@@ -277,7 +275,8 @@ void main() {
           );
           switch (ending) {
             case 'invalid':
-              await drag.moveTo(const Offset(40, 160));
+              // Keep the invalid world drop clear of the store's new sell target.
+              await drag.moveTo(const Offset(100, 160));
               await tester.pump();
               expect(
                 scene.meshes
@@ -337,7 +336,7 @@ void main() {
       );
       final item = CraftItem('leg', ['sage']);
       world.paper!.personal.inventory.add(item);
-      world.paper!.personal.paper['sage'] = 1;
+      world.paper!.personal.paper['sage'] = 10;
       final anchors = ValueNotifier({desk.id: const Offset(260, 200)});
       addTearDown(anchors.dispose);
       var worldDrops = 0;
@@ -424,7 +423,7 @@ void main() {
       await drop(true);
       expect(find.byType(AlertDialog), findsNothing);
       expect(world.paper!.personal.paper['sage'], 0);
-      expect(world.paper!.spaces[desk.id]!.paper['sage'], 1);
+      expect(world.paper!.spaces[desk.id]!.paper['sage'], 10);
       expect(worldDrops, 0);
       expect(panel, findsNothing);
       await tester.tap(icon);
@@ -558,8 +557,8 @@ void main() {
       await tester.pump();
       await tester.tap(find.byTooltip('Confirm'));
       await tester.pumpAndSettle();
-      expect(world.paper!.spaces['desk']!.paper['white'], 2);
-      expect(world.paper!.personal.paper['white'], 34);
+      expect(world.paper!.spaces['desk']!.paper['white'], 20);
+      expect(world.paper!.personal.paper['white'], 16);
       expect(world.paper!.spaces['desk']!.inventory.stacks.length, 1);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

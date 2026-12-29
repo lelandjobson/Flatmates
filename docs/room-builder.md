@@ -34,15 +34,44 @@ Invalid placements hide the preview and show an X reticle. Attempting an invalid
 operation briefly pulses the cursor red instead of showing a bottom alert.
 Edit feedback appears at the attempted action; reduced motion uses a static
 red flash. The embedded blueprint workspace follows the same behavior.
-Drag to pan after placing the first room; pinch or scroll to zoom. Upper corners
-rotate the isometric camera. Orthographic zoom changes magnification while the
+Drag to pan after placing the first room; pinch or scroll to zoom. Twist two
+fingers to spin the map in 90° increments; the rotation buttons are hidden.
+A clockwise screen twist (left finger up, right finger down) spins the map
+clockwise. The camera orbits the other way, preserving the map center and zoom.
+The gesture compares angular change with logarithmic finger-distance change,
+requires 1.5× directional dominance, and locks to pinch or twist until release.
+A twist triggers once at 9°; pinches begin after roughly 8% distance change.
+Finger/thumb travel directions 70–110° apart also qualify as a twist when the
+line between the contacts rotates. Either finger may stay still (within 2 logical
+pixels) while the other moves within ±20° of perpendicular to their starting line.
+Touch updates are evaluated together once per frame, with pending movement
+flushed on release, so event ordering cannot prematurely lock a pinch.
+Finger pairs closer than 40 logical pixels and input with three or more fingers
+cannot trigger a turn. Raw touch positions detect twists even when the midpoint
+and distance stay fixed; trackpad rotation uses the same intent classifier.
+Isolation retains its existing pinch/pan behavior, without map turns. Orthographic zoom changes magnification while the
 physical eye stays at least eight units from its target, outside the one-unit
 walls. The zoom range remains 0.6–30; panning uses the projection scale rather
 than physical eye distance, so close zoom does not clip through walls or jump
 when panning. CPU rendering, GPU rendering and picking share that camera pose. A persistent centered row of bottom icons switches
 between Selection (Properties), Build, Inventory, and Statistics from left to right,
 preserving each set's selection and scroll position. Build is active when a world starts. Store opens from its left-side tab as an inset page over the blurred
-world, with a top-left X; crafting areas keep their right-side tabs. Panels slide
+world; crafting areas keep their right-side tabs. All three panels are inset on
+every edge with rounded corners. Panels cover opposite-side
+tabs, which stay behind the blur/dismiss barrier. Blur and sliding run together
+from the first animation frame. Panels have no X: their active tab dismisses them,
+as do the exposed background and Escape/Back. Store and library content use the
+full panel width beneath the floating tab, so cover flow stays centered and
+reaches the outer edge. Store uses a dark purple gradient; library uses dark
+green, with matching purple and green tabs. Closed crafting tabs keep their
+workspace colors; the remembered workspace only highlights while open. Neither
+Store nor Library has a top title. While reading, the library tab is hidden and a
+55% black scrim dims the fan. Tapping outside the book (including the exposed
+world strip) or pressing Escape closes the book first. Book hit testing accounts
+for zoom and pan, so page interactions still work. The last browsed paper and its
+collection, and the last browsed book, restore when reopening. These selections
+are saved with world UI preferences, outside gameplay undo; restoring a library
+selection does not open the book automatically. Toolbar panels slide
 horizontally in icon order over 240 ms: later icons enter
 from the right and earlier icons from the left. Opening and closing slide vertically;
 reduced motion switches immediately. Rapid taps settle on the latest choice. Tapping the active icon closes its panel. With no toolset open, the
@@ -102,7 +131,7 @@ corner. Devtools sits beside the X while focused. Transform tools do
 not appear in isolation; ordinary movement stays available outside it.
 Close-up Select previews the tool-dot grid on the actual wall, floor, or furniture
 face under the reticle, using the same visible-mesh pick as isolation. The preview
-hides beyond the existing 3-unit close-up range; an isolated face retains its grid
+hides beyond a 6-unit preview range; an isolated face retains its grid
 at every zoom. Movement, friend cards/planning, and location assignments suppress
 these editing guides.
 
@@ -136,14 +165,19 @@ for the duration of the stroke. A dot captures the pointer only within a small s
 radius, with gaps between neighboring capture areas to suppress jitter. Straight
 runs collapse to their endpoints and retracing removes the trailing path. Cuts
 reject crossing segments and stop accepting points once the outline closes.
-Zoom-driven grid subdivisions fade added or removed dots over 200 ms in both
+Whole grids fade in and out over 200 ms, including their corner markers. When
+the reticle changes faces, the departing grid fades on its original surface while
+the incoming grid appears on the new surface. Both Canvas and GPU keep outgoing
+guides alive until fully transparent; GPU fade ticks update material coverage
+without rebuilding geometry. Reversals resume from current opacity.
+Zoom-driven grid subdivisions also fade added or removed dots over 200 ms in both
 renderers. Spacing also adapts to the focused face’s short dimension, targeting
 four subdivisions (within the existing 1/64-unit minimum) so small furniture
 faces retain interior tool targets instead of only boundary dots. Display and
 cut snapping share this same power-of-two spacing. Shared coarse dots stay fully visible; reversing a zoom transition
 continues from its current opacity. Snapping uses the current resolution, while
-reduced motion changes the visual grid immediately. Changing faces or cutting
-away material clears obsolete dots without fading stale targets.
+reduced motion changes the visual grid immediately. Cutting away material clears
+obsolete dots immediately, without fading stale targets over the new hole.
 The dot targets and camera pose stay fixed for the duration of a stroke. Dots, ink, stroke and cut previews
 sit just outside the camera-facing side of the rendered wall slab. Drawing picks
 that visible surface and snaps on the same plane as the dots, so both sides are
@@ -1057,8 +1091,8 @@ Shared objects divide the outline into distinct assignment-color sections.
 
 Choosing a floor spot stores its floor-local coordinates and displays a circular
 occupation zone at that point, without assigning the whole logical room. Bare
-ground uses world coordinates. Zones have radius 0.3 world units and 5 px colored
-outlines; floor holes and boundaries clip them. Different points in one room are
+ground uses world coordinates. Zones have radius 0.3 world units and 25% opacity colored
+fills without outlines or glow; floor holes and boundaries clip them. Different points in one room are
 independent zones; identical assignments share discrete colored sections. An
 explicit floor residency persists `floorOnly`, so adding a nearby bed cannot
 silently turn it into a furniture assignment. Existing automatic-bed assignments
@@ -1078,11 +1112,13 @@ adjusts the diameter from 6 to 20 pixels.
 
 Floor and outdoor-ground assignments instead show a circle on the supporting
 plane at the assigned location, using the existing 0.3-world-unit occupation
-radius. Floor-zone fills, glow and occupancy arcs share a local multipolygon
+radius. Floor-zone and occupancy fills share a local multipolygon
 clip spanning connected, coplanar floor tiles. Internal tile seams do not crop
 the circle; holes, exterior edges and local partition walls still do. Support
 uses the existing spatial/room graphs and a cached floor lookup, refreshed after
-geometry edits and undo. Shared areas divide the perimeter into friend-colored arcs. These circles
+geometry edits and undo. Shared areas divide the circle into friend-colored filled sectors at 25% opacity,
+without perimeter or sector strokes. Selected assignment fills replace the
+matching persistent occupation fill so opacity does not compound. These circles
 follow camera perspective and zoom and clip to intact floor geometry. Both circles
 and furniture dots are masked by visible foreground wall faces, preserving
 openings, cuts, and cutaways in Canvas and GPU views. Masks reuse the existing surface-ink visibility code. They persist while the

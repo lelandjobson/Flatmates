@@ -14,6 +14,14 @@ const Duration kTurnDuration = Duration(milliseconds: 200);
 const int kContentSpreads = 5;
 const int kLastSpread = kContentSpreads; // opening (0) + 5 content
 
+Size bookClosedPageSize(Size screen, {bool expanded = false}) {
+  final width = expanded
+      ? screen.width * .8
+      : math.min(screen.width, screen.height) * kClosedFrac;
+  final height = math.min(width * kGoldenRatio, screen.height * .82);
+  return Size(height / kGoldenRatio, height);
+}
+
 enum BookPhase { closedFront, open, closedBack }
 
 enum _Anim {
@@ -38,10 +46,21 @@ class BookWidget extends StatefulWidget {
     this.navigationEnabled = true,
     this.initialPage = 0,
     this.onNavigation,
+    this.zoomable = false,
+    this.maxZoom = 3,
+    this.openOnMount = false,
+    this.onClosed,
+    this.onOutsideTap,
+    this.insideFrontCover,
+    this.insideBackCover,
   }) : assert(pages == null || pages.length > 0),
-       assert(initialPage >= 0);
+       assert(initialPage >= 0),
+       assert(maxZoom >= 1);
   final List<Widget>? pages;
-  final Widget? frontCover, backCover;
+  final Widget? frontCover, backCover, insideFrontCover, insideBackCover;
+  final bool zoomable, openOnMount;
+  final double maxZoom;
+  final VoidCallback? onClosed, onOutsideTap;
   final bool canOpen, navigationEnabled;
   final int initialPage;
   final VoidCallback? onNavigation;
@@ -81,8 +100,21 @@ class _BookWidgetState extends State<BookWidget>
           _anim = _Anim.none;
         });
         _controller.reset();
+        if (_phase != BookPhase.open) widget.onClosed?.call();
       }
     });
+    if (widget.openOnMount) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.canOpen) {
+          _start(
+            anim: _Anim.coverOpen,
+            toPhase: BookPhase.open,
+            toSpread: _openingSpread,
+            toFocusLeft: _openingLeft,
+          );
+        }
+      });
+    }
   }
 
   @override
@@ -110,6 +142,88 @@ class _BookWidgetState extends State<BookWidget>
   Widget get _front => widget.frontCover ?? const CoverFront();
   Widget get _back => widget.backCover ?? const CoverBack();
   double _dragDistance = 0;
+  double _zoom = 1, _zoomStart = 1, _scaleReference = 1;
+  Offset _pan = Offset.zero, _zoomAnchor = Offset.zero;
+  bool _pinching = false, _panned = false;
+  Widget get _insideFront =>
+      widget.insideFrontCover ??
+      (widget.pages == null
+          ? const InsideFrontCover()
+          : const PaperPage(spineOnLeft: false, child: SizedBox.expand()));
+  Widget get _insideBack => widget.insideBackCover ?? const InsideBackCover();
+
+  Offset _boundedPan(Offset value, Size screen, double zoom) => Offset(
+    value.dx.clamp(-screen.width * (zoom - 1), 0.0),
+    value.dy.clamp(-screen.height * (zoom - 1), 0.0),
+  );
+
+  void _navigate(
+    bool forward,
+    Size screen,
+    Orientation orientation, {
+    bool turn = false,
+  }) {
+    if (_busy || !widget.navigationEnabled) return;
+    if (_phase == BookPhase.closedFront) {
+      _onTap(screen.center(Offset.zero), screen, orientation);
+    } else if (_phase == BookPhase.closedBack) {
+      _onTap(
+        Offset(forward ? screen.width : 0, screen.height / 2),
+        screen,
+        orientation,
+      );
+    } else if (orientation == Orientation.portrait && !turn) {
+      _portraitTap(!forward, forward);
+    } else if (forward) {
+      _landscapeNext();
+    } else {
+      _landscapePrev();
+    }
+  }
+
+  bool _dismissOutside(Offset local, Size screen, Orientation orientation) {
+    if (widget.onOutsideTap == null || _busy) return false;
+    final point = (local - _pan) / _zoom;
+    final page = _openPageSize(screen, orientation);
+    final rect = _phase == BookPhase.open
+        ? Rect.fromLTWH(
+            _panX(
+              screen: screen,
+              pageW: page.width,
+              orientation: orientation,
+              focusLeft: _focusLeft,
+            ),
+            (screen.height - page.height) / 2,
+            page.width * 2 + kSpineWidth,
+            page.height,
+          )
+        : _closedBookRect(screen);
+    if (rect.contains(point)) return false;
+    widget.onOutsideTap!();
+    return true;
+  }
+
+  void _doubleTap(Size screen, Orientation orientation) {
+    if (_dismissOutside(_tapPos, screen, orientation)) return;
+    final point = (_tapPos - _pan) / _zoom;
+    if (_phase != BookPhase.open) {
+      _onTap(point, screen, orientation);
+      return;
+    }
+    final page = _openPageSize(screen, orientation);
+    final x = _panX(
+      screen: screen,
+      pageW: page.width,
+      orientation: orientation,
+      focusLeft: _focusLeft,
+    );
+    final top = (screen.height - page.height) / 2;
+    final left = Rect.fromLTWH(x, top, page.width, page.height);
+    final right = left.shift(Offset(page.width + kSpineWidth, 0));
+    if (left.contains(point)) _navigate(false, screen, orientation, turn: true);
+    if (right.contains(point)) _navigate(true, screen, orientation, turn: true);
+  }
+
   int get _openingPage =>
       widget.initialPage.clamp(0, (widget.pages?.length ?? 1) - 1);
   int get _openingSpread => (_openingPage + 1) ~/ 2;
@@ -144,14 +258,7 @@ class _BookWidgetState extends State<BookWidget>
   // ── Sizing ──────────────────────────────────────────────────────────
 
   Size _closedPageSize(Size screen) {
-    final shorter = math.min(screen.width, screen.height);
-    var width = shorter * kClosedFrac;
-    var height = width * kGoldenRatio;
-    if (height > screen.height * 0.82) {
-      height = screen.height * 0.82;
-      width = height / kGoldenRatio;
-    }
-    return Size(width, height);
+    return bookClosedPageSize(screen, expanded: widget.zoomable);
   }
 
   Size _openPageSize(Size screen, Orientation orientation) {
@@ -206,7 +313,9 @@ class _BookWidgetState extends State<BookWidget>
       final index = spread * 2 + (left ? -1 : 0);
       final page = index >= 0 && index < pages.length
           ? pages[index]
-          : PaperPage(spineOnLeft: !left, child: const SizedBox.expand());
+          : index < 0
+          ? _insideFront
+          : _insideBack;
       final portrait =
           MediaQuery.orientationOf(context) == Orientation.portrait;
       return IgnorePointer(
@@ -512,41 +621,104 @@ class _BookWidgetState extends State<BookWidget>
       builder: (context, constraints) {
         final screen = Size(constraints.maxWidth, constraints.maxHeight);
         final orientation = MediaQuery.orientationOf(context);
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (d) => _tapPos = d.localPosition,
-          onTap: () => _onTap(_tapPos, screen, orientation),
-          onHorizontalDragStart: (_) => _dragDistance = 0,
-          onHorizontalDragUpdate: (d) => _dragDistance += d.delta.dx,
-          onHorizontalDragEnd: (d) {
-            if (_busy ||
-                !widget.navigationEnabled ||
-                (_dragDistance.abs() < 30 && d.primaryVelocity!.abs() < 300)) {
-              return;
-            }
-            final forward = _dragDistance.abs() >= 30
-                ? _dragDistance < 0
-                : d.primaryVelocity! < 0;
-            if (_phase == BookPhase.closedFront) {
-              _onTap(screen.center(Offset.zero), screen, orientation);
-            } else if (_phase == BookPhase.closedBack) {
-              _onTap(
-                Offset(forward ? screen.width : 0, screen.height / 2),
+        _pan = _boundedPan(_pan, screen, _zoom);
+        final visual = AnimatedBuilder(
+          animation: _curve,
+          builder: (context, _) => _buildVisual(screen, orientation),
+        );
+        if (widget.zoomable) {
+          return GestureDetector(
+            key: const Key('book-reader-gestures'),
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (d) => _tapPos = d.localPosition,
+            onTap: () {
+              if (_dismissOutside(_tapPos, screen, orientation)) return;
+              if (_zoom == 1) _onTap(_tapPos, screen, orientation);
+            },
+            onDoubleTapDown: (d) => _tapPos = d.localPosition,
+            onDoubleTap: () => _doubleTap(screen, orientation),
+            onScaleStart: (_) {
+              _dragDistance = 0;
+              _pinching = false;
+              _panned = _zoom > 1.001;
+            },
+            onScaleUpdate: (d) {
+              if (_busy || !widget.navigationEnabled) return;
+              if (d.pointerCount > 1 || (d.scale - 1).abs() > .001) {
+                if (!_pinching) {
+                  _pinching = true;
+                  _zoomStart = _zoom;
+                  _scaleReference = d.scale;
+                  _zoomAnchor = (d.localFocalPoint - _pan) / _zoom;
+                }
+                setState(() {
+                  _zoom = (_zoomStart * d.scale / _scaleReference).clamp(
+                    1.0,
+                    widget.maxZoom,
+                  );
+                  _pan = _boundedPan(
+                    d.localFocalPoint - _zoomAnchor * _zoom,
+                    screen,
+                    _zoom,
+                  );
+                });
+              } else if (_zoom > 1.001) {
+                _panned = true;
+                setState(
+                  () => _pan = _boundedPan(
+                    _pan + d.focalPointDelta,
+                    screen,
+                    _zoom,
+                  ),
+                );
+              } else {
+                _dragDistance += d.focalPointDelta.dx;
+              }
+            },
+            onScaleEnd: (d) {
+              if (_pinching || _panned) return;
+              final velocity = d.velocity.pixelsPerSecond.dx;
+              if (_dragDistance.abs() < 30 && velocity.abs() < 300) return;
+              _navigate(
+                _dragDistance.abs() >= 30 ? _dragDistance < 0 : velocity < 0,
                 screen,
                 orientation,
               );
-            } else if (orientation == Orientation.portrait) {
-              _portraitTap(!forward, forward);
-            } else if (forward) {
-              _landscapeNext();
-            } else {
-              _landscapePrev();
+            },
+            child: ClipRect(
+              child: Transform(
+                key: const Key('book-reader-zoom'),
+                transform: Matrix4.identity()
+                  ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
+                  ..scaleByDouble(_zoom, _zoom, 1, 1),
+                child: visual,
+              ),
+            ),
+          );
+        }
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (d) => _tapPos = d.localPosition,
+          onTap: () {
+            if (!_dismissOutside(_tapPos, screen, orientation)) {
+              _onTap(_tapPos, screen, orientation);
             }
           },
-          child: AnimatedBuilder(
-            animation: _curve,
-            builder: (context, _) => _buildVisual(screen, orientation),
-          ),
+          onHorizontalDragStart: (_) => _dragDistance = 0,
+          onHorizontalDragUpdate: (d) => _dragDistance += d.delta.dx,
+          onHorizontalDragEnd: (d) {
+            if (_dragDistance.abs() < 30 && d.primaryVelocity!.abs() < 300) {
+              return;
+            }
+            _navigate(
+              _dragDistance.abs() >= 30
+                  ? _dragDistance < 0
+                  : d.primaryVelocity! < 0,
+              screen,
+              orientation,
+            );
+          },
+          child: visual,
         );
       },
     );
@@ -735,12 +907,7 @@ class _BookWidgetState extends State<BookWidget>
                   progress: t,
                   hingeLeft: true,
                   front: _front,
-                  back: widget.pages == null
-                      ? const InsideFrontCover()
-                      : const PaperPage(
-                          spineOnLeft: false,
-                          child: SizedBox.expand(),
-                        ),
+                  back: _insideFront,
                 ),
               ],
             ),
@@ -796,7 +963,7 @@ class _BookWidgetState extends State<BookWidget>
                   progress: t,
                   hingeLeft: false,
                   front: _back,
-                  back: const InsideBackCover(),
+                  back: _insideBack,
                 ),
               ],
             ),

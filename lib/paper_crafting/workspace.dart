@@ -1,3 +1,4 @@
+import '../ui/game/side_workspace.dart' show workspaceGradient;
 import 'paper_swatch.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -1179,8 +1180,8 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
     final node = selected == null ? null : space.node(selected!);
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-      child: ColoredBox(
-        color: canvasColor,
+      child: DecoratedBox(
+        decoration: BoxDecoration(gradient: workspaceGradient(canvasColor)),
         child: LayoutBuilder(
           builder: (context, size) {
             viewport = size.biggest;
@@ -1719,6 +1720,8 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
                         ? '${s.designator} · ${widget.world.entities[s.id]?.item.label ?? 'Work area'}'
                         : 'Personal crafting',
                     onSelected: selectArea,
+                    onDismiss:
+                        widget.onClose ?? () => Navigator.maybePop(context),
                   ),
                 ),
                 if (folding != null)
@@ -1738,15 +1741,6 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
                       ),
                     ),
                   ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: _icon(
-                    'Close crafting',
-                    Icons.close,
-                    widget.onClose ?? () => Navigator.maybePop(context),
-                  ),
-                ),
               ],
             );
           },

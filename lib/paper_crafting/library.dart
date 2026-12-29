@@ -1,33 +1,41 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
 import '../room_builder/controller.dart';
 import '../ui/book/book_widget.dart';
 import '../ui/book/book_pages.dart';
+import '../ui/book/page_turn.dart';
+import 'cover_art.dart';
 import 'book_catalog.dart';
+import 'book_cover_flow.dart';
+import 'book_flow_layout.dart';
 import 'book_reading.dart';
 
 class CraftLibrary extends StatefulWidget {
-  const CraftLibrary({super.key, required this.world, this.initialCraft});
+  const CraftLibrary({
+    super.key,
+    required this.world,
+    this.initialCraft,
+    this.onReaderChanged,
+    this.flowInsets = EdgeInsets.zero,
+  });
+  final EdgeInsets flowInsets;
   final RoomBuilderController world;
   final String? initialCraft;
+  final ValueChanged<bool>? onReaderChanged;
   @override
-  State<CraftLibrary> createState() => _CraftLibraryState();
+  State<CraftLibrary> createState() => CraftLibraryState();
 }
 
-class _CraftLibraryState extends State<CraftLibrary>
+class CraftLibraryState extends State<CraftLibrary>
     with SingleTickerProviderStateMixin {
   late final AnimationController _entrance = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 320),
+    duration: const Duration(milliseconds: 420),
   );
   final _stopReading = ValueNotifier(0);
   CraftBook? _book;
-  String? _pulled, _error;
+  String? _pulled;
   bool _reading = false, _closing = false;
-  int _selection = 0;
 
   @override
   void initState() {
@@ -45,34 +53,30 @@ class _CraftLibraryState extends State<CraftLibrary>
 
   @override
   void dispose() {
-    _selection++;
     _entrance.dispose();
     _stopReading.dispose();
     super.dispose();
   }
 
-  Future<void> _select(CraftBook book) async {
-    final selection = ++_selection;
+  Future<void> closeBook() => _closeBook();
+
+  void _select(CraftBook book) {
+    widget.world.rememberLibraryBook(book.id);
     setState(() {
       _pulled = book.id;
-      _error = null;
-    });
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    if (!reduced) await Future<void>.delayed(const Duration(milliseconds: 180));
-    if (!mounted || selection != _selection) return;
-    setState(() {
       _book = book;
       _closing = false;
     });
-    if (reduced) {
+    widget.onReaderChanged?.call(true);
+    if (MediaQuery.disableAnimationsOf(context)) {
       _entrance.value = 1;
     } else {
       _entrance.forward(from: 0);
     }
   }
 
-  Future<void> _shelve() async {
-    if (_closing) return;
+  Future<void> _closeBook() async {
+    if (_closing || _book == null) return;
     _stopReading.value++;
     setState(() {
       _reading = false;
@@ -83,238 +87,168 @@ class _CraftLibraryState extends State<CraftLibrary>
     setState(() {
       _book = null;
       _pulled = null;
-      _error = null;
       _closing = false;
     });
+    widget.onReaderChanged?.call(false);
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.world,
+    listenable: Listenable.merge([
+      widget.world,
+      widget.world.uiTheme,
+      widget.world.paperFlowAngle,
+      widget.world.paperFlowRange,
+    ]),
     builder: (context, _) {
       final book = _book;
       return Stack(
         children: [
           Positioned.fill(
-            child: ScrollConfiguration(
-              behavior: ScrollConfiguration.of(context).copyWith(
-                scrollbars: false,
-                dragDevices: {...PointerDeviceKind.values},
-              ),
-              child: _shelf(),
+            left: widget.flowInsets.left,
+            top: widget.flowInsets.top,
+            right: widget.flowInsets.right,
+            bottom: widget.flowInsets.bottom,
+            child: BookCoverFlow(
+              books: craftBooks.values.toList(),
+              opacityStep: widget.world.uiTheme.coverFlowOpacityStep,
+              neighborAngle: widget.world.paperFlowAngle.value,
+              range: widget.world.paperFlowRange.value,
+              initialBook: widget.initialCraft == null
+                  ? widget.world.lastLibraryBook
+                  : bookForCraft(widget.initialCraft!)?.id,
+              onSelected: (book) => widget.world.rememberLibraryBook(book.id),
+              pulled: _pulled,
+              active: book == null && _pulled == null,
+              onOpen: _select,
+              coverBuilder: (book, back) =>
+                  _LibraryCover(book: book, back: back),
             ),
           ),
-          if (book != null)
+          if (book != null) Positioned.fill(child: _reader(book)),
+        ],
+      );
+    },
+  );
+  Widget _reader(CraftBook book) => AnimatedBuilder(
+    animation: _entrance,
+    builder: (context, _) => LayoutBuilder(
+      builder: (context, bounds) {
+        final t = Curves.easeInOutCubic.transform(_entrance.value);
+        final targetSize = bookClosedPageSize(bounds.biggest, expanded: true);
+        final target = Rect.fromCenter(
+          center: bounds.biggest.center(Offset.zero),
+          width: targetSize.width,
+          height: targetSize.height,
+        );
+        // Use the live cover-flow frame for both ends of the handoff. Its
+        // workspace insets stay fixed while the reader fills the library.
+        final flowFrame = widget.flowInsets.deflateRect(
+          Offset.zero & bounds.biggest,
+        );
+        final flowSize = BookFlowLayout(flowFrame.size).size;
+        final source = Rect.fromCenter(
+          center: flowFrame.center,
+          width: flowSize.width,
+          height: flowSize.height,
+        );
+        final rect = Rect.lerp(source, target, t)!;
+        final ready =
+            _entrance.status == AnimationStatus.completed && !_closing;
+        return Stack(
+          children: [
             Positioned.fill(
-              child: SlideTransition(
-                position: Tween(begin: const Offset(1, 0), end: Offset.zero)
-                    .chain(CurveTween(curve: Curves.easeOutCubic))
-                    .animate(_entrance),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _closeBook,
                 child: ColoredBox(
-                  color: const Color(0xff252b3e),
-                  child: Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Row(
-                          children: [
-                            IconButton(
-                              key: const Key('library-back'),
-                              tooltip: 'Bookshelf',
-                              onPressed: _shelve,
-                              icon: const Icon(
-                                Icons.arrow_back,
-                                color: Colors.white,
-                              ),
-                            ),
-                            Expanded(
-                              child: Text(
-                                book.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            if (!widget.world.paper!.ownedBooks.contains(
-                              book.id,
-                            ))
-                              FilledButton(
-                                key: const Key('library-buy-book'),
-                                onPressed:
-                                    widget.world.paperShopIssue(
-                                          'book/${book.id}',
-                                        ) ==
-                                        null
-                                    ? () {
-                                        final issue = widget.world.buyBook(
-                                          book.id,
-                                        );
-                                        setState(() => _error = issue);
-                                        if (issue == null) {
-                                          HapticFeedback.lightImpact();
-                                        }
-                                      }
-                                    : null,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.toll, size: 18),
-                                    const SizedBox(width: 6),
-                                    Text('${book.price}'),
-                                  ],
-                                ),
-                              ),
-                            const SizedBox(width: 8),
-                          ],
+                  key: const Key('library-reader-backdrop'),
+                  color: Colors.black.withValues(alpha: .55 * t),
+                ),
+              ),
+            ),
+            Positioned.fill(
+              child: ready
+                  ? BookWidget(
+                      key: ValueKey('library-reader-${book.id}'),
+                      zoomable: true,
+                      openOnMount: true,
+                      onClosed: _closeBook,
+                      onOutsideTap: _closeBook,
+                      navigationEnabled: !_reading,
+                      initialPage: math.max(
+                        0,
+                        book.pages.indexWhere(
+                          (page) => page.contains(widget.initialCraft),
                         ),
                       ),
-                      if (_error ??
-                              (!widget.world.paper!.ownedBooks.contains(book.id)
-                                  ? widget.world.paperShopIssue(
-                                      'book/${book.id}',
-                                    )
-                                  : null)
-                          case final error?)
-                        Text(
-                          error,
-                          style: const TextStyle(color: Color(0xffffaaa5)),
-                        ),
-                      Expanded(
-                        child: IgnorePointer(
-                          ignoring:
-                              _closing ||
-                              _entrance.status != AnimationStatus.completed,
-                          child: BookWidget(
-                            key: ValueKey('library-reader-${book.id}'),
-                            canOpen: widget.world.paper!.ownedBooks.contains(
-                              book.id,
-                            ),
-                            navigationEnabled: !_reading,
-                            initialPage: math.max(
-                              0,
-                              book.pages.indexWhere(
-                                (page) => page.contains(widget.initialCraft),
-                              ),
-                            ),
-                            frontCover: _LibraryCover(book: book),
-                            backCover: _LibraryCover(book: book, back: true),
-                            pages: [
-                              for (var i = 0; i < book.pages.length; i++)
-                                _CraftBookPage(
-                                  key: ValueKey('${book.id}/$i'),
-                                  world: widget.world,
-                                  book: book,
-                                  index: i,
-                                  stop: _stopReading,
-                                  onReading: (active) {
-                                    if (mounted && _reading != active) {
-                                      setState(() => _reading = active);
-                                    }
-                                  },
-                                ),
-                            ],
+                      frontCover: _LibraryCover(book: book),
+                      backCover: _LibraryCover(book: book, back: true),
+                      insideFrontCover: ColoredBox(
+                        key: const Key('library-inside-front'),
+                        color: Color.lerp(book.color, Colors.white, .16)!,
+                      ),
+                      insideBackCover: ColoredBox(
+                        key: const Key('library-inside-back'),
+                        color: Color.lerp(book.color, Colors.white, .16)!,
+                      ),
+                      pages: [
+                        for (var i = 0; i < book.pages.length; i++)
+                          _CraftBookPage(
+                            key: ValueKey('${book.id}/$i'),
+                            world: widget.world,
+                            book: book,
+                            index: i,
+                            stop: _stopReading,
+                            onReading: (active) {
+                              if (mounted && _reading != active) {
+                                setState(() => _reading = active);
+                              }
+                            },
                           ),
-                        ),
+                      ],
+                    )
+                  : const SizedBox.expand(),
+            ),
+            Positioned(
+              top: 12,
+              right: 12,
+              child: IgnorePointer(
+                child: Opacity(
+                  opacity: t,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.bolt, size: 17, color: Colors.white70),
+                      Text(
+                        '${widget.world.paper!.readingEnergy.ceil()}/100',
+                        key: const Key('library-energy'),
                       ),
                     ],
                   ),
                 ),
               ),
             ),
-        ],
-      );
-    },
-  );
-
-  Widget _shelf() => LayoutBuilder(
-    builder: (context, box) {
-      final height = math.min(260.0, box.maxHeight * .65);
-      return Center(
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
-            decoration: const BoxDecoration(
-              border: Border(
-                bottom: BorderSide(color: Color(0xff8b7158), width: 12),
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (final book in craftBooks.values)
-                  Semantics(
-                    button: true,
-                    label: book.title,
-                    child: GestureDetector(
-                      key: ValueKey('library-book-${book.id}'),
-                      onTap: () => _select(book),
-                      child: AnimatedContainer(
-                        duration: MediaQuery.disableAnimationsOf(context)
-                            ? Duration.zero
-                            : const Duration(milliseconds: 180),
-                        transform: Matrix4.translationValues(
-                          0,
-                          _pulled == book.id ? -16 : 0,
-                          0,
-                        ),
-                        width: 64,
-                        height: height - (book.id == 'lighting' ? 16 : 0),
-                        margin: const EdgeInsets.symmetric(horizontal: 4),
-                        decoration: BoxDecoration(
-                          color: book.color,
-                          borderRadius: BorderRadius.circular(3),
-                          border: Border.all(color: Colors.white24),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Colors.black38,
-                              offset: Offset(5, 0),
-                              blurRadius: 5,
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          children: [
-                            const SizedBox(height: 12),
-                            Icon(
-                              widget.world.paper!.ownedBooks.contains(book.id)
-                                  ? Icons.menu_book
-                                  : Icons.lock_outline,
-                              size: 18,
-                              color: Colors.white70,
-                            ),
-                            Expanded(
-                              child: Center(
-                                child: RotatedBox(
-                                  quarterTurns: 3,
-                                  child: Text(
-                                    book.title,
-                                    style: const TextStyle(
-                                      fontSize: 19,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const Padding(
-                              padding: EdgeInsets.all(10),
-                              child: Divider(color: Colors.white54),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+            if (!ready)
+              Positioned.fromRect(
+                rect: rect,
+                child: AbsorbPointer(
+                  child: BookVolume(
+                    key: const Key('library-opening-book'),
+                    angle: 0,
+                    size: rect.size,
+                    thickness: math.max(6, rect.width * .09),
+                    perspective: 1 / (math.max(1, rect.width) * 5),
+                    spineColor: book.color,
+                    front: _LibraryCover(book: book),
+                    back: _LibraryCover(book: book, back: true),
                   ),
-              ],
-            ),
-          ),
-        ),
-      );
-    },
+                ),
+              ),
+          ],
+        );
+      },
+    ),
   );
 }
 
@@ -323,35 +257,8 @@ class _LibraryCover extends StatelessWidget {
   final CraftBook book;
   final bool back;
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: book.color,
-      border: Border.all(color: Colors.white24, width: 2),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        children: [
-          const Spacer(),
-          Icon(Icons.auto_stories, color: Colors.white70, size: back ? 24 : 42),
-          if (!back) ...[
-            const SizedBox(height: 16),
-            Text(
-              book.title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 20,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-          const Spacer(),
-          const Divider(color: Colors.white38),
-        ],
-      ),
-    ),
-  );
+  Widget build(BuildContext context) =>
+      IllustratedBookCover(book: book, back: back);
 }
 
 class _CraftBookPage extends StatelessWidget {

@@ -5,7 +5,6 @@ extension LibraryReading on RoomBuilderController {
     if (productionBusy) return 'Wait for the phase to finish saving';
     final economy = paper;
     if (economy == null) return 'Open the paper economy first';
-    if (!economy.ownedBooks.contains(bookId)) return 'Buy this book first';
     if (!(craftBooks[bookId]?.crafts.contains(craft) ?? false) ||
         !craftDefinitions.containsKey(craft)) {
       return 'Blueprint unavailable';

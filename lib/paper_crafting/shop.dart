@@ -1,10 +1,13 @@
+import '../ui/game/side_workspace.dart' show workspaceGradient;
+import 'shop_inventory_tray.dart';
+import 'store_exchange.dart';
 import 'paper_cover_flow.dart';
 import 'paper_swatch.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'price_tag.dart';
 import 'package:flutter/services.dart';
 import '../room_builder/controller.dart';
-import 'library.dart';
 import 'shop_catalog.dart';
 
 class PaperShop extends StatefulWidget {
@@ -12,13 +15,13 @@ class PaperShop extends StatefulWidget {
     super.key,
     required this.world,
     required this.onClose,
+    this.transparentBackground = false,
     this.initialCategory = PaperShopCategory.paper,
-    this.initialCraft,
   });
   final RoomBuilderController world;
   final VoidCallback onClose;
+  final bool transparentBackground;
   final PaperShopCategory initialCategory;
-  final String? initialCraft;
 
   @override
   State<PaperShop> createState() => _PaperShopState();
@@ -27,6 +30,8 @@ class PaperShop extends StatefulWidget {
 class _PaperShopState extends State<PaperShop> {
   late PaperShopCategory category = widget.initialCategory;
   String? purchased, error;
+  final _tray = GlobalKey<ShopInventoryTrayState>();
+  void _delivered(String id) => _tray.currentState?.receive(id);
   Timer? confirmation;
 
   @override
@@ -45,7 +50,10 @@ class _PaperShopState extends State<PaperShop> {
         category = PaperShopCategory.paper;
       }
     });
-    if (issue == null) HapticFeedback.lightImpact();
+    if (issue == null) {
+      HapticFeedback.mediumImpact();
+      _delivered(product.id);
+    }
     confirmation = Timer(const Duration(seconds: 3), () {
       if (mounted) {
         setState(() {
@@ -58,7 +66,6 @@ class _PaperShopState extends State<PaperShop> {
 
   String categoryLabel(PaperShopCategory value) => switch (value) {
     PaperShopCategory.paper => 'Paper',
-    PaperShopCategory.library => 'Library',
     PaperShopCategory.supplies => 'Supplies',
   };
 
@@ -75,10 +82,6 @@ class _PaperShopState extends State<PaperShop> {
         ),
       ),
     ),
-    PaperShopCategory.library => Padding(
-      padding: const EdgeInsets.all(6),
-      child: const Icon(Icons.menu_book),
-    ),
     PaperShopCategory.supplies => const Icon(
       Icons.inventory_2_outlined,
       size: 42,
@@ -93,7 +96,6 @@ class _PaperShopState extends State<PaperShop> {
       if (economy == null) return const SizedBox.shrink();
       final categories = [
         PaperShopCategory.paper,
-        PaperShopCategory.library,
         if (paperShopItems['supplies']!.available(
           economy,
           housedFriends: widget.world.hasHousedFriends,
@@ -104,8 +106,12 @@ class _PaperShopState extends State<PaperShop> {
       final products = paperShopItems.values
           .where((p) => p.category == category)
           .toList();
-      return ColoredBox(
-        color: const Color(0xff252b3e),
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: widget.transparentBackground
+              ? null
+              : workspaceGradient(const Color(0xff30263e)),
+        ),
         child: DefaultTextStyle(
           style: const TextStyle(
             fontFamily: 'Roboto',
@@ -114,287 +120,201 @@ class _PaperShopState extends State<PaperShop> {
           ),
           child: Column(
             children: [
-              LayoutBuilder(
-                builder: (context, bounds) {
-                  final compact = bounds.maxWidth < 420;
-                  final balances = Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      _Pill(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.toll,
-                              color: Color(0xffe6c65a),
-                              size: 20,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '${economy.coins}',
-                              key: const Key('shop-wallet'),
-                            ),
-                          ],
-                        ),
-                      ),
-                      _Pill(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              category == PaperShopCategory.library
-                                  ? Icons.bolt
-                                  : Icons.inventory_2_outlined,
-                              size: 18,
-                              color: Colors.white70,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              category == PaperShopCategory.library
-                                  ? '${economy.readingEnergy.ceil()}/100'
-                                  : '${economy.personal.occupiedInventorySlots}/${economy.personal.inventory.capacity}',
-                              key: ValueKey(
-                                category == PaperShopCategory.library
-                                    ? 'library-energy'
-                                    : 'shop-inventory-space',
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Center(
+                        child: _Pill(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.toll,
+                                size: 20,
+                                color: ShopPriceTag.gold,
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  );
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            IconButton(
-                              key: const Key('shop-close'),
-                              tooltip: 'Close store',
-                              onPressed: widget.onClose,
-                              icon: const Icon(
-                                Icons.close,
-                                color: Colors.white,
+                              const SizedBox(width: 6),
+                              Text(
+                                '${economy.coins}',
+                                key: const Key('shop-wallet'),
                               ),
-                            ),
-                            Expanded(
-                              child: Text(
-                                categoryLabel(category),
-                                key: const Key('shop-category-title'),
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            if (compact)
-                              const SizedBox(width: 48)
-                            else
-                              Flexible(child: balances),
-                          ],
-                        ),
-                        if (compact) balances,
-                      ],
-                    ),
-                  );
-                },
-              ),
-              LayoutBuilder(
-                builder: (context, bounds) {
-                  var tabWidth = 76.0;
-                  for (final value in categories) {
-                    final text = TextPainter(
-                      text: TextSpan(
-                        text: categoryLabel(value),
-                        style: const TextStyle(
-                          fontFamily: 'Roboto',
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      textDirection: Directionality.of(context),
-                      textScaler: MediaQuery.textScalerOf(context),
-                    )..layout();
-                    if (text.width + 18 > tabWidth) tabWidth = text.width + 18;
-                    text.dispose();
-                  }
-                  final scrollable =
-                      bounds.maxWidth < categories.length * tabWidth;
-                  return DefaultTabController(
-                    key: ValueKey(categories.length),
-                    length: categories.length,
-                    initialIndex: categories.indexOf(category),
-                    animationDuration: const Duration(milliseconds: 180),
-                    child: TabBar(
-                      key: const Key('shop-category-tabs'),
-                      isScrollable: scrollable,
-                      tabAlignment: scrollable
-                          ? TabAlignment.center
-                          : TabAlignment.fill,
-                      labelPadding: const EdgeInsets.symmetric(horizontal: 8),
-                      labelColor: Colors.white,
-                      unselectedLabelColor: Colors.white54,
-                      labelStyle: const TextStyle(
-                        fontFamily: 'Roboto',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      indicatorColor: Colors.white,
-                      indicatorWeight: 3,
-                      indicatorSize: TabBarIndicatorSize.tab,
-                      dividerColor: Colors.white12,
-                      overlayColor: const WidgetStatePropertyAll(
-                        Colors.transparent,
-                      ),
-                      onTap: (index) => setState(() {
-                        category = categories[index];
-                        error = null;
-                      }),
-                      tabs: [
-                        for (final value in categories)
-                          Tab(
-                            key: ValueKey('shop-category-${value.name}'),
-                            height: 48,
-                            child: Text(categoryLabel(value), maxLines: 1),
+                            ],
                           ),
-                      ],
+                        ),
+                      ),
                     ),
-                  );
-                },
+                  ],
+                ),
               ),
+              if (categories.length > 1)
+                DefaultTabController(
+                  key: ValueKey(categories.length),
+                  length: categories.length,
+                  initialIndex: categories.indexOf(category),
+                  child: TabBar(
+                    key: const Key('shop-category-tabs'),
+                    labelColor: Colors.white,
+                    unselectedLabelColor: Colors.white54,
+                    indicatorColor: Colors.white70,
+                    indicatorWeight: 2,
+                    indicatorSize: TabBarIndicatorSize.label,
+                    dividerColor: Colors.transparent,
+                    onTap: (index) => setState(() {
+                      category = categories[index];
+                      confirmation?.cancel();
+                      purchased = null;
+                      error = null;
+                    }),
+                    tabs: [
+                      for (final value in categories)
+                        Tab(
+                          key: ValueKey('shop-category-${value.name}'),
+                          height: 40,
+                          child: Tooltip(
+                            message: categoryLabel(value),
+                            child: Icon(switch (value) {
+                              PaperShopCategory.paper => Icons.layers_outlined,
+                              PaperShopCategory.supplies =>
+                                Icons.inventory_2_outlined,
+                            }, size: 23),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               Expanded(
-                child: category == PaperShopCategory.paper
-                    ? PaperCoverFlow(world: widget.world)
-                    : category == PaperShopCategory.library
-                    ? CraftLibrary(
-                        world: widget.world,
-                        initialCraft: widget.initialCraft,
-                      )
-                    : Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 760),
-                          child: LayoutBuilder(
-                            builder: (context, grid) => GridView.builder(
-                              key: ValueKey('shop-products-${category.name}'),
-                              padding: const EdgeInsets.all(12),
-                              gridDelegate:
-                                  SliverGridDelegateWithMaxCrossAxisExtent(
-                                    maxCrossAxisExtent: 150,
-                                    mainAxisExtent: (grid.maxHeight - 24).clamp(
-                                      132.0,
-                                      176.0,
+                key: const Key('shop-product-area'),
+                child: StoreDropTarget(
+                  key: const Key('shop-sell-drop-target'),
+                  world: widget.world,
+                  child: category == PaperShopCategory.paper
+                      ? PaperCoverFlow(
+                          world: widget.world,
+                          onPurchased: _delivered,
+                        )
+                      : Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 760),
+                            child: LayoutBuilder(
+                              builder: (context, grid) => GridView.builder(
+                                key: ValueKey('shop-products-${category.name}'),
+                                padding: const EdgeInsets.all(12),
+                                gridDelegate:
+                                    SliverGridDelegateWithMaxCrossAxisExtent(
+                                      maxCrossAxisExtent: 150,
+                                      mainAxisExtent: (grid.maxHeight - 24)
+                                          .clamp(132.0, 176.0),
+                                      crossAxisSpacing: 10,
+                                      mainAxisSpacing: 10,
                                     ),
-                                    crossAxisSpacing: 10,
-                                    mainAxisSpacing: 10,
-                                  ),
-                              itemCount: products.length,
-                              itemBuilder: (context, index) {
-                                final product = products[index];
-                                final issue = widget.world.paperShopIssue(
-                                  product.id,
-                                );
-                                final owned =
-                                    product.category ==
-                                        PaperShopCategory.library &&
-                                    economy.ownedBooks.contains(
-                                      product.product,
-                                    );
-                                final price =
-                                    '${product.price} ${product.price == 1 ? 'coin' : 'coins'}';
-                                return Semantics(
-                                  label: 'Buy ${product.label}, $price',
-                                  button: true,
-                                  enabled: issue == null,
-                                  child: Tooltip(
-                                    message: issue ?? product.label,
-                                    child: Material(
-                                      type: MaterialType.transparency,
-                                      child: InkWell(
-                                        key: ValueKey(
-                                          'shop-item-${product.id}',
-                                        ),
-                                        overlayColor:
-                                            const WidgetStatePropertyAll(
-                                              Colors.transparent,
-                                            ),
-                                        onTap: issue == null
-                                            ? () => buy(product)
-                                            : null,
-                                        child: Opacity(
-                                          opacity: issue == null ? 1 : .45,
-                                          child: Padding(
-                                            padding: const EdgeInsets.all(8),
-                                            child: Column(
-                                              children: [
-                                                Text(
-                                                  product.label,
-                                                  key: ValueKey(
-                                                    'shop-item-title-${product.id}',
-                                                  ),
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                                Expanded(child: icon(product)),
-                                                const SizedBox(height: 3),
-                                                Align(
-                                                  alignment:
-                                                      Alignment.centerLeft,
-                                                  child: Text(
-                                                    owned ? 'Owned' : price,
+                                itemCount: products.length,
+                                itemBuilder: (context, index) {
+                                  final product = products[index];
+                                  final issue = widget.world.paperShopIssue(
+                                    product.id,
+                                  );
+                                  final price =
+                                      '${product.price} ${product.price == 1 ? 'coin' : 'coins'}';
+                                  return Semantics(
+                                    label: 'Buy ${product.label}, $price',
+                                    button: true,
+                                    enabled: issue == null,
+                                    child: Tooltip(
+                                      message: issue ?? product.label,
+                                      child: Material(
+                                        type: MaterialType.transparency,
+                                        child: InkWell(
+                                          key: ValueKey(
+                                            'shop-item-${product.id}',
+                                          ),
+                                          overlayColor:
+                                              const WidgetStatePropertyAll(
+                                                Colors.transparent,
+                                              ),
+                                          onTap: issue == null
+                                              ? () => buy(product)
+                                              : null,
+                                          child: Opacity(
+                                            opacity: issue == null ? 1 : .45,
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(8),
+                                              child: Column(
+                                                children: [
+                                                  Text(
+                                                    product.label,
+                                                    key: ValueKey(
+                                                      'shop-item-title-${product.id}',
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
                                                     style: const TextStyle(
-                                                      fontSize: 12,
-                                                      color: Colors.white70,
+                                                      fontWeight:
+                                                          FontWeight.w600,
                                                     ),
                                                   ),
-                                                ),
-                                                if (issue != null && !owned)
+                                                  Expanded(
+                                                    child: icon(product),
+                                                  ),
+                                                  const SizedBox(height: 3),
                                                   Align(
                                                     alignment:
                                                         Alignment.centerLeft,
-                                                    child: Text(
-                                                      issue,
-                                                      key: ValueKey(
-                                                        'shop-item-issue-${product.id}',
-                                                      ),
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize: 11,
-                                                        color: Color(
-                                                          0xffffaaa5,
+                                                    child: ShopPriceTag(
+                                                      coins: product.price,
+                                                      affordable:
+                                                          economy.coins >=
+                                                          product.price,
+                                                    ),
+                                                  ),
+                                                  if (issue != null &&
+                                                      issue !=
+                                                          'Not enough coins')
+                                                    Align(
+                                                      alignment:
+                                                          Alignment.centerLeft,
+                                                      child: Text(
+                                                        issue,
+                                                        key: ValueKey(
+                                                          'shop-item-issue-${product.id}',
+                                                        ),
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: const TextStyle(
+                                                          fontSize: 11,
+                                                          color: Color(
+                                                            0xffffaaa5,
+                                                          ),
                                                         ),
                                                       ),
                                                     ),
-                                                  ),
-                                              ],
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                );
-                              },
+                                  );
+                                },
+                              ),
                             ),
                           ),
                         ),
-                      ),
+                ),
               ),
-              if (error case final message?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                child: ShopInventoryTray(key: _tray, world: widget.world),
+              ),
+              if (error != 'Not enough coins' && error != null)
                 Padding(
                   padding: const EdgeInsets.all(8),
                   child: Text(
-                    message,
+                    error!,
                     key: const Key('shop-error'),
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: Color(0xffffaaa5)),
@@ -435,7 +355,7 @@ class _Pill extends StatelessWidget {
       borderRadius: BorderRadius.circular(22),
     ),
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: child,
     ),
   );

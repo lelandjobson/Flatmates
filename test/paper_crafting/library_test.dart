@@ -6,8 +6,7 @@ import 'package:flatmates/paper_crafting/book_catalog.dart';
 import 'package:flatmates/paper_crafting/catalog.dart';
 import 'package:flatmates/paper_crafting/book_reading.dart';
 import 'package:flatmates/paper_crafting/craft_icon.dart';
-import 'package:flatmates/paper_crafting/shop.dart';
-import 'package:flatmates/paper_crafting/shop_catalog.dart';
+import 'package:flatmates/paper_crafting/library_area.dart';
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/ui/book/book_widget.dart';
 import '../room_builder/view_test.dart' show screenshot;
@@ -38,9 +37,8 @@ Future<void> showLibrary(
         child: RepaintBoundary(
           key: const Key('capture'),
           child: Scaffold(
-            body: PaperShop(
+            body: LibraryArea(
               world: world,
-              initialCategory: PaperShopCategory.library,
               initialCraft: craft,
               onClose: () {},
             ),
@@ -57,61 +55,65 @@ Finder illustration(String craft) => find.descendant(
   matching: find.byType(CraftIcon),
 );
 
-Future<void> openBook(WidgetTester tester, String book) async {
+Future<void> selectBook(WidgetTester tester, String book) async {
+  for (var step = 0; step < craftBooks.length; step++) {
+    if (find.byKey(ValueKey('library-selected-$book')).evaluate().isNotEmpty) {
+      break;
+    }
+    await tester.tap(find.byKey(const Key('library-next-book')));
+    await tester.pumpAndSettle();
+  }
+  expect(find.byKey(ValueKey('library-selected-$book')), findsOneWidget);
   await tester.tap(find.byKey(ValueKey('library-book-$book')));
   await tester.pumpAndSettle();
+}
+
+Future<void> openBook(WidgetTester tester, String book) async {
+  await selectBook(tester, book);
   await tester.tapAt(tester.getCenter(find.byType(BookWidget)));
   await tester.pumpAndSettle();
 }
 
 void main() {
   setUpAll(loadCraftScreenshotFonts);
-  test(
-    'ownership is separate from learning; progress, energy and undo are atomic',
-    () {
-      final world = worldWithBooks();
-      expect(world.beginReading('lighting', 'lamp'), 'Buy this book first');
-      expect(world.buyBook('lighting'), isNull);
-      expect(world.paper!.coins, 88);
-      expect(world.paper!.unlocked, isNot(contains('lamp')));
-      expect(world.buyBook('lighting'), 'Book already owned');
-      expect(
-        world.beginReading('lighting', 'twinBed'),
-        'Blueprint unavailable',
-      );
-      final before = world.encode();
-      expect(world.beginReading('lighting', 'lamp'), isNull);
-      expect(world.beginReading('lighting', 'lamp'), isNotNull);
-      for (var i = 0; i < 10; i++) {
-        world.advanceReading(.25);
-      }
-      world.endReading();
-      expect(world.paper!.readProgress('lamp'), closeTo(.5, 1e-9));
-      expect(world.paper!.readingEnergy, closeTo(87.5, 1e-9));
-      final halfway = world.encode();
-      world.history(false);
-      expect(world.encode(), before);
-      world.history(true);
-      expect(world.encode(), halfway);
-      final restored = RoomBuilderController.fromJson(jsonDecode(halfway));
-      addTearDown(restored.dispose);
-      expect(restored.beginReading('lighting', 'lamp'), isNull);
-      restored.advanceReading(2.5);
-      expect(restored.paper!.unlocked, contains('lamp'));
-      expect(restored.paper!.readingEnergy, closeTo(75, 1e-9));
-      expect(restored.paper!.unlocked, isNot(contains('twinBed')));
-      expect(restored.beginReading('lighting', 'lamp'), 'Already read');
-      expect(restored.advanceReading(5), 0);
-      restored.history(false);
-      expect(restored.encode(), halfway);
-      restored.history(true);
-      expect(restored.paper!.unlocked, contains('lamp'));
-    },
-  );
+  test('all books are readable; progress, energy and undo are atomic', () {
+    final world = worldWithBooks();
+    expect(world.paper!.ownedBooks, isEmpty);
+    expect(world.paper!.coins, 100);
+    expect(world.paper!.unlocked, isNot(contains('lamp')));
+    expect(world.beginReading('lighting', 'twinBed'), 'Blueprint unavailable');
+    final before = world.encode();
+    expect(world.beginReading('lighting', 'lamp'), isNull);
+    expect(world.beginReading('lighting', 'lamp'), isNotNull);
+    for (var i = 0; i < 10; i++) {
+      world.advanceReading(.25);
+    }
+    world.endReading();
+    expect(world.paper!.readProgress('lamp'), closeTo(.5, 1e-9));
+    expect(world.paper!.readingEnergy, closeTo(87.5, 1e-9));
+    final halfway = world.encode();
+    world.history(false);
+    expect(world.encode(), before);
+    world.history(true);
+    expect(world.encode(), halfway);
+    final restored = RoomBuilderController.fromJson(jsonDecode(halfway));
+    addTearDown(restored.dispose);
+    expect(restored.beginReading('lighting', 'lamp'), isNull);
+    restored.advanceReading(2.5);
+    expect(restored.paper!.unlocked, contains('lamp'));
+    expect(restored.paper!.readingEnergy, closeTo(75, 1e-9));
+    expect(restored.paper!.unlocked, isNot(contains('twinBed')));
+    expect(restored.beginReading('lighting', 'lamp'), 'Already read');
+    expect(restored.advanceReading(5), 0);
+    restored.history(false);
+    expect(restored.encode(), halfway);
+    restored.history(true);
+    expect(restored.paper!.unlocked, contains('lamp'));
+  });
 
   test('energy depletion caps progress and only a new game day refills it', () {
     final world = worldWithBooks();
-    world.buyBook('lighting');
+
     world.paper!.readingEnergy = 5;
     world.beginReading('lighting', 'lamp');
     world.advanceReading(5);
@@ -155,7 +157,7 @@ void main() {
 
   test('invalid deltas and production locks never consume energy', () {
     final world = worldWithBooks();
-    world.buyBook('rugs');
+
     world.beginReading('rugs', 'rug');
     final before = world.encode();
     for (final delta in [-1.0, 0.0, double.nan, double.infinity]) {
@@ -178,53 +180,58 @@ void main() {
     const Size(390, 844),
     const Size(844, 390),
   ]) {
-    testWidgets('shelf, ownership, page layouts and end covers fit $size', (
-      tester,
-    ) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final world = worldWithBooks();
-      await showLibrary(tester, world);
-      expect(find.text('Library'), findsWidgets);
-      await screenshot(tester, 'library-shelf-${size.width.toInt()}');
-      await tester.tap(find.byKey(const ValueKey('library-book-lighting')));
-      await tester.pumpAndSettle();
-      final reader = find.byType(BookWidget);
-      await tester.tapAt(tester.getCenter(reader));
-      await tester.pumpAndSettle();
-      expect(find.byType(ReadableCraft), findsNothing);
-      await tester.tap(find.byKey(const Key('library-buy-book')));
-      await tester.pumpAndSettle();
-      expect(world.paper!.ownedBooks, contains('lighting'));
-      expect(world.paper!.unlocked, isNot(contains('lamp')));
-      await tester.tapAt(tester.getCenter(reader));
-      await tester.pumpAndSettle();
-      expect(illustration('lamp'), findsOneWidget);
-      await screenshot(tester, 'library-one-${size.width.toInt()}');
-      await tester.drag(reader, const Offset(-150, 0));
-      await tester.pumpAndSettle();
-      expect(find.byType(ReadableCraft), findsNothing);
-      await tester.drag(reader, const Offset(150, 0));
-      await tester.pumpAndSettle();
-      expect(illustration('lamp'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('library-back')));
-      await tester.pumpAndSettle();
-      for (final book in ['bedroom', 'rugs']) {
-        world.buyBook(book);
-        await openBook(tester, book);
-        expect(
-          find.byType(ReadableCraft),
-          findsNWidgets(book == 'rugs' ? 4 : 2),
-        );
-        await screenshot(tester, 'library-$book-${size.width.toInt()}');
-        await tester.tap(find.byKey(const Key('library-back')));
+    testWidgets(
+      'cover flow, ownership, page layouts and end covers fit $size',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final world = worldWithBooks();
+        await showLibrary(tester, world);
+        expect(find.text('Library'), findsNothing);
+        await screenshot(tester, 'library-cover-flow-${size.width.toInt()}');
+        await selectBook(tester, 'lighting');
+        expect(world.paper!.ownedBooks, isEmpty);
+        expect(world.paper!.coins, 100);
+        final reader = find.byType(BookWidget);
+        expect(world.paper!.unlocked, isNot(contains('lamp')));
+        await tester.tapAt(tester.getCenter(reader));
         await tester.pumpAndSettle();
-      }
-      expect(find.byType(Scrollbar), findsNothing);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    });
+        expect(illustration('lamp'), findsOneWidget);
+        await screenshot(tester, 'library-one-${size.width.toInt()}');
+        await tester.drag(reader, const Offset(-150, 0));
+        await tester.pumpAndSettle();
+        expect(find.byType(ReadableCraft), findsNothing);
+        expect(find.byType(BookWidget), findsNothing);
+        await openBook(tester, 'lighting');
+        expect(illustration('lamp'), findsOneWidget);
+        await tester.tapAt(
+          tester.getTopLeft(find.byKey(const Key('library-reader-backdrop'))) +
+              const Offset(12, 12),
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pumpAndSettle();
+        for (final book in ['bedroom', 'rugs']) {
+          await openBook(tester, book);
+          expect(
+            find.byType(ReadableCraft),
+            findsNWidgets(book == 'rugs' ? 4 : 2),
+          );
+          await screenshot(tester, 'library-$book-${size.width.toInt()}');
+          await tester.tapAt(
+            tester.getTopLeft(
+                  find.byKey(const Key('library-reader-backdrop')),
+                ) +
+                const Offset(12, 12),
+          );
+          await tester.pump(const Duration(milliseconds: 350));
+          await tester.pumpAndSettle();
+        }
+        expect(find.byType(Scrollbar), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
   }
 
   for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
@@ -232,7 +239,7 @@ void main() {
       tester,
     ) async {
       final world = worldWithBooks();
-      world.buyBook('lighting');
+
       await showLibrary(tester, world);
       await openBook(tester, 'lighting');
       final gesture = await tester.startGesture(
@@ -278,7 +285,7 @@ void main() {
     'leave bounds, cancel, background and disposal checkpoint a hold',
     (tester) async {
       final world = worldWithBooks();
-      world.buyBook('lighting');
+
       await showLibrary(tester, world);
       await openBook(tester, 'lighting');
       for (final ending in ['bounds', 'cancel', 'background', 'dispose']) {
@@ -322,7 +329,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final world = worldWithBooks();
-      world.buyBook('bedroom');
+
       await showLibrary(
         tester,
         world,
@@ -341,7 +348,7 @@ void main() {
     'persisted day rollover refills energy only after a successful save',
     () async {
       final world = worldWithBooks();
-      world.buyBook('lighting');
+
       world.beginReading('lighting', 'lamp');
       world.advanceReading(1);
       world.endReading();
@@ -364,38 +371,39 @@ void main() {
     },
   );
 
-  testWidgets('two-page book closes and reopens its actual final page', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final world = worldWithBooks();
-    world.buyBook('bedroom');
-    await showLibrary(tester, world);
-    await openBook(tester, 'bedroom');
-    final reader = find.byType(BookWidget);
-    expect(illustration('bedBase').hitTestable(), findsOneWidget);
-    // A swipe that starts on an illustration must navigate, not read.
-    await tester.drag(illustration('bedBase'), const Offset(-100, 0));
-    await tester.pumpAndSettle();
-    expect(illustration('twinBed').hitTestable(), findsOneWidget);
-    expect(world.paper!.readingEnergy, 100);
-    await tester.drag(reader, const Offset(-100, 0));
-    await tester.pumpAndSettle();
-    expect(find.byType(ReadableCraft), findsNothing);
-    await tester.drag(reader, const Offset(100, 0));
-    await tester.pumpAndSettle();
-    expect(illustration('twinBed').hitTestable(), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'turning beyond the final page returns to the flow and the book can reopen',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final world = worldWithBooks();
+
+      await showLibrary(tester, world);
+      await openBook(tester, 'bedroom');
+      final reader = find.byType(BookWidget);
+      expect(illustration('bedBase').hitTestable(), findsOneWidget);
+      // A swipe that starts on an illustration must navigate, not read.
+      await tester.drag(illustration('bedBase'), const Offset(-100, 0));
+      await tester.pumpAndSettle();
+      expect(illustration('twinBed').hitTestable(), findsOneWidget);
+      expect(world.paper!.readingEnergy, 100);
+      await tester.drag(reader, const Offset(-100, 0));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReadableCraft), findsNothing);
+      expect(find.byType(BookWidget), findsNothing);
+      await openBook(tester, 'bedroom');
+      expect(illustration('bedBase').hitTestable(), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
-    'exhaustion pauses, changing tabs checkpoints, and undo locks the cover',
+    'exhaustion pauses and leaving the free reader checkpoints progress',
     (tester) async {
       final world = worldWithBooks();
-      world.buyBook('lighting');
+
       world.paper!.readingEnergy = 1;
       await showLibrary(tester, world);
       await openBook(tester, 'lighting');
@@ -412,20 +420,20 @@ void main() {
       world.history(false);
       await tester.pumpAndSettle();
       expect(world.paper!.readProgress('lamp'), 0);
-      world.history(false);
-      await tester.pumpAndSettle();
       expect(world.paper!.ownedBooks, isEmpty);
-      expect(find.byType(ReadableCraft), findsNothing);
-      world.buyBook('lighting');
-      await tester.pumpAndSettle();
-      await tester.tapAt(tester.getCenter(find.byType(BookWidget)));
-      await tester.pumpAndSettle();
+      expect(illustration('lamp'), findsOneWidget);
       final partial = await tester.startGesture(
         tester.getCenter(illustration('lamp')),
       );
       await tester.pump(const Duration(milliseconds: 210));
       await tester.pump(const Duration(milliseconds: 110));
-      await tester.tap(find.byKey(const Key('shop-category-paper')));
+      await tester.tapAt(
+        tester.getTopLeft(find.byKey(const Key('library-reader-backdrop'))) +
+            const Offset(12, 12),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
       await partial.up();
       expect(world.paper!.readProgress('lamp'), greaterThan(0));

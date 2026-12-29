@@ -346,6 +346,7 @@ class PaperEconomy {
   int coins = 20;
   double work = 1200;
   double readingEnergy = 100;
+  // Retained only for save compatibility; catalog books are freely readable.
   final Set<String> ownedBooks = {};
   final Map<String, double> readingProgress = {};
   double readProgress(String craft) =>

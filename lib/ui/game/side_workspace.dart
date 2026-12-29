@@ -1,7 +1,18 @@
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
-/// Inset non-world pages slide over the live viewport without changing its size.
+LinearGradient workspaceGradient(Color base) => LinearGradient(
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+  colors: [
+    Color.lerp(base, const Color(0xff8a749b), .22)!,
+    base,
+    Color.lerp(base, const Color(0xff101826), .42)!,
+  ],
+  stops: const [0, .45, 1],
+);
+
+/// Inset panels over the live world, with synchronized blur and slide transitions.
 class SideWorkspace extends StatelessWidget {
   const SideWorkspace({
     super.key,
@@ -12,12 +23,17 @@ class SideWorkspace extends StatelessWidget {
     this.fromLeft = true,
     this.trailingTab,
     this.tabTop = 80,
+    this.showTrailingTab = true,
+    this.backgroundColor = const Color(0xff252b3e),
   });
+  static const entranceDuration = Duration(milliseconds: 560);
+  static const exitDuration = Duration(milliseconds: 440);
   final Animation<double> animation;
   final EdgeInsets insets;
   final VoidCallback onDismiss;
   final Widget child;
-  final bool fromLeft;
+  final bool fromLeft, showTrailingTab;
+  final Color backgroundColor;
   final Widget? trailingTab;
   final double tabTop;
 
@@ -26,7 +42,9 @@ class SideWorkspace extends StatelessWidget {
     animation: animation,
     child: child,
     builder: (context, child) {
-      final t = Curves.easeOutCubic.transform(animation.value);
+      final progress = Curves.easeOutCubic.transform(animation.value);
+      final blur = progress, slide = progress;
+      final radius = BorderRadius.circular(22);
       return Stack(
         children: [
           Positioned.fill(
@@ -34,31 +52,38 @@ class SideWorkspace extends StatelessWidget {
               behavior: HitTestBehavior.opaque,
               onTap: onDismiss,
               child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 9 * t, sigmaY: 9 * t),
+                key: const Key('workspace-panel-blur'),
+                filter: ui.ImageFilter.blur(sigmaX: 9 * blur, sigmaY: 9 * blur),
                 child: ColoredBox(
-                  color: Colors.black.withValues(alpha: .18 * t),
+                  color: Colors.black.withValues(alpha: .18 * blur),
                 ),
               ),
             ),
           ),
           Positioned.fill(
-            child: Padding(
-              padding: insets,
-              child: FractionalTranslation(
-                translation: Offset((fromLeft ? -1 : 1) * 1.08 * (1 - t), 0),
+            left: insets.left,
+            right: insets.right,
+            top: insets.top,
+            bottom: insets.bottom,
+            child: FractionalTranslation(
+              translation: Offset((fromLeft ? -1 : 1) * 1.08 * (1 - slide), 0),
+              child: Opacity(
+                opacity: slide == 0 ? 0 : 1,
                 child: AbsorbPointer(
                   absorbing:
                       animation.status == AnimationStatus.forward ||
                       animation.status == AnimationStatus.reverse,
                   child: DecoratedBox(
+                    key: const Key('workspace-panel-surface'),
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(22),
+                      gradient: workspaceGradient(backgroundColor),
+                      borderRadius: radius,
                       boxShadow: const [
                         BoxShadow(color: Colors.black54, blurRadius: 28),
                       ],
                     ),
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(22),
+                      borderRadius: radius,
                       child: MediaQuery.removePadding(
                         context: context,
                         removeTop: true,
@@ -69,26 +94,18 @@ class SideWorkspace extends StatelessWidget {
                           type: MaterialType.transparency,
                           child: trailingTab == null
                               ? child
-                              : ColoredBox(
-                                  color: const Color(0xff252b3e),
-                                  child: Stack(
-                                    children: [
-                                      Positioned.fill(
-                                        child: Padding(
-                                          padding: const EdgeInsets.only(
-                                            right: 48,
-                                          ),
-                                          child: child,
-                                        ),
-                                      ),
+                              : Stack(
+                                  children: [
+                                    Positioned.fill(child: child!),
+                                    if (showTrailingTab)
                                       Positioned(
-                                        right: 0,
+                                        left: fromLeft ? null : 0,
+                                        right: fromLeft ? 0 : null,
                                         top: tabTop,
                                         width: 48,
                                         child: trailingTab!,
                                       ),
-                                    ],
-                                  ),
+                                  ],
                                 ),
                         ),
                       ),

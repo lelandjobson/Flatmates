@@ -212,9 +212,8 @@ void main() {
       await tester.pumpWidget(app(world));
       await tester.pumpAndSettle();
       expect(find.byTooltip('Clear world'), findsNothing);
-      final dev = tester.getRect(find.text('devtools')),
-          rotation = tester.getRect(find.byTooltip('Rotate left'));
-      expect(dev.bottom, lessThanOrEqualTo(rotation.top));
+      expect(find.byTooltip('Rotate left'), findsNothing);
+      expect(find.byTooltip('Rotate right'), findsNothing);
       await tester.tap(find.text('devtools'));
       await tester.pumpAndSettle();
       expect(find.byType(TabBar), findsOneWidget);

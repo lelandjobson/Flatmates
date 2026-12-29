@@ -1,8 +1,7 @@
 import 'catalog.dart';
 import 'model.dart';
-import 'book_catalog.dart';
 
-enum PaperShopCategory { paper, library, supplies }
+enum PaperShopCategory { paper, supplies }
 
 class PaperShopItem {
   const PaperShopItem(
@@ -21,7 +20,6 @@ class PaperShopItem {
   bool available(PaperEconomy economy, {required bool housedFriends}) =>
       switch (category) {
         PaperShopCategory.paper => true,
-        PaperShopCategory.library => !economy.ownedBooks.contains(product),
         PaperShopCategory.supplies =>
           economy.coins == 0 &&
               (economy.personal.paper['white'] ?? 0) == 0 &&
@@ -70,15 +68,6 @@ final paperShopItems = <String, PaperShopItem>{
           ? 3
           : 2,
       packSize: 10,
-    ),
-  for (final book in craftBooks.values)
-    'book/${book.id}': PaperShopItem(
-      'book/${book.id}',
-      book.title,
-      PaperShopCategory.library,
-      book.id,
-      book.price,
-      limit: 1,
     ),
   'supplies': const PaperShopItem(
     'supplies',

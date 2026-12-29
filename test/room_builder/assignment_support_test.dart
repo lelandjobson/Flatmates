@@ -76,7 +76,7 @@ void main() {
     }
 
     final reference = alpha(const Offset(1.35, 1.35));
-    expect(reference, greaterThan(20));
+    expect(reference, inInclusiveRange(63, 64));
     for (final p in [
       const Offset(1.6, 1.35),
       const Offset(1.35, 1.6),

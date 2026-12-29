@@ -17,7 +17,9 @@ class AssignmentLinksOverlay extends StatefulWidget {
     required this.links,
     this.showIcons = true,
     this.badgeSize = 10,
+    this.hiddenAreas = const {},
   });
+  final Set<String> hiddenAreas;
   final bool showIcons;
   final Scene scene;
   final FriendAssignmentLinks links;
@@ -156,20 +158,23 @@ class _AssignmentLinksOverlayState extends State<AssignmentLinksOverlay> {
                   fit: StackFit.expand,
                   children: [
                     for (final destination in widget.links.destinations)
-                      if (destination.floor != null)
-                        Semantics(
-                          label: destination.occupants
-                              .map((o) => o.friend.displayName)
-                              .join(', '),
-                          child: CustomPaint(
-                            key: ValueKey('assignment-area-${destination.key}'),
-                            painter: OccupancyAreaPainter(
-                              destination: destination,
-                              visibility: visibility,
+                      if (destination.floor != null) ...[
+                        if (!widget.hiddenAreas.contains(destination.key))
+                          Semantics(
+                            label: destination.occupants
+                                .map((o) => o.friend.displayName)
+                                .join(', '),
+                            child: CustomPaint(
+                              key: ValueKey(
+                                'assignment-area-${destination.key}',
+                              ),
+                              painter: OccupancyAreaPainter(
+                                destination: destination,
+                                visibility: visibility,
+                              ),
                             ),
                           ),
-                        )
-                      else
+                      ] else
                         ..._dots(destination, visibility),
                   ],
                 ),
@@ -238,35 +243,32 @@ class OccupancyAreaPainter extends CustomPainter {
     canvas.clipPath(support);
     canvas.clipPath(visibility.onPlane(frame, bounds: bounds));
     final count = destination.occupants.length;
-    for (final (index, occupant) in destination.occupants.indexed) {
-      final path = Path();
-      var connected = false;
-      final steps = math.max(8, (64 / count).ceil());
-      for (var step = 0; step <= steps; step++) {
-        final angle = (index + step / steps) * 2 * math.pi / count;
-        final at = project(
-          center +
-              Offset(math.cos(angle), math.sin(angle)) *
-                  AssignmentPatch.occupationRadius,
+    final projectedCenter = project(center);
+    if (projectedCenter != null) {
+      for (final (index, occupant) in destination.occupants.indexed) {
+        final steps = math.max(8, (64 / count).ceil());
+        final points = [
+          for (var step = 0; step <= steps; step++)
+            project(
+              center +
+                  Offset(
+                        math.cos((index + step / steps) * 2 * math.pi / count),
+                        math.sin((index + step / steps) * 2 * math.pi / count),
+                      ) *
+                      radius,
+            ),
+        ];
+        if (points.any((p) => p == null)) continue;
+        final path = Path()
+          ..addPolygon([projectedCenter, ...points.cast<Offset>()], true);
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = occupant.friend.template.color.withValues(
+              alpha: FriendAssignmentTheme.occupationOpacity,
+            ),
         );
-        if (at == null) {
-          connected = false;
-          continue;
-        }
-        if (connected) {
-          path.lineTo(at.dx, at.dy);
-        } else {
-          path.moveTo(at.dx, at.dy);
-          connected = true;
-        }
       }
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = occupant.friend.template.color.withValues(alpha: 1)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
-      );
     }
     canvas.restore();
   }

@@ -1,3 +1,4 @@
+import 'map_gesture_helpers.dart';
 import 'editing_helpers.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -277,7 +278,7 @@ void main() {
     await tester.pumpAndSettle();
     expect((camera.target - target).length, greaterThan(.01));
     final position = camera.position.clone();
-    await tester.tap(find.byTooltip('Rotate right'));
+    await twistMap(tester);
     await tester.pumpAndSettle();
     expect((camera.position - position).length, greaterThan(.01));
     final scale = camera.orthographicScale;
@@ -349,14 +350,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
       await tester.tapAt(at);
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<IconButton>(
-              find.widgetWithIcon(IconButton, Icons.rotate_left),
-            )
-            .onPressed,
-        isNull,
-      );
+      expect(find.byTooltip('Rotate left'), findsNothing);
       expect(world.rooms.length, 1);
       expect(camera.position, eye);
       expect(camera.target, target);
@@ -364,14 +358,7 @@ void main() {
       await screenshot(tester, 'global-focus');
       await tester.tap(find.byTooltip('Build controls'));
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<IconButton>(
-              find.widgetWithIcon(IconButton, Icons.rotate_left),
-            )
-            .onPressed,
-        isNotNull,
-      );
+      expect(find.byTooltip('Rotate left'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );

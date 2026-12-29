@@ -19,8 +19,7 @@ void paintPaperPattern(
   double spacing = 12,
 }) {
   if (!patternedPapers.contains(paper)) return;
-  final ink = Paint()
-    ..color = const Color(0xff465b68).withValues(alpha: .4 * opacity);
+  final ink = Paint()..color = Colors.grey.withValues(alpha: opacity);
   canvas.save();
   canvas.clipRect(bounds);
   switch (paper) {
@@ -77,16 +76,18 @@ class _PaperPainter extends CustomPainter {
     final color = paperColors[paper]!;
     canvas.drawRect(
       bounds,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.lerp(color, Colors.white, .12)!,
-            color,
-            Color.lerp(color, Colors.black, .1)!,
-          ],
-        ).createShader(bounds),
+      patternedPapers.contains(paper)
+          ? (Paint()..color = Colors.white)
+          : (Paint()
+              ..shader = LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.lerp(color, Colors.white, .12)!,
+                  color,
+                  Color.lerp(color, Colors.black, .1)!,
+                ],
+              ).createShader(bounds)),
     );
     paintPaperPattern(canvas, bounds, paper, spacing: size.shortestSide / 12);
   }

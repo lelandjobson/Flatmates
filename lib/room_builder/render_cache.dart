@@ -7,6 +7,7 @@ import '../rendering/mesh_edges.dart';
 import 'model.dart';
 import 'presentation.dart' as presentation;
 import 'floor_edges.dart';
+import 'wall_edges.dart';
 import 'volume_creation.dart';
 import '../paper_crafting/catalog.dart';
 
@@ -14,6 +15,7 @@ import '../paper_crafting/catalog.dart';
 /// presentation. Weak keys release old surface/element versions after history.
 class RoomRenderCache {
   final floorEdges = RoomFloorEdges();
+  final wallEdges = RoomWallEdges();
   final _surfaces = Expando<List<Geometry>>();
   final _items = Expando<List<Mesh>>();
   Object? _previewKey;

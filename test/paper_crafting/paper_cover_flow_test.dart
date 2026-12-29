@@ -1,3 +1,4 @@
+import 'package:flatmates/paper_crafting/paper_cover_flow.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
@@ -12,21 +13,61 @@ import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/dev_settings.dart';
 import '../room_builder/view_test.dart' show screenshot;
 import 'visual_test_helpers.dart';
+import 'paper_shop_helpers.dart';
 
 void main() {
   setUpAll(loadCraftScreenshotFonts);
+  testWidgets('reopening the store restores the browsed collection and paper', (
+    tester,
+  ) async {
+    final world = RoomBuilderController(paperGame: true);
+    addTearDown(world.dispose);
+    world.rememberShopPaper('sage');
+    Widget shop() => MaterialApp(
+      home: Scaffold(
+        body: PaperShop(world: world, onClose: () {}),
+      ),
+    );
+    await tester.pumpWidget(shop());
+    await tester.pumpAndSettle();
+    expect(find.text('Sage'), findsOneWidget);
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: tester.getCenter(
+          find.byKey(const ValueKey('paper-stack-pastel')),
+        ),
+        scrollDelta: const Offset(0, 70),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final selected = world.lastShopPaper;
+    expect(selected, isNot('sage'));
+    final label = tester
+        .widget<Text>(find.byKey(const Key('paper-selected-name')))
+        .data;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(shop());
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(find.byKey(const Key('paper-selected-name'))).data,
+      label,
+    );
+    expect(world.lastShopPaper, selected);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test(
     'paper packs grant ten sheets atomically and preserve patterned stock',
     () {
       final world = RoomBuilderController(paperGame: true);
       addTearDown(world.dispose);
       world.paper!.coins = 100;
-      final before = world.encode();
+      final before = world.toJson()..remove('lastShopPaper');
       final sage = world.paper!.personal.paper['sage'] ?? 0;
       expect(world.buyShopItem('paper/stripes', quantity: 2), isNull);
       expect(world.paper!.personal.paper['stripes'], 20);
       world.history(false);
-      expect(world.encode(), before);
+      expect(world.toJson()..remove('lastShopPaper'), before);
       world.history(true);
       expect(world.buyShopItem('paper/sage'), isNull);
       expect(world.paper!.personal.paper['sage'], sage + 10);
@@ -189,13 +230,13 @@ void main() {
         expect(find.text('Basic colors'), findsOneWidget);
         expect(find.text('White'), findsOneWidget);
         expect(find.text('10 sheets'), findsOneWidget);
-        expect(find.byType(Scrollbar), findsNothing);
+        expect(find.byType(Scrollbar), findsOneWidget);
         final tilt = tester.widget<Transform>(
           find.byKey(const ValueKey('paper-tilt-0')),
         );
         expect(tilt.transform.entry(1, 1), closeTo(1, 1e-7));
         await screenshot(tester, 'paper-flow-basic-${size.width.toInt()}');
-        await tester.tap(find.byKey(const Key('paper-buy-pack')));
+        await tapPaper(tester);
         await tester.pumpAndSettle();
         expect(world.paper!.personal.paper['white'], before + 10);
         expect(world.paper!.coins, 99);
@@ -216,7 +257,7 @@ void main() {
         expect(find.text('Patterned'), findsOneWidget);
         expect(find.text('Stripes'), findsOneWidget);
         await screenshot(tester, 'paper-flow-patterned-${size.width.toInt()}');
-        await tester.tap(find.byKey(const Key('paper-buy-pack')));
+        await tapPaper(tester);
         await tester.pumpAndSettle();
         expect(world.paper!.personal.paper['stripes'], 10);
         await tester.tap(find.byKey(const Key('paper-collection-next')));
@@ -246,7 +287,13 @@ void main() {
         );
         await screenshot(tester, 'paper-flow-pastel-${size.width.toInt()}');
         expect(
-          find.byType(PaperSwatch).evaluate().length,
+          find
+              .descendant(
+                of: find.byType(PaperCoverFlow),
+                matching: find.byType(PaperSwatch),
+              )
+              .evaluate()
+              .length,
           lessThanOrEqualTo(16),
         );
         expect(tester.takeException(), isNull);
@@ -269,7 +316,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final before = world.encode();
+      final before = world.toJson()..remove('lastShopPaper');
       await tester.sendEventToBinding(
         PointerScrollEvent(
           position: tester.getCenter(
@@ -280,11 +327,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Charcoal'), findsOneWidget);
-      expect(world.encode(), before);
+      expect(world.toJson()..remove('lastShopPaper'), before);
       expect(
         tester
-            .widget<FilledButton>(find.byKey(const Key('paper-buy-pack')))
-            .onPressed,
+            .widget<GestureDetector>(find.byKey(const Key('paper-buy-pack')))
+            .onTap,
         isNull,
       );
       expect(tester.takeException(), isNull);
@@ -308,7 +355,7 @@ void main() {
           .widget<Transform>(find.byKey(ValueKey('paper-tilt-$index')))
           .transform
           .entry(1, 1);
-      final before = world.encode();
+      final before = world.toJson()..remove('lastShopPaper');
       final mainTilt = tilt(0), neighborTilt = tilt(1);
       final gesture = await tester.startGesture(
         tester.getCenter(find.byKey(const ValueKey('paper-stack-basic'))),
@@ -330,7 +377,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Charcoal'), findsOneWidget);
       expect(tilt(1), closeTo(mainTilt, 1e-7));
-      expect(world.encode(), before);
+      expect(world.toJson()..remove('lastShopPaper'), before);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

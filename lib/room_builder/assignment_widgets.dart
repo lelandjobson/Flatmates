@@ -249,11 +249,13 @@ class FriendAssignmentPainter extends CustomPainter {
       );
       for (final patch in items) {
         // Furniture uses its full mesh silhouette.
-        if (patch.zoneCenter == null) continue;
+        if (patch.zoneCenter == null ||
+            (candidate?.zoneCenter != null && candidate!.key == patch.key)) {
+          continue;
+        }
         final path = shape(patch);
         canvas.save();
         canvas.clipPath(floorShape(patch));
-        canvas.save();
         canvas.clipPath(path);
         final sections = assignmentSections(patch.bounds, patch.slots.length);
         for (final (index, rect) in sections.indexed) {
@@ -268,48 +270,8 @@ class FriendAssignmentPainter extends CustomPainter {
             Paint()
               ..color = friendAssignmentTheme
                   .color(patch.slots[index], divisions: patch.divisions)
-                  .withValues(alpha: .28),
+                  .withValues(alpha: FriendAssignmentTheme.occupationOpacity),
           );
-        }
-        canvas.restore();
-        // Thick colored arcs are clipped into discrete sections for shared spots.
-        for (final (index, rect) in sections.indexed) {
-          canvas.save();
-          // Extend only outer edges so the full stroke fits; keep shared
-          // section boundaries exact, including quarters.
-          final clip = Rect.fromLTRB(
-            rect.left - (rect.left == patch.bounds.left ? .1 : 0),
-            rect.top - (rect.top == patch.bounds.top ? .1 : 0),
-            rect.right + (rect.right == patch.bounds.right ? .1 : 0),
-            rect.bottom + (rect.bottom == patch.bounds.bottom ? .1 : 0),
-          );
-          canvas.clipPath(
-            polygon(patch, [
-              clip.topLeft,
-              clip.topRight,
-              clip.bottomRight,
-              clip.bottomLeft,
-            ]),
-          );
-          final color = friendAssignmentTheme.color(
-            patch.slots[index],
-            divisions: patch.divisions,
-          );
-          canvas.drawPath(
-            path,
-            Paint()
-              ..color = color.withValues(alpha: .22)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 12,
-          );
-          canvas.drawPath(
-            path,
-            Paint()
-              ..color = color
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 5,
-          );
-          canvas.restore();
         }
         canvas.restore();
       }
@@ -327,15 +289,29 @@ class FriendAssignmentPainter extends CustomPainter {
       _paintMarkers(canvas, size);
     }
     if (candidate case final patch?) {
-      canvas.drawPath(
-        shape(patch),
-        Paint()
-          ..color = valid
-              ? friendAssignmentTheme.color(selected!, divisions: map.divisions)
-              : const Color(0xffff554f)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 3,
-      );
+      final color = valid
+          ? friendAssignmentTheme.color(selected!, divisions: map.divisions)
+          : const Color(0xffff554f);
+      if (patch.zoneCenter != null) {
+        canvas.save();
+        canvas.clipPath(floorShape(patch));
+        canvas.drawPath(
+          shape(patch),
+          Paint()
+            ..color = color.withValues(
+              alpha: FriendAssignmentTheme.occupationOpacity,
+            ),
+        );
+        canvas.restore();
+      } else {
+        canvas.drawPath(
+          shape(patch),
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 3,
+        );
+      }
     }
   }
 
