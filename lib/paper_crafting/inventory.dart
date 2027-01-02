@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart';
-import '../ui/game/floating_game_content.dart';
 import 'package:flutter/material.dart';
 import '../room_builder/controller.dart';
 import '../room_builder/ui_theme.dart';
@@ -198,7 +197,6 @@ class CraftInventoryGrid extends StatelessWidget {
     this.onStockDragEnd,
     this.worldDragActive,
     this.selectedItem,
-    this.showSelectedName = false,
     this.columns = 4,
     this.visibleRows,
     this.scrollController,
@@ -215,7 +213,6 @@ class CraftInventoryGrid extends StatelessWidget {
   final VoidCallback? onStockDragEnd;
   final ValueListenable<bool>? worldDragActive;
   final CraftItem? selectedItem;
-  final bool showSelectedName;
   final int columns;
   final int? visibleRows;
   final ScrollController? scrollController;
@@ -343,6 +340,7 @@ class CraftInventoryGrid extends StatelessWidget {
                 height: 36,
                 child: CraftIcon(
                   kind: stack.item.kind,
+                  contentRevision: stack.item.contentRevision,
                   colors: stack.item.colors,
                 ),
               ),
@@ -405,24 +403,6 @@ class CraftInventoryGrid extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (showSelectedName && selectedItem != null)
-                  SizedBox(
-                    height: 26,
-                    child: Center(
-                      child: FloatingGameContent(
-                        child: Text(
-                          selectedItem?.fullName ?? '',
-                          key: const ValueKey('inventory-selected-name'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
                 SizedBox(
                   key: const ValueKey('inventory-stock-body'),
                   height: (visibleRows ?? math.min(4, rows)) * _stockTileSize,
@@ -508,7 +488,6 @@ class _WorldInventoryOverlayState extends State<WorldInventoryOverlay> {
     selectedItem: widget.world.placementInventory == area
         ? widget.world.placementItem
         : null,
-    showSelectedName: widget.onSelect != null,
     onStockDragStarted: widget.onStockDragStarted,
     onStockDragEnd: widget.onStockDragEnd,
     worldDragActive: widget.worldDragActive,
@@ -601,14 +580,9 @@ class _WorldInventoryOverlayState extends State<WorldInventoryOverlay> {
                   .ceil(),
             ),
           );
-          final nameHeight =
-              widget.world.placementInventory == area &&
-                  widget.world.placementItem != null
-              ? 26
-              : 0;
           final height = math.min(
             bounds.height,
-            rows * _stockTileSize + 10 + 40 + nameHeight + style.padding * 2,
+            rows * _stockTileSize + 10 + style.padding * 2,
           );
           Rect candidate(double x, double y) => Rect.fromLTWH(
             x.clamp(bounds.left, bounds.right - width),
@@ -636,34 +610,7 @@ class _WorldInventoryOverlayState extends State<WorldInventoryOverlay> {
                 key: ValueKey('object-inventory-panel-$area'),
                 theme: widget.world.uiTheme,
                 kind: RoomPanelKind.card,
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: 40,
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              widget.world.entities[area]!.item.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                          ),
-                          IconButton(
-                            key: ValueKey('close-object-inventory-$area'),
-                            tooltip: 'Close inventory',
-                            onPressed: () => setState(() => expanded = null),
-                            icon: const Icon(Icons.close, size: 20),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: SingleChildScrollView(child: inventory(area)),
-                    ),
-                  ],
-                ),
+                child: SingleChildScrollView(child: inventory(area)),
               ),
             ),
           );

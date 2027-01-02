@@ -222,11 +222,13 @@ void main() {
             tester.state(find.byType(PaperCraftWorkspace)) as dynamic;
         expect(reopened.area, 'desk-19');
         expect(last.hitTestable(), findsOneWidget);
-        await tester.tap(find.byTooltip('Next work area'));
+        await tester.ensureVisible(personal);
+        await tester.tap(personal);
         await tester.pumpAndSettle();
         expect(reopened.area, 'personal');
         expect(personal.hitTestable(), findsOneWidget);
-        await tester.tap(find.byTooltip('Previous work area'));
+        await tester.ensureVisible(last);
+        await tester.tap(last);
         await tester.pumpAndSettle();
         expect(reopened.area, 'desk-19');
         expect(last.hitTestable(), findsOneWidget);

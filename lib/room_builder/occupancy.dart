@@ -161,45 +161,8 @@ class OccupancyProfile {
   static final _builtins = <RoomItem, OccupancyProfile?>{};
   static OccupancyProfile? forItem(RoomItem item) =>
       _builtins.putIfAbsent(item, () {
-        final partId = switch (item) {
-          RoomItem.chair => 'seat',
-          RoomItem.bed || RoomItem.twinBed => 'mattress',
-          RoomItem.bedBase => 'platform',
-          RoomItem.pillow => 'body',
-          _ => null,
-        };
-        if (partId == null) return null;
-        final region = rectangle(
-          item.size.width,
-          item.size.height,
-          origin: Offset(-item.size.width / 2, -item.size.height / 2),
-        );
-        final e = RoomEntity(
-          item,
-          CraftObject(
-            id: 'profile',
-            planeId: 'profile',
-            kind: CraftKind.solidVolume,
-            region: region,
-            depth: item.height,
-          ),
-          groundFrame('profile'),
-        );
-        final part = furnitureParts(e).firstWhere((p) => p.id == partId);
-        final seat = item == RoomItem.chair;
-        final placement = seat ? const Offset(0, .035) : Offset.zero;
-        return OccupancyProfile([
-          OccupancySurfaceDefinition(
-            id: partId,
-            region: part.region,
-            height: part.base + part.height,
-            placement: placement,
-            anchors: [placement],
-            entries: seat ? [2] : [1, 2, 3],
-            roam: !seat,
-            posture: seat ? OccupancyPosture.sit : OccupancyPosture.rest,
-          ),
-        ]);
+        final json = item.content?.room['occupancy'];
+        return json == null ? null : OccupancyProfile.fromJson(json);
       });
 }
 

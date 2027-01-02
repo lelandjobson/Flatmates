@@ -4,7 +4,7 @@ import 'package:flatmates/room_builder/catalog.dart';
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/ui/game/control_set_switcher.dart';
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 import 'view_test.dart' show app, screenshot;
 
 void main() {

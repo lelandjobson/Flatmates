@@ -31,14 +31,7 @@ class _RoomCatalogState extends State<RoomCatalog> {
         i != RoomItem.window &&
         (widget.architectureOnly
             ? i.category < 2
-            : i != RoomItem.floor &&
-                  (i.category < 2 ||
-                      [
-                        RoomItem.desk,
-                        RoomItem.chair,
-                        RoomItem.bed,
-                        RoomItem.pillow,
-                      ].contains(i))),
+            : i != RoomItem.floor && (i.category < 2 || i.showInCatalog)),
   );
   static const rowHeight = 64.0, titleHeight = 24.0;
   static const labelGap = 8.0, itemLabelHeight = 20.0;

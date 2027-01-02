@@ -88,11 +88,8 @@ extension FriendCrafting on RoomBuilderController {
   }
 
   int restBenefit(ActivityLocation? location) =>
-      switch (entities[location?.entityId]?.item) {
-        RoomItem.bed || RoomItem.twinBed => 6,
-        RoomItem.pillow || RoomItem.bedBase => 4,
-        _ => locationRoom(location) == null ? 1 : 3,
-      };
+      entities[location?.entityId]?.item.restBenefit ??
+      (locationRoom(location) == null ? 1 : 3);
 
   int dailyFriendIncome(RoomFriend friend) => friendRoom(friend) == null
       ? 0
@@ -119,11 +116,13 @@ extension FriendCrafting on RoomBuilderController {
 
   ({int throughput, double quality}) workEnvironment(
     ActivityLocation? location,
-  ) => switch (entities[location?.entityId]?.item) {
-    RoomItem.desk => (throughput: 2, quality: 1.25),
-    RoomItem.bed => (throughput: 1, quality: .8),
-    _ => (throughput: 1, quality: 1.0),
-  };
+  ) {
+    final item = entities[location?.entityId]?.item;
+    return (
+      throughput: item?.workThroughput ?? 1,
+      quality: item?.workQuality ?? 1,
+    );
+  }
 
   Iterable<({WorkRecord work, bool complete})> get dailyCrafting sync* {
     for (final friend in friends.values.where((f) => f.collected)) {

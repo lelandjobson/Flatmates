@@ -1,0 +1,72 @@
+name: flatmates
+description: "A flatmates game built with Flutter."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any
+  collection: ^1.19.1
+  provider: ^6.1.5+1
+  go_router: ^17.3.0
+  vector_math: ^2.1.5
+  flutter_svg: ^2.0.15+2
+  card_swiper: ^3.0.1
+  path_provider: ^2.1.6
+  flutter_gpu:
+    sdk: flutter
+  flutter_scene: 0.24.6
+  audioplayers: ^6.8.1
+
+dev_dependencies:
+  integration_test:
+    sdk: flutter
+  vm_service: ^15.2.0
+  hooks: ^2.2.0
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  generate: true
+  uses-material-design: true
+
+  shaders:
+    - shaders/paper_reveal.frag
+    - shaders/discovery_fog.frag
+    - shaders/landscape_crumple.frag
+
+  assets:
+    - assets/craft_content/reports/
+    - assets/audio/
+    - flutter_scene_generated/
+    - lib/geometry/prefabs/Cableclamp.obj
+    - assets/crafts/
+    - assets/crafts/img/
+    - assets/crafting_blueprints/house_foo/
+    - assets/craft_collections/
+    - assets/craft_viewer/craft_Birdhouse/
+    - assets/craft_viewer/craft_BoxStack/
+    - assets/craft_viewer/craft_CoffeeCup/
+    - assets/craft_viewer/craft_Cube/
+    - assets/craft_viewer/craft_Nightstand/
+    - assets/craft_viewer/craft_Rocket/
+    - assets/models/house_foo/steps/
+    - assets/gameplay/recordings/
+    - assets/gameplay/movement_profiles/
+    - assets/gameplay/eye_profiles/
+    - assets/textures/paper/
+    - levels/puzzles/
+    - levels/sharp-turns/
+    - levels/side-table/
+    - levels/side-table-consolidated/
+    - levels/cube/
+    - levels/boxes/
+    - levels/papercraft/

@@ -1,3 +1,4 @@
+import '../paper_crafting/catalog.dart' show craftDefinitions;
 import '../room_builder/map_transform_gesture.dart';
 import '../ui/game/workspace_tab_icon.dart';
 import '../room_builder/friend_desires.dart';
@@ -1695,7 +1696,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
       final compatible = selected.isOpening
           ? surface.wall
           : surface.key == 'floor' ||
-                (selected == RoomItem.pillow && surface.key == 'top');
+                (selected.hasRole('cushion') && surface.key == 'top');
       if (!compatible ||
           surface.regions.isEmpty ||
           !visible.contains('${surface.owner}/${surface.key}')) {
@@ -2404,11 +2405,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
             .ceil(),
       ),
     );
-    final nameHeight =
-        world.placementInventory == 'personal' && world.placementItem != null
-        ? 26
-        : 0;
-    return math.min(maximum, rows * 48 + 10 + nameHeight + padding * 2);
+    return math.min(maximum, rows * 48 + 10 + padding * 2);
   }
 
   final _personalCraftTab = CraftSpace('personal', 3)..designator = 'P';
@@ -2463,9 +2460,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   }
 
   void _inventorySelect(StockDrag stock) {
-    final item = RoomItem.values
-        .where((i) => i.name == stock.item?.kind)
-        .firstOrNull;
+    final item =
+        stock.item == null || !craftDefinitions.containsKey(stock.item!.kind)
+        ? null
+        : RoomItem.craft(stock.item!.kind, stock.item!.contentRevision);
     if (item == null) return;
     _clearInventoryPlacement(refresh: false);
     world.placementItem = stock.item;
@@ -2478,9 +2476,10 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
   void _inventoryDragStarted(StockDrag stock) {
     _clearInventoryPlacement(refresh: false);
     _inventoryDrag = stock;
-    final item = RoomItem.values
-        .where((i) => i.name == stock.item?.kind)
-        .firstOrNull;
+    final item =
+        stock.item == null || !craftDefinitions.containsKey(stock.item!.kind)
+        ? null
+        : RoomItem.craft(stock.item!.kind, stock.item!.contentRevision);
     if (item != null) {
       selected = item;
       world.placementItem = stock.item;
@@ -2998,7 +2997,8 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
         : null;
     for (final s in world.surfaces) {
       if (_movingIds.contains(s.owner) ||
-          (s.key != 'floor' && !(item == RoomItem.pillow && s.key == 'top'))) {
+          (s.key != 'floor' &&
+              !((item?.hasRole('cushion') ?? false) && s.key == 'top'))) {
         continue;
       }
       final hit = _onPlane(at, s.frame, normalOffset: aimHeight);
@@ -3904,8 +3904,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                 final entity = world.entities[meshOwner(mesh)];
                 if (!mesh.visible || entity == null) return false;
                 return _assignmentSlot == AssignmentSlot.residency
-                    ? entity.item == RoomItem.bed ||
-                          entity.item == RoomItem.twinBed
+                    ? entity.item.hasRole('bed')
                     : entity.item.category == 2;
               },
             )
@@ -3950,10 +3949,7 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
     String? issue;
     if (_assignmentSlot == AssignmentSlot.residency) {
       final entity = world.entities[location?.entityId];
-      final bed =
-          entity?.item == RoomItem.bed || entity?.item == RoomItem.twinBed
-          ? entity
-          : null;
+      final bed = entity?.item.hasRole('bed') == true ? entity : null;
       final point = world.activityLocationPoint(location);
       final floorLocation = point == null
           ? null
@@ -4791,7 +4787,6 @@ class _RoomBuilderViewState extends State<RoomBuilderView>
                                   world.placementInventory == 'personal'
                                   ? world.placementItem
                                   : null,
-                              showSelectedName: true,
                               onStockDragStarted: _inventoryDragStarted,
                               onStockDragEnd: _clearInventoryPlacement,
                               worldDragActive: _inventoryHologram,

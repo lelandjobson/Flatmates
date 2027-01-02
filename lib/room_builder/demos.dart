@@ -55,9 +55,21 @@ enum RoomDemo {
 
   RoomBuilderController _build() {
     final w = RoomBuilderController(random: math.Random(1729));
+    // Demo layouts are versioned fixtures: their explicit furniture constants
+    // still name revision 1, even when new worlds stock newer catalog revisions.
+    for (final item in [RoomItem.desk, RoomItem.chair]) {
+      final current = RoomItem.craft(item.name);
+      if (current == item) continue;
+      w.preset[item] = w.preset.remove(current) ?? 0;
+      w.stock[item] = w.stock.remove(current) ?? 0;
+    }
     try {
       if (friends case final count?) {
-        for (final item in RoomItem.values) {
+        for (final item in {
+          ...RoomItem.values,
+          RoomItem.desk,
+          RoomItem.chair,
+        }) {
           w.preset[item] = 1000;
           w.stock[item] = 1000;
         }

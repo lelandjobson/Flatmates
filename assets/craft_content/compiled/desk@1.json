@@ -1,0 +1,195 @@
+{
+  "schema": 1,
+  "id": "desk",
+  "revision": 1,
+  "label": "Desk",
+  "shortName": "DESK",
+  "legacy": true,
+  "kind": "assembly",
+  "workSize": 2,
+  "iconView": "isometric",
+  "readingEnergyCost": 25.0,
+  "room": {
+    "size": [
+      0.48,
+      0.25
+    ],
+    "height": 0.35,
+    "category": "furniture",
+    "occupancy": null
+  },
+  "slots": [
+    {
+      "id": "leg-0-0",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "leg-0-1",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "leg-1-0",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "leg-1-1",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "top",
+      "part": {
+        "id": "widePanel",
+        "revision": 1
+      }
+    }
+  ],
+  "presentation": [
+    {
+      "id": "leg-0-0",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.035,
+            0.0
+          ],
+          [
+            0.035,
+            0.035
+          ],
+          [
+            0.0,
+            0.035
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.31499999999999995,
+      "component": "leg-0-0"
+    },
+    {
+      "id": "leg-0-1",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.215
+          ],
+          [
+            0.035,
+            0.215
+          ],
+          [
+            0.035,
+            0.25
+          ],
+          [
+            0.0,
+            0.25
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.31499999999999995,
+      "component": "leg-0-1"
+    },
+    {
+      "id": "leg-1-0",
+      "region": {
+        "outer": [
+          [
+            0.44499999999999995,
+            0.0
+          ],
+          [
+            0.48,
+            0.0
+          ],
+          [
+            0.48,
+            0.035
+          ],
+          [
+            0.44499999999999995,
+            0.035
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.31499999999999995,
+      "component": "leg-1-0"
+    },
+    {
+      "id": "leg-1-1",
+      "region": {
+        "outer": [
+          [
+            0.44499999999999995,
+            0.215
+          ],
+          [
+            0.48,
+            0.215
+          ],
+          [
+            0.48,
+            0.25
+          ],
+          [
+            0.44499999999999995,
+            0.25
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.31499999999999995,
+      "component": "leg-1-1"
+    },
+    {
+      "id": "top",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.48,
+            0.0
+          ],
+          [
+            0.48,
+            0.25
+          ],
+          [
+            0.0,
+            0.25
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.31499999999999995,
+      "height": 0.035,
+      "component": "top"
+    }
+  ]
+}

@@ -85,7 +85,7 @@ void main() {
         isNull,
       );
       expect(restored.paper!.personal.nodes.last.color, 'stripes');
-      expect(restored.paper!.personal.paper['stripes'], 19);
+      expect(restored.paper!.personal.paper['stripes'], 20);
       world.paperFlowAngle.value = 55;
       world.paperFlowRange.value = 4;
       RoomDevSettings.apply(

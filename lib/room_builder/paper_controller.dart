@@ -13,13 +13,13 @@ extension PaperWorld on RoomBuilderController {
     final e = PaperEconomy(starterSupplies: false);
     e.coins = crafting.account.money;
     e.personal.paper['white'] = 0;
-    for (final item in RoomItem.values) {
+    for (final item in stock.keys) {
       final quantity = stock[item] ?? 0;
       if (item.category < 2) {
         e.personal.paper['white'] =
             e.personal.paper['white']! + quantity * architectureCost(item);
       } else if (quantity > 0) {
-        final value = CraftItem(item.name);
+        final value = CraftItem(item.name, null, '', item.revision);
         final fit = math.min(quantity, e.personal.inventory.roomFor(value));
         if (fit > 0) e.personal.inventory.add(value, fit);
         if (quantity > fit) {
@@ -43,10 +43,16 @@ extension PaperWorld on RoomBuilderController {
       if (entity.item.category < 2) {
         e.paidArchitecture[entity.id] = architectureCost(entity.item);
       } else {
-        e.placed[entity.id] = CraftItem(entity.item.name);
+        e.placed[entity.id] = CraftItem(
+          entity.item.name,
+          null,
+          '',
+          entity.item.revision,
+        );
       }
     }
     paper = e;
+    _replenishGodSupplies();
     syncWorkAreas();
   }
 
@@ -54,7 +60,7 @@ extension PaperWorld on RoomBuilderController {
     final economy = paper;
     if (economy == null) return;
     for (final e in entities.values) {
-      final size = craftDefinitions[e.item.name]?.workSize ?? 0;
+      final size = e.item.content?.metadata['workSize'] as int? ?? 0;
       if (size > 0) {
         economy.spaces.putIfAbsent(e.id, () => CraftSpace(e.id, size));
       }
@@ -77,7 +83,9 @@ extension PaperWorld on RoomBuilderController {
     );
   }
 
-  Map<RoomItem, int> get availableStock => paper == null
+  Map<RoomItem, int> get availableStock => godMode
+      ? {for (final item in RoomItem.values) item: 999}
+      : paper == null
       ? stock
       : {
           for (final item in RoomItem.values)

@@ -5,7 +5,7 @@ import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/ui_theme.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 import 'view_test.dart' show app, screenshot;
 
 void main() {

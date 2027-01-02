@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "id": "widePanel",
+  "revision": 2,
+  "label": "Wide panel",
+  "shortName": "PNL-WD",
+  "legacy": false,
+  "kind": "part",
+  "workSize": 0,
+  "iconView": "isometric",
+  "readingEnergyCost": 25.0,
+  "room": {
+    "size": [
+      0.48,
+      0.25
+    ],
+    "height": 0.035,
+    "category": "furniture",
+    "occupancy": null
+  },
+  "net": {
+    "template": "box",
+    "dimensions": [
+      55,
+      30,
+      5
+    ]
+  },
+  "slots": [],
+  "presentation": [
+    {
+      "id": "body",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.48,
+            0.0
+          ],
+          [
+            0.48,
+            0.25
+          ],
+          [
+            0.0,
+            0.25
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.035
+    }
+  ],
+  "published": true,
+  "tuning": {
+    "dimensionRanges": [
+      [
+        55,
+        55
+      ],
+      [
+        30,
+        30
+      ],
+      [
+        5,
+        5
+      ]
+    ],
+    "note": "Published modular dimensions; preserve material demand."
+  }
+}

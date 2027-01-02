@@ -67,7 +67,7 @@ void main() {
 
   for (final reduced in [false, true]) {
     testWidgets(
-      'collection replaces question mark and honors reduced motion=$reduced',
+      'undiscovered friends have no thoughts; collection honors reduced motion=$reduced',
       (tester) async {
         final world = RoomBuilderController();
         addTearDown(world.dispose);
@@ -90,7 +90,8 @@ void main() {
             .simulation;
         final actor = simulation.actors['friend-1']!;
         final thought = find.byKey(const ValueKey('friend-thought-friend-1'));
-        expect(tester.widget<Text>(thought).data, '?');
+        expect(thought, findsNothing);
+        expect(find.byType(RoomFriendThought), findsNothing);
         if (!reduced) await screenshot(tester, 'mystery-friend-before');
 
         expect(
@@ -126,7 +127,8 @@ void main() {
         expect(find.byKey(const ValueKey('friend-pop-friend-1')), findsNothing);
         world.history(false);
         await tester.pumpAndSettle();
-        expect(tester.widget<Text>(thought).data, '?');
+        expect(thought, findsNothing);
+        expect(find.byType(RoomFriendThought), findsNothing);
         expect(actor.eyes.visible, false);
         world.history(true);
         await tester.pumpAndSettle();

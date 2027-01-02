@@ -40,6 +40,7 @@ part 'residency_controller.dart';
 part 'friend_crafting_controller.dart';
 part 'paper_controller.dart';
 part 'reading_controller.dart';
+part 'god_mode.dart';
 
 class RoomBuilderController extends ChangeNotifier {
   RoomBuilderController({
@@ -100,6 +101,8 @@ class RoomBuilderController extends ChangeNotifier {
   double _roomSide;
   double get roomSide => _roomSide;
   late Map<RoomItem, int> preset, stock;
+  bool _godMode = false;
+  bool get godMode => _godMode;
   final Map<String, RoomEntity> entities = {};
   final List<FaceMark> marks = [];
   final Map<String, PipelineDefinition> drafts = {};
@@ -801,7 +804,7 @@ class RoomBuilderController extends ChangeNotifier {
       return;
     }
     final bottom = wall.frame.local(item.frame.origin).dy;
-    final height = item.item == RoomItem.bed ? .3 : item.item.height;
+    final height = item.item.collisionHeight;
     final band = rectangle(
       bounds.width,
       height,
@@ -1160,7 +1163,7 @@ class RoomBuilderController extends ChangeNotifier {
     } else if (item.isOpening
         ? !support!.wall
         : !(support!.key == 'floor' ||
-              (item == RoomItem.pillow && support.key == 'top'))) {
+              (item.hasRole('cushion') && support.key == 'top'))) {
       issue = 'Choose a compatible surface';
     }
     final turns = item.placementActions.contains(PlacementAction.rotate)
@@ -1229,7 +1232,7 @@ class RoomBuilderController extends ChangeNotifier {
         support != null &&
         !item.isOpening &&
         (support.key == 'floor' ||
-            (support.key == 'top' && item == RoomItem.pillow)) &&
+            (support.key == 'top' && item.hasRole('cushion'))) &&
         (canSupply(item) || !consumeStock)) {
       for (final offset in _contactOffsets(e, ignoredEntities)) {
         final contact = preview(
@@ -1533,6 +1536,7 @@ class RoomBuilderController extends ChangeNotifier {
       traversal.clear();
     }
     body();
+    _replenishGodSupplies();
     // Pencil strokes change ink only. Retain geometry identities and graph
     // caches so finishing a stroke does not re-upload every room on mobile.
     if (geometryChanged || volumesChanged || partitionsChanged) {
@@ -1572,7 +1576,7 @@ class RoomBuilderController extends ChangeNotifier {
     'paperEconomy': paper?.toJson(),
     'entities': entities.values.map((e) => e.toJson()).toList(),
     'marks': marks.map((m) => m.toJson()).toList(),
-    'stock': stock.map((k, v) => MapEntry(k.name, v)),
+    'stock': stock.map((k, v) => MapEntry(k.storageKey, v)),
     'serial': _serial,
     'level': level,
     'friends': friends.values.map((f) => f.toJson()).toList(),
@@ -1582,13 +1586,14 @@ class RoomBuilderController extends ChangeNotifier {
   };
   Map<String, dynamic> toJson() => {
     'version': 10,
+    'godMode': godMode,
     'uiTheme': uiTheme.toJson(),
     'lastCraftArea': lastCraftArea,
     'lastShopPaper': lastShopPaper,
     'lastLibraryBook': lastLibraryBook,
     'roomSide': roomSide,
     ..._worldJson(),
-    'preset': preset.map((k, v) => MapEntry(k.name, v)),
+    'preset': preset.map((k, v) => MapEntry(k.storageKey, v)),
     'drafts': drafts.map((k, v) => MapEntry(k, v.toJson())),
   };
   void _restoreWorld(Map<String, dynamic> j) {
@@ -1620,10 +1625,9 @@ class RoomBuilderController extends ChangeNotifier {
       ..addAll((j['marks'] as List).map((m) => FaceMark.fromJson(m)));
     stock = {
       for (final item in RoomItem.values)
-        item:
-            (j['stock'][item.name] ??
-                    (item == RoomItem.partition ? preset[item] : 0))
-                as int,
+        item: item == RoomItem.partition ? (preset[item] ?? 0) : 0,
+      for (final e in (j['stock'] as Map).entries)
+        RoomItem.fromStorageKey(e.key): e.value as int,
     };
     _serial = j['serial'];
     level = j['level'];
@@ -1648,6 +1652,7 @@ class RoomBuilderController extends ChangeNotifier {
       friends[f.id] = f;
     }
     _friendNavigation.clear();
+    _replenishGodSupplies();
   }
 
   /// Version 1 used one-unit rooms. Grow the connected footprint and its
@@ -1737,9 +1742,9 @@ class RoomBuilderController extends ChangeNotifier {
     final c = RoomBuilderController(roomSide: side);
     c.preset = {
       for (final item in RoomItem.values)
-        item:
-            (j['preset'][item.name] ?? (item == RoomItem.partition ? 8 : 0))
-                as int,
+        item: item == RoomItem.partition ? 8 : 0,
+      for (final e in (j['preset'] as Map).entries)
+        RoomItem.fromStorageKey(e.key): e.value as int,
     };
     c._restoreWorld(j);
     c.uiTheme.restore(j['uiTheme']);
@@ -1751,14 +1756,14 @@ class RoomBuilderController extends ChangeNotifier {
         ? j['lastLibraryBook']
         : 'bedroom';
     if (j['version'] == 1) c._expandLegacyWorld();
-    for (final item in RoomItem.values) {
+    for (final item in {...c.preset.keys, ...c.stock.keys}) {
       final count = c.entities.values.where((e) => e.item == item).length;
       if (c.paper == null &&
-          (c.preset[item]! < 0 ||
-              (!expandedDemoInventory && c.preset[item]! > 10) ||
-              c.stock[item]! < 0 ||
-              c.stock[item]! + count !=
-                  c.preset[item]! +
+          ((c.preset[item] ?? 0) < 0 ||
+              (!expandedDemoInventory && (c.preset[item] ?? 0) > 10) ||
+              (c.stock[item] ?? 0) < 0 ||
+              (c.stock[item] ?? 0) + count !=
+                  (c.preset[item] ?? 0) +
                       (c.crafting.craftedStock[item.name] ?? 0))) {
         throw const FormatException('Invalid room inventory');
       }
@@ -1803,6 +1808,7 @@ class RoomBuilderController extends ChangeNotifier {
     }
     if ((j['version'] as int) < 7) c.enablePaperEconomy();
     c._reconcileFriends();
+    c.setGodMode(j['godMode'] == true);
     return c;
   }
   String encode() => jsonEncode(toJson());

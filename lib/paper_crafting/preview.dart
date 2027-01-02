@@ -6,11 +6,13 @@ import '../rendering/mesh.dart';
 import '../rendering/scene/scene.dart';
 import '../rendering/scene/camera.dart';
 import '../rendering/lights.dart';
-import '../rendering/scene_view.dart';
+import '../rendering/gpu/gpu_scene_view.dart';
 import '../rendering/gpu/renderer_controller.dart';
 import '../room_builder/model.dart';
 import '../room_builder/presentation.dart';
 import 'catalog.dart';
+import 'fold_graph.dart';
+import 'assembly_slots.dart';
 
 class CraftPreview extends StatefulWidget {
   const CraftPreview({
@@ -18,10 +20,12 @@ class CraftPreview extends StatefulWidget {
     required this.kind,
     this.colors = const ['white'],
     this.orbit = false,
+    this.contentRevision,
   });
   final String kind;
   final List<String> colors;
   final bool orbit;
+  final int? contentRevision;
   @override
   State<CraftPreview> createState() => _CraftPreviewState();
 }
@@ -40,15 +44,15 @@ class _CraftPreviewState extends State<CraftPreview> {
   @override
   void didUpdateWidget(CraftPreview old) {
     super.didUpdateWidget(old);
-    if (old.kind != widget.kind || old.colors.join() != widget.colors.join()) {
+    if (old.kind != widget.kind ||
+        old.contentRevision != widget.contentRevision ||
+        old.colors.join() != widget.colors.join()) {
       rebuild();
     }
   }
 
   void rebuild() {
-    final item =
-        RoomItem.values.where((i) => i.name == widget.kind).firstOrNull ??
-        RoomItem.pillow;
+    final item = RoomItem.craft(widget.kind, widget.contentRevision);
     final region = rectangle(item.size.width, item.size.height);
     final entity = RoomEntity(
       item,
@@ -63,7 +67,13 @@ class _CraftPreviewState extends State<CraftPreview> {
     final meshes = itemMeshes(entity);
     for (var i = 0; i < meshes.length; i++) {
       meshes[i].material = MaterialModel(
-        color: paperColors[widget.colors[i % widget.colors.length]]!,
+        color:
+            paperColors[assemblyPartColor(
+              widget.kind,
+              meshes[i].id.substring(entity.id.length + 1),
+              widget.colors,
+              widget.contentRevision,
+            )]!,
         doubleSided: true,
         strokeEdges: false,
       );
@@ -121,10 +131,10 @@ class _CraftPreviewState extends State<CraftPreview> {
               pose();
             }
           : null,
-      child: SceneView(
+      child: GpuSceneView(
+        fallback: const Center(child: Icon(Icons.error_outline)),
         scene: scene,
-        renderer: renderer,
-        useFallbackWhileLoading: true,
+        controller: renderer,
       ),
     ),
   );
@@ -148,10 +158,12 @@ class PatternFoldPreview extends StatefulWidget {
     required this.definition,
     required this.color,
     required this.onDone,
+    this.progress,
   });
   final CraftDefinition definition;
   final String color;
   final VoidCallback onDone;
+  final double? progress;
   @override
   State<PatternFoldPreview> createState() => _PatternFoldPreviewState();
 }
@@ -166,7 +178,7 @@ class _PatternFoldPreviewState extends State<PatternFoldPreview>
   void initState() {
     super.initState();
     final d = widget.definition;
-    for (final (i, r) in d.faces.indexed) {
+    for (final (i, r) in d.faceRegions.indexed) {
       faces.add(
         _FoldMesh(
           id: '$i',
@@ -175,13 +187,12 @@ class _PatternFoldPreviewState extends State<PatternFoldPreview>
             id: '$i',
             name: d.label,
             vertices: [
-              Vector3(r.left, r.top, 0),
-              Vector3(r.right, r.top, 0),
-              Vector3(r.right, r.bottom, 0),
-              Vector3(r.left, r.bottom, 0),
+              for (final t in r.triangles)
+                for (final p in t) Vector3(p.dx, p.dy, 0),
             ],
-            faces: const [
-              [0, 1, 2, 3],
+            faces: [
+              for (var j = 0; j < r.triangles.length; j++)
+                [j * 3, j * 3 + 1, j * 3 + 2],
             ],
             colorSeed: 0,
           ),
@@ -220,12 +231,14 @@ class _PatternFoldPreviewState extends State<PatternFoldPreview>
           ..addStatusListener((s) {
             if (s == AnimationStatus.completed) widget.onDone();
           });
+    pose();
     renderer.addListener(startWhenReady);
     WidgetsBinding.instance.addPostFrameCallback((_) => startWhenReady());
   }
 
   void startWhenReady() {
-    if (!mounted ||
+    if (widget.progress != null ||
+        !mounted ||
         motion.isAnimating ||
         motion.value > 0 ||
         (renderer.active != SceneBackend.gpu && renderer.failure == null)) {
@@ -236,26 +249,21 @@ class _PatternFoldPreviewState extends State<PatternFoldPreview>
     });
   }
 
-  Matrix4 hinge(Vector3 at, double angle, bool x) => Matrix4.identity()
-    ..translateByVector3(at)
-    ..multiply(x ? Matrix4.rotationX(angle) : Matrix4.rotationY(angle))
-    ..translateByVector3(-at);
+  @override
+  void didUpdateWidget(PatternFoldPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.progress != widget.progress) pose();
+  }
+
   void pose() {
-    final (w, h, d) = widget.definition.dimensions!;
-    final angle =
-        Curves.easeOutCubic.transform((motion.value / .75).clamp(0, 1)) *
-        math.pi /
-        2;
-    if (faces.length > 1) {
-      faces[1].pose = hinge(Vector3(d, d, 0), angle, false);
-      faces[2].pose = hinge(Vector3(d + w, d, 0), -angle, false);
-      faces[3].pose = hinge(Vector3(d, d, 0), -angle, true);
-      faces[4].pose = hinge(Vector3(d, d + h, 0), angle, true);
-      faces[5].pose =
-          faces[4].pose * hinge(Vector3(d, h + 2 * d, 0), angle, true);
+    final poses = FoldGraph(
+      widget.definition,
+    ).pose(widget.progress ?? motion.value);
+    for (var i = 0; i < faces.length; i++) {
+      faces[i].pose = poses[i] ?? Matrix4.identity();
     }
     scene.notifyListeners();
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   @override
@@ -269,13 +277,11 @@ class _PatternFoldPreviewState extends State<PatternFoldPreview>
 
   @override
   Widget build(BuildContext context) => Transform.scale(
-    scale: motion.value < .75
-        ? 1
-        : (1 - (motion.value - .75) * 3.6).clamp(.1, 1),
-    child: SceneView(
+    scale: 1,
+    child: GpuSceneView(
+      fallback: const Center(child: Icon(Icons.error_outline)),
       scene: scene,
-      renderer: renderer,
-      useFallbackWhileLoading: true,
+      controller: renderer,
     ),
   );
 }

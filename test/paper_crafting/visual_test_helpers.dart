@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'package:flutter/services.dart';
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 Future<void> loadCraftScreenshotFonts() async {
   await loadScreenshotFonts();

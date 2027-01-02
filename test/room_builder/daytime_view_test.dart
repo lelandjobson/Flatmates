@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/rendering/scene_view.dart';
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 import 'editing_helpers.dart' show openFriendCard, pickFriendSlot;
 import 'view_test.dart' show app, screenshot;
 

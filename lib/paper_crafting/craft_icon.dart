@@ -1,9 +1,11 @@
+import '../craft_content/component_geometry.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 import '../room_builder/model.dart';
 import '../room_builder/presentation.dart' show itemMeshes;
 import 'catalog.dart';
+import 'assembly_slots.dart';
 
 /// The same fixed corner view is used on blueprints, loose items and inventory.
 /// Cached projected faces avoid creating a live 3D scene for every small tile.
@@ -17,8 +19,10 @@ class CraftIcon extends StatelessWidget {
     this.blueprint = false,
     this.detail = CraftIconSize.large,
     this.style = CraftIconStyle.colored,
+    this.contentRevision,
   });
   final String kind;
+  final int? contentRevision;
   final List<String> colors;
   final bool blueprint;
   final CraftIconSize detail;
@@ -31,6 +35,7 @@ class CraftIcon extends StatelessWidget {
       blueprint: blueprint,
       detail: detail,
       style: style,
+      contentRevision: contentRevision,
     ),
     child: const SizedBox.expand(),
   );
@@ -51,8 +56,10 @@ class CraftIconPainter extends CustomPainter {
     this.blueprint = false,
     this.detail = CraftIconSize.large,
     this.style = CraftIconStyle.colored,
+    this.contentRevision,
   });
   final String kind;
+  final int? contentRevision;
   final List<String> colors;
   final bool blueprint;
   final CraftIconSize detail;
@@ -66,12 +73,15 @@ class CraftIconPainter extends CustomPainter {
   static Size projectedSize(String kind) =>
       _boundsFor(kind)?.size ?? const Size(1, 1);
 
-  static Rect? _boundsFor(String kind) {
+  static Rect? _boundsFor(String kind, [int? contentRevision]) {
     if (!craftDefinitions.containsKey(kind)) return null;
-    final faces = _cache.putIfAbsent(kind, () => _faces(kind));
+    final faces = _cache.putIfAbsent(
+      '$kind@${contentRevision ?? craftDefinitions[kind]!.revision}',
+      () => _faces(kind, contentRevision),
+    );
     if (faces.isEmpty) return null;
     return _boundsCache.putIfAbsent(
-      kind,
+      '$kind@${contentRevision ?? craftDefinitions[kind]!.revision}',
       () => faces
           .expand((f) => f.points)
           .map((p) => Rect.fromLTWH(p.dx, p.dy, 0, 0))
@@ -79,8 +89,8 @@ class CraftIconPainter extends CustomPainter {
     );
   }
 
-  static List<_IconFace> _faces(String kind) {
-    final definition = craftDefinitions[kind]!;
+  static List<_IconFace> _faces(String kind, [int? contentRevision]) {
+    final definition = craftDefinition(kind, contentRevision);
     final faces = <_IconFace>[];
     void add(List<Vector3> vertices, List<List<int>> indices, int part) {
       final center =
@@ -124,33 +134,10 @@ class CraftIconPainter extends CustomPainter {
     }
 
     if (definition.pattern) {
-      final (w, h, d) = definition.dimensions!;
-      // Legs stand along their long axis; panels, cushions and rugs lie flat.
-      final height = kind == 'leg' ? h : math.max(d, .5);
-      final depth = kind == 'leg' ? d : h;
-      add(
-        [
-          Vector3(0, 0, 0),
-          Vector3(w, 0, 0),
-          Vector3(w, 0, -depth),
-          Vector3(0, 0, -depth),
-          Vector3(0, height, 0),
-          Vector3(w, height, 0),
-          Vector3(w, height, -depth),
-          Vector3(0, height, -depth),
-        ],
-        const [
-          [0, 1, 2, 3],
-          [4, 7, 6, 5],
-          [0, 4, 5, 1],
-          [1, 5, 6, 2],
-          [2, 6, 7, 3],
-          [3, 7, 4, 0],
-        ],
-        0,
-      );
+      final geometry = foldedComponentGeometry(definition.content);
+      add(geometry.vertices, geometry.faces, 0);
     } else {
-      final item = RoomItem.values.byName(kind);
+      final item = RoomItem.craft(kind, contentRevision);
       final entity = RoomEntity(
         item,
         CraftObject(
@@ -162,13 +149,19 @@ class CraftIconPainter extends CustomPainter {
         groundFrame('icon'),
       );
       final meshes = itemMeshes(entity);
-      for (final (i, mesh) in meshes.indexed) {
+      for (final mesh in meshes) {
         add(
           mesh.geometry.vertices
               .map((p) => mesh.transformMatrix.transformed3(p))
               .toList(),
           mesh.geometry.faces,
-          i,
+          assemblyMaterialPaths(kind, contentRevision).indexOf(
+            assemblyComponentPath(
+              kind,
+              mesh.id.substring(entity.id.length + 1),
+              contentRevision,
+            ),
+          ),
         );
       }
     }
@@ -178,7 +171,9 @@ class CraftIconPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final definition = craftDefinitions[kind];
+    final definition = craftDefinitions.containsKey(kind)
+        ? craftDefinition(kind, contentRevision)
+        : null;
     if (definition == null || size.isEmpty) return;
     final base =
         paperColors[colors.isEmpty ? 'white' : colors.first] ?? Colors.white;
@@ -214,9 +209,12 @@ class CraftIconPainter extends CustomPainter {
         );
       }
     }
-    final faces = _cache.putIfAbsent(kind, () => _faces(kind));
+    final faces = _cache.putIfAbsent(
+      '$kind@${contentRevision ?? craftDefinitions[kind]!.revision}',
+      () => _faces(kind, contentRevision),
+    );
     if (faces.isEmpty) return;
-    final bounds = _boundsFor(kind)!;
+    final bounds = _boundsFor(kind, contentRevision)!;
     final box = blueprint
         ? Rect.fromLTWH(
             size.width * .42,
@@ -231,13 +229,16 @@ class CraftIconPainter extends CustomPainter {
     );
     final origin = box.center - bounds.center * scale;
     if (style == CraftIconStyle.silhouette) {
-      final silhouette = _silhouetteCache.putIfAbsent(kind, () {
-        final path = Path();
-        for (final face in faces.where((face) => face.visible)) {
-          path.addPolygon(face.points, true);
-        }
-        return path;
-      });
+      final silhouette = _silhouetteCache.putIfAbsent(
+        '$kind@${contentRevision ?? definition.revision}',
+        () {
+          final path = Path();
+          for (final face in faces.where((face) => face.visible)) {
+            path.addPolygon(face.points, true);
+          }
+          return path;
+        },
+      );
       canvas.save();
       canvas.translate(origin.dx, origin.dy);
       canvas.scale(scale);
@@ -251,7 +252,9 @@ class CraftIconPainter extends CustomPainter {
       final color =
           paperColors[colors.isEmpty
               ? 'white'
-              : colors[face.part % colors.length]] ??
+              : colors[face.part < 0
+                    ? 0
+                    : face.part.clamp(0, colors.length - 1)]] ??
           base;
       final path = Path()
         ..addPolygon(face.points.map((p) => origin + p * scale).toList(), true);
@@ -290,39 +293,12 @@ class CraftIconPainter extends CustomPainter {
         canvas.drawPath(path, ink);
       }
     }
-    if (kind == 'rug') {
-      final rect = Rect.fromLTWH(
-        origin.dx + bounds.left * scale,
-        origin.dy + bounds.top * scale,
-        bounds.width * scale,
-        bounds.height * scale,
-      );
-      final ink = Paint()
-        ..color = style == CraftIconStyle.colored
-            ? Colors.white.withValues(alpha: .65)
-            : Colors.black
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = detail == CraftIconSize.small ? .9 : 1.3;
-      canvas.drawRect(rect.deflate(rect.shortestSide * .12), ink);
-      for (var i = 1; i < 7; i++) {
-        final x = rect.left + rect.width * i / 7;
-        canvas.drawLine(
-          Offset(x, rect.top + rect.height * .03),
-          Offset(x, rect.top + rect.height * .08),
-          ink,
-        );
-        canvas.drawLine(
-          Offset(x, rect.bottom - rect.height * .03),
-          Offset(x, rect.bottom - rect.height * .08),
-          ink,
-        );
-      }
-    }
   }
 
   @override
   bool shouldRepaint(CraftIconPainter old) =>
       old.kind != kind ||
+      old.contentRevision != contentRevision ||
       old.detail != detail ||
       old.style != style ||
       old.blueprint != blueprint ||

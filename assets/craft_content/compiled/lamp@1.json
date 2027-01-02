@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "id": "lamp",
+  "revision": 1,
+  "label": "Lamp",
+  "shortName": "LAMP",
+  "legacy": true,
+  "kind": "assembly",
+  "workSize": 0,
+  "iconView": "isometric",
+  "readingEnergyCost": 25.0,
+  "room": {
+    "size": [
+      0.18,
+      0.18
+    ],
+    "height": 0.45,
+    "category": "furniture",
+    "occupancy": null
+  },
+  "slots": [
+    {
+      "id": "stem",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "base",
+      "part": {
+        "id": "smallPanel",
+        "revision": 1
+      }
+    },
+    {
+      "id": "shade",
+      "part": {
+        "id": "smallPanel",
+        "revision": 1
+      }
+    }
+  ],
+  "presentation": [
+    {
+      "id": "base",
+      "region": {
+        "outer": [
+          [
+            0.024999999999999994,
+            0.024999999999999994
+          ],
+          [
+            0.155,
+            0.024999999999999994
+          ],
+          [
+            0.155,
+            0.155
+          ],
+          [
+            0.024999999999999994,
+            0.155
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.025,
+      "component": "base"
+    },
+    {
+      "id": "stem",
+      "region": {
+        "outer": [
+          [
+            0.0775,
+            0.0775
+          ],
+          [
+            0.1025,
+            0.0775
+          ],
+          [
+            0.1025,
+            0.1025
+          ],
+          [
+            0.0775,
+            0.1025
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.025,
+      "height": 0.29,
+      "component": "stem"
+    },
+    {
+      "id": "shade",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.18,
+            0.0
+          ],
+          [
+            0.18,
+            0.18
+          ],
+          [
+            0.0,
+            0.18
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.315,
+      "height": 0.135,
+      "component": "shade"
+    }
+  ]
+}

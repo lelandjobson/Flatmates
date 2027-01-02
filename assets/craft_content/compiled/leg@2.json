@@ -1,0 +1,347 @@
+{
+  "schema": 1,
+  "id": "leg",
+  "revision": 2,
+  "label": "Leg",
+  "shortName": "LEG",
+  "legacy": false,
+  "kind": "part",
+  "workSize": 0,
+  "iconView": "isometric",
+  "readingEnergyCost": 25.0,
+  "room": {
+    "size": [
+      0.04,
+      0.04
+    ],
+    "height": 0.3,
+    "category": "furniture",
+    "occupancy": null
+  },
+  "net": {
+    "dimensions": [
+      5.0,
+      30.0,
+      5.0
+    ],
+    "faces": [
+      {
+        "id": "front",
+        "polygon": {
+          "outer": [
+            [
+              5.0,
+              5.0
+            ],
+            [
+              10.0,
+              5.0
+            ],
+            [
+              10.0,
+              35.0
+            ],
+            [
+              5.0,
+              35.0
+            ]
+          ],
+          "holes": []
+        }
+      },
+      {
+        "id": "left",
+        "polygon": {
+          "outer": [
+            [
+              0.0,
+              5.0
+            ],
+            [
+              5.0,
+              5.0
+            ],
+            [
+              5.0,
+              35.0
+            ],
+            [
+              0.0,
+              35.0
+            ]
+          ],
+          "holes": []
+        }
+      },
+      {
+        "id": "right",
+        "polygon": {
+          "outer": [
+            [
+              10.0,
+              5.0
+            ],
+            [
+              15.0,
+              5.0
+            ],
+            [
+              15.0,
+              35.0
+            ],
+            [
+              10.0,
+              35.0
+            ]
+          ],
+          "holes": []
+        }
+      },
+      {
+        "id": "top",
+        "polygon": {
+          "outer": [
+            [
+              5.0,
+              0.0
+            ],
+            [
+              10.0,
+              0.0
+            ],
+            [
+              10.0,
+              5.0
+            ],
+            [
+              5.0,
+              5.0
+            ]
+          ],
+          "holes": []
+        }
+      },
+      {
+        "id": "bottom",
+        "polygon": {
+          "outer": [
+            [
+              5.0,
+              35.0
+            ],
+            [
+              10.0,
+              35.0
+            ],
+            [
+              10.0,
+              40.0
+            ],
+            [
+              5.0,
+              40.0
+            ]
+          ],
+          "holes": []
+        }
+      },
+      {
+        "id": "back",
+        "polygon": {
+          "outer": [
+            [
+              5.0,
+              40.0
+            ],
+            [
+              10.0,
+              40.0
+            ],
+            [
+              10.0,
+              70.0
+            ],
+            [
+              5.0,
+              70.0
+            ]
+          ],
+          "holes": []
+        }
+      }
+    ],
+    "hinges": [
+      {
+        "id": "front-left",
+        "parent": "front",
+        "child": "left",
+        "a": [
+          5.0,
+          5.0
+        ],
+        "b": [
+          5.0,
+          35.0
+        ],
+        "angle": 1.5707963267948966
+      },
+      {
+        "id": "front-right",
+        "parent": "front",
+        "child": "right",
+        "a": [
+          10.0,
+          5.0
+        ],
+        "b": [
+          10.0,
+          35.0
+        ],
+        "angle": -1.5707963267948966
+      },
+      {
+        "id": "front-top",
+        "parent": "front",
+        "child": "top",
+        "a": [
+          5.0,
+          5.0
+        ],
+        "b": [
+          10.0,
+          5.0
+        ],
+        "angle": -1.5707963267948966
+      },
+      {
+        "id": "front-bottom",
+        "parent": "front",
+        "child": "bottom",
+        "a": [
+          5.0,
+          35.0
+        ],
+        "b": [
+          10.0,
+          35.0
+        ],
+        "angle": 1.5707963267948966
+      },
+      {
+        "id": "bottom-back",
+        "parent": "bottom",
+        "child": "back",
+        "a": [
+          5.0,
+          40.0
+        ],
+        "b": [
+          10.0,
+          40.0
+        ],
+        "angle": 1.5707963267948966
+      }
+    ],
+    "outline": {
+      "outer": [
+        [
+          0.0,
+          5.0
+        ],
+        [
+          5.0,
+          5.0
+        ],
+        [
+          5.0,
+          0.0
+        ],
+        [
+          10.0,
+          0.0
+        ],
+        [
+          10.0,
+          5.0
+        ],
+        [
+          15.0,
+          5.0
+        ],
+        [
+          15.0,
+          35.0
+        ],
+        [
+          10.0,
+          35.0
+        ],
+        [
+          10.0,
+          70.0
+        ],
+        [
+          5.0,
+          70.0
+        ],
+        [
+          5.0,
+          35.0
+        ],
+        [
+          0.0,
+          35.0
+        ]
+      ],
+      "holes": []
+    }
+  },
+  "slots": [],
+  "presentation": [
+    {
+      "id": "body",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.04,
+            0.0
+          ],
+          [
+            0.04,
+            0.04
+          ],
+          [
+            0.0,
+            0.04
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.3,
+      "component": "body"
+    }
+  ],
+  "published": true,
+  "tuning": {
+    "dimensionRanges": [
+      [
+        5,
+        5
+      ],
+      [
+        30,
+        30
+      ],
+      [
+        5,
+        5
+      ]
+    ],
+    "note": "Published modular dimensions; preserve material demand."
+  }
+}

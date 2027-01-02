@@ -1,8 +1,9 @@
 import 'dart:math' as math;
 import 'dart:ui';
+import '../craft_content/geometry.dart' as core;
+import '../craft_content/math2.dart' as core;
 
-import '../geometry/polygon_union.dart'
-    show polygonSignedArea, splitAllAtIntersections;
+import '../geometry/polygon_union.dart' show polygonSignedArea;
 
 const geometryEpsilon = 1e-7;
 const curveTolerance = 0.001;
@@ -103,174 +104,42 @@ class Region {
   final List<Offset> outer;
   final List<List<Offset>> holes;
   Iterable<List<Offset>> get rings => [outer, ...holes];
-  double get area =>
-      polygonSignedArea(outer).abs() -
-      holes.fold(0.0, (sum, h) => sum + polygonSignedArea(h).abs());
-  double get perimeter => rings.fold(
-    0.0,
-    (sum, ring) =>
-        sum +
-        List.generate(
-          ring.length,
-          (i) => (ring[i] - ring[(i + 1) % ring.length]).distance,
-        ).fold(0.0, (a, b) => a + b),
+  late final core.Polygon2 polygon = core.Polygon2(
+    [for (final p in outer) core.Point2(p.dx, p.dy)],
+    [
+      for (final h in holes) [for (final p in h) core.Point2(p.dx, p.dy)],
+    ],
   );
-  Rect get bounds => Rect.fromLTRB(
-    outer.map((p) => p.dx).reduce(math.min),
-    outer.map((p) => p.dy).reduce(math.min),
-    outer.map((p) => p.dx).reduce(math.max),
-    outer.map((p) => p.dy).reduce(math.max),
-  );
+  static Region _from(core.Polygon2 p) => Region.fromJson(p.toJson());
+  double get area => polygon.area;
+  double get perimeter => polygon.perimeter;
+  Rect get bounds {
+    final b = polygon.bounds;
+    return Rect.fromLTRB(b.left, b.top, b.right, b.bottom);
+  }
+
   bool contains(Offset p, {bool boundary = true}) =>
-      inRing(p, outer, boundary: boundary) &&
-      !holes.any((h) => inRing(p, h, boundary: !boundary));
-  bool get valid =>
-      simplePath(outer, closed: true) &&
-      area > geometryEpsilon &&
-      holes.every(
-        (h) =>
-            simplePath(h, closed: true) &&
-            h.every((p) => inRing(p, outer, boundary: false)),
-      ) &&
-      !_ringsCross(rings.toList());
-  bool containsRegion(Region other) =>
-      measure([this, other], (p) => other.contains(p) && !contains(p)) <
-      geometryEpsilon;
+      polygon.contains(core.Point2(p.dx, p.dy), boundary: boundary);
+  bool get valid => polygon.valid;
+  bool containsRegion(Region other) => polygon.containsPolygon2(other.polygon);
   bool overlaps(Region other) =>
-      measure([this, other], (p) => contains(p) && other.contains(p)) >
-      geometryEpsilon;
-  late final List<List<Offset>> _triangles = _triangulate();
-  List<List<Offset>> get triangles => _triangles;
-  List<List<Offset>> _triangulate() {
-    final result = <List<Offset>>[];
-    for (final quad in slabs([this], contains)) {
-      for (var i = 1; i < quad.length - 1; i++) {
-        final t = [quad[0], quad[i], quad[i + 1]];
-        if (polygonSignedArea(t).abs() > geometryEpsilon) result.add(t);
-      }
-    }
-    return List.unmodifiable(result.map((t) => List<Offset>.unmodifiable(t)));
-  }
-
-  /// Intersect against a union of surface fragments, retaining disconnected
-  /// pieces and holes through the same boundary reconstruction as subtraction.
-  List<Region> clipTo(List<Region> surfaces) => _regionsFromCells(
-    slabs([
-      this,
-      ...surfaces,
-    ], (p) => contains(p) && surfaces.any((r) => r.contains(p))),
-  );
-
-  List<Region> subtract(Region cut) {
-    final cells = slabs([this, cut], (p) => contains(p) && !cut.contains(p));
-    return _regionsFromCells(cells);
-  }
-
-  /// Material union: retain every cell covered by either input and cancel
-  /// shared internal boundaries, preserving holes and disconnected results.
-  List<Region> union(Region other) => _regionsFromCells(
-    slabs([this, other], (p) => contains(p) || other.contains(p)),
-  );
-
-  static List<Region> _regionsFromCells(List<List<Offset>> cells) {
-    if (cells.isEmpty) return [];
-    final loops = _cellBoundaries(cells).map(simplifyRing).toList();
-    final outers = loops
-        .where(
-          (r) => !loops.any(
-            (s) =>
-                !identical(r, s) &&
-                polygonSignedArea(s).abs() > polygonSignedArea(r).abs() &&
-                inRing(r.first, s, boundary: false),
-          ),
-        )
-        .toList();
-    return [
-      for (final o in outers)
-        Region(
-          o,
-          loops
-              .where(
-                (r) => !identical(r, o) && inRing(r.first, o, boundary: false),
-              )
-              .toList(),
-        ),
-    ];
-  }
-
-  Map<String, dynamic> toJson() => {
-    'outer': encodePoints(outer),
-    'holes': holes.map(encodePoints).toList(),
-  };
+      bounds.overlaps(other.bounds) && polygon.overlaps(other.polygon);
+  late final List<List<Offset>> triangles = [
+    for (final t in polygon.triangles) [for (final p in t) Offset(p.dx, p.dy)],
+  ];
+  List<Region> clipTo(List<Region> surfaces) => polygon
+      .clipTo(surfaces.map((s) => s.polygon).toList())
+      .map(_from)
+      .toList();
+  List<Region> subtract(Region cut) =>
+      polygon.subtract(cut.polygon).map(_from).toList();
+  List<Region> union(Region other) =>
+      polygon.union(other.polygon).map(_from).toList();
+  Map<String, dynamic> toJson() => polygon.toJson();
   factory Region.fromJson(Map<String, dynamic> json) => Region(
     decodePoints(json['outer']),
-    (json['holes'] as List).map(decodePoints).toList(),
+    [for (final h in json['holes'] ?? []) decodePoints(h)],
   );
-}
-
-/// Slab cells have disjoint interiors and CCW winding. Split seams at all
-/// T-junctions, then cancel opposing half-edges. Unlike centroid-classified
-/// polygon union this also preserves disconnected components of equal area.
-List<List<Offset>> _cellBoundaries(List<List<Offset>> cells) {
-  String key(Offset p) => '${(p.dx * 1e7).round()},${(p.dy * 1e7).round()}';
-  final boundary = <(String, String), (Offset, Offset)>{};
-  for (final e in splitAllAtIntersections(cells.expand(edges).toList())) {
-    final a = key(e.$1), b = key(e.$2);
-    if (a == b) continue;
-    if (boundary.containsKey((b, a))) {
-      boundary.remove((b, a));
-    } else {
-      boundary[(a, b)] = e;
-    }
-  }
-  final result = <List<Offset>>[];
-  while (boundary.isNotEmpty) {
-    final first = boundary.entries.first;
-    var current = first.key;
-    final ring = <Offset>[];
-    while (true) {
-      final segment = boundary.remove(current);
-      if (segment == null) throw StateError('Unclosed polygon boundary');
-      ring.add(segment.$1);
-      if (current.$2 == first.key.$1) break;
-      final options = boundary.keys.where((k) => k.$1 == current.$2).toList();
-      if (options.isEmpty) throw StateError('Unclosed polygon boundary');
-      // At a point contact, follow the sharpest right turn to keep islands
-      // separate rather than produce a self-touching ring.
-      final incoming = segment.$2 - segment.$1;
-      double angle((String, String) edge) {
-        final e = boundary[edge]!;
-        final d = e.$2 - e.$1;
-        return math.atan2(
-          cross(incoming, d),
-          incoming.dx * d.dx + incoming.dy * d.dy,
-        );
-      }
-
-      options.sort((a, b) => angle(a).compareTo(angle(b)));
-      current = options.first;
-    }
-    if (ring.length >= 3) result.add(ring);
-  }
-  return result;
-}
-
-bool _ringsCross(List<List<Offset>> rings) {
-  for (var i = 0; i < rings.length; i++) {
-    for (var j = i + 1; j < rings.length; j++) {
-      for (final a in edges(rings[i])) {
-        for (final b in edges(rings[j])) {
-          if (segmentsTouch(a.$1, a.$2, b.$1, b.$2)) return true;
-        }
-      }
-      if (i > 0 &&
-          (inRing(rings[i].first, rings[j]) ||
-              inRing(rings[j].first, rings[i]))) {
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 Iterable<(Offset, Offset)> edges(List<Offset> ring) sync* {

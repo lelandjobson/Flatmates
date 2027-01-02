@@ -39,7 +39,7 @@ extension RoomResidencies on RoomBuilderController {
       !productionBusy && !friends.values.any(needsResidency);
 
   bool _bedInTile(RoomEntity bed, String tile) {
-    if (bed.item != RoomItem.bed && bed.item != RoomItem.twinBed) return false;
+    if (!bed.item.hasRole('bed')) return false;
     final center = bed.frame.point(bed.object.region.bounds.center);
     final floor = surface(tile, 'floor');
     return floor != null &&

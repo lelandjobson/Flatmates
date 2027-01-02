@@ -334,11 +334,7 @@ class ObjectGraph {
       final bottom = points.map((p) => p.y).reduce(math.min);
       final top =
           points.map((p) => p.y).reduce(math.max) +
-          (e.item.isOpening
-              ? 0
-              : e.item == RoomItem.bed
-              ? .3
-              : e.item.height);
+          (e.item.isOpening ? 0 : e.item.collisionHeight);
       final polygon = Region(points.map((p) => Offset(p.x, -p.z)).toList());
       final center = points.reduce((a, b) => a + b) / points.length.toDouble();
       center.y = (bottom + top) / 2;

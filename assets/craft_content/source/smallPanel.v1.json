@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "id": "smallPanel",
+  "revision": 1,
+  "label": "Small panel",
+  "shortName": "PNL-SM",
+  "legacy": true,
+  "kind": "part",
+  "workSize": 0,
+  "iconView": "isometric",
+  "readingEnergyCost": 25.0,
+  "room": {
+    "size": [
+      0.2,
+      0.2
+    ],
+    "height": 0.035,
+    "category": "furniture",
+    "occupancy": null
+  },
+  "net": {
+    "template": "box",
+    "dimensions": [
+      30.0,
+      30.0,
+      4.0
+    ]
+  },
+  "slots": [],
+  "presentation": [
+    {
+      "id": "body",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.2,
+            0.0
+          ],
+          [
+            0.2,
+            0.2
+          ],
+          [
+            0.0,
+            0.2
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.035
+    }
+  ]
+}

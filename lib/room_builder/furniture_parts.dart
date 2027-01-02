@@ -42,47 +42,31 @@ List<FurniturePart> furnitureParts(RoomEntity e) {
         )
       : footprint;
   final h = e.item.height;
-  void legs(double height) {
-    for (var x in [b.left, b.right - .035]) {
-      for (var y in [b.top, b.bottom - .035]) {
-        box(
-          'leg-${x == b.left ? 0 : 1}-${y == b.top ? 0 : 1}',
-          Rect.fromLTWH(x, y, .035, .035),
-          0,
-          height,
-        );
-      }
-    }
-  }
-
-  switch (e.item) {
-    case RoomItem.desk:
-      legs(h - .035);
-      box('top', b, h - .035, .035);
-    case RoomItem.chair:
-      legs(.19);
-      box('seat', b, .19, .035);
-      box('back', Rect.fromLTWH(b.left, b.top, b.width, .025), .225, h - .225);
-    case RoomItem.bedBase:
-      legs(.08);
-      box('platform', b, .08, .02);
-    case RoomItem.bed:
-    case RoomItem.twinBed:
-      legs(.1);
-      box('mattress', b, .1, .12);
-      box('head', Rect.fromLTWH(b.left, b.top, b.width, .025), .05, .3);
-    case RoomItem.lamp:
-      box('base', b.deflate(.025), 0, .025);
-      box(
-        'stem',
-        Rect.fromCenter(center: b.center, width: .025, height: .025),
-        .025,
-        .29,
+  final content = e.item.content;
+  if (content != null) {
+    for (final m in content.presentation.where((m) => m['region'] != null)) {
+      final r = Region.fromJson(m['region']);
+      Offset place(Offset p) => rotatePlacementPoint(
+        p + b.topLeft,
+        footprint.center,
+        e.quarterTurns,
+        e.alignment,
       );
-      box('shade', b, .315, .135);
-    case RoomItem.rug:
-      box('body', b, 0, h);
-      box('weave', b.deflate(.035), h, .001);
+      result.add(
+        FurniturePart(
+          m['id'],
+          Region(
+            r.outer.map(place).toList(),
+            r.holes.map((h) => h.map(place).toList()).toList(),
+          ),
+          (m['base'] as num).toDouble(),
+          (m['height'] as num).toDouble(),
+        ),
+      );
+    }
+    return result;
+  }
+  switch (e.item) {
     case RoomItem.window:
       const w = .025;
       box('left', Rect.fromLTWH(b.left, b.top, w, b.height), 0, h);

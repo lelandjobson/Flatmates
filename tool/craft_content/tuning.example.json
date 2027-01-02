@@ -1,0 +1,11 @@
+{
+  "maxCandidates": 6,
+  "secondsPerJob": 5,
+  "minPartAreaRatio": 1,
+  "parts": [
+    {"craft": {"id": "leg", "revision": 2}, "dimensionRanges": [[5,5],[30,35],[5,5]], "step": 5},
+    {"craft": {"id": "smallPanel", "revision": 2}, "dimensionRanges": [[25,30],[30,30],[5,5]], "step": 5},
+    {"craft": {"id": "widePanel", "revision": 2}, "dimensionRanges": [[55,60],[30,30],[5,5]], "step": 5}
+  ],
+  "jobs": ["tool/craft_content/jobs/desk-v2.json", "tool/craft_content/jobs/chair-v2.json", "tool/craft_content/jobs/desk-chair-v2.json"]
+}

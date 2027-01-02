@@ -3,10 +3,44 @@ import 'dart:ui';
 import '../protoplane/geometry.dart';
 import 'catalog.dart';
 import 'model.dart';
+import 'assembly_slots.dart';
+import 'blueprint_engine.dart';
+
+/// Invalid sheets remain editable; only crafting and publishing require a
+/// valid layout. Passing displayed sheets also supports live drag feedback.
+extension PaperSheetLayout on CraftSpace {
+  String? sheetPlacementIssue(
+    Rect bounds, {
+    String? excluding,
+    Iterable<CraftNode>? sheets,
+  }) {
+    if (bounds.left < 0 ||
+        bounds.top < 0 ||
+        bounds.right > extent ||
+        bounds.bottom > extent) {
+      return 'Move inside the crafting area';
+    }
+    if ((sheets ?? nodes).any(
+      (n) =>
+          n.id != excluding &&
+          n.type == CraftNodeKind.sheet &&
+          n.bounds.overlaps(bounds),
+    )) {
+      return 'Separate overlapping sheets';
+    }
+    return null;
+  }
+}
 
 /// Shared deterministic engine: gestures never own material or reward state.
 class PaperCraftEngine {
-  PaperCraftEngine(this.economy, this.space, {this.day = 1});
+  PaperCraftEngine(
+    this.economy,
+    this.space, {
+    this.day = 1,
+    this.finishBatchesOnly = false,
+  });
+  final bool finishBatchesOnly;
   final int day;
   final PaperEconomy economy;
   final CraftSpace space;
@@ -29,6 +63,8 @@ class PaperCraftEngine {
   }) {
     final sheet = sheetFor(pattern);
     if (sheet == null) return 'Place the pattern on one sheet';
+    final sheetIssue = sheetPlacementIssue(sheet.bounds, excluding: sheet.id);
+    if (sheetIssue != null) return sheetIssue;
     if ((patterns ?? space.nodes).any(
       (other) =>
           other.id != pattern.id &&
@@ -49,7 +85,7 @@ class PaperCraftEngine {
     if (sheet == null) return double.infinity;
     final existing = [sheet.region, ...cuts ?? sheet.cuts];
     var length = 0.0;
-    for (final (a, b) in edges(pattern.region.outer)) {
+    for (final (a, b) in pattern.region.rings.expand(edges)) {
       final v = b - a, vv = v.distanceSquared;
       final covered = <(double, double)>[];
       for (final r in existing) {
@@ -77,18 +113,11 @@ class PaperCraftEngine {
     return length;
   }
 
-  String? sheetPlacementIssue(Rect bounds, {String? excluding}) {
-    if (!within(bounds)) return 'Move inside the crafting area';
-    if (space.nodes.any(
-      (n) =>
-          n.id != excluding &&
-          n.type == CraftNodeKind.sheet &&
-          n.bounds.overlaps(bounds),
-    )) {
-      return 'Sheets cannot overlap';
-    }
-    return null;
-  }
+  String? sheetPlacementIssue(
+    Rect bounds, {
+    String? excluding,
+    Iterable<CraftNode>? sheets,
+  }) => space.sheetPlacementIssue(bounds, excluding: excluding, sheets: sheets);
 
   String? addSheet(String color, Offset at) {
     if (!paperColors.containsKey(color)) return 'Choose paper';
@@ -98,12 +127,6 @@ class PaperCraftEngine {
       at,
       color: color,
     );
-    final issue = sheetPlacementIssue(node.bounds);
-    if (issue != null) return issue;
-    if (!space.automated) {
-      if ((space.paper[color] ?? 0) == 0) return 'Buy or transfer paper';
-      space.paper[color] = space.paper[color]! - 1;
-    }
     space.nodes.add(node);
     return null;
   }
@@ -159,8 +182,8 @@ class PaperCraftEngine {
       item: source.item,
     );
     if (!within(copy.bounds)) return 'Move inside the crafting area';
-    if (kind == CraftNodeKind.item && !space.inventory.take(source.item!)) {
-      return 'No matching item in inventory';
+    if (!space.automated && source.item != null) {
+      return 'Duplicate the source pattern';
     }
     space.nodes.add(copy);
     return null;
@@ -193,21 +216,27 @@ class PaperCraftEngine {
     }
     final issue = placementIssue(pattern);
     if (issue != null) return issue;
-    final cost = cutCost(pattern);
-    if (economy.work + 1e-6 < cost) return 'Not enough work today';
+
     final sheet = sheetFor(pattern)!;
+    pattern.sheet = sheet.id;
+    pattern.cutShape = pattern.region;
     sheet.cuts.add(pattern.region);
     pattern.color = sheet.color;
     pattern.type = CraftNodeKind.cutout;
-    economy.work = math.max(0, economy.work - cost);
+    pattern.progress = 1;
     return null;
   }
 
   String? fold(CraftNode node) {
     if (node.type != CraftNodeKind.cutout) return 'Choose a punched piece';
-    node.item = CraftItem(node.definition, [node.color]);
+    node.item = CraftItem(
+      node.definition,
+      [node.color],
+      '',
+      node.contentRevision,
+    );
     node.type = CraftNodeKind.item;
-    if (_route(node, node.item!)) _forget(node);
+    node.progress = 1;
     completePersonalAssemblies();
     return null;
   }
@@ -218,6 +247,19 @@ class PaperCraftEngine {
         target.item != null) {
       return 'This ingredient is not needed';
     }
+    final slots = assemblySlots(target.definition, target.contentRevision)
+        .where((s) => s.kind == item.kind && s.revision == item.contentRevision)
+        .length;
+    if (target.ingredients
+            .where(
+              (i) =>
+                  i.kind == item.kind &&
+                  i.contentRevision == item.contentRevision,
+            )
+            .length >=
+        slots) {
+      return 'Choose the matching content revision';
+    }
     target.ingredients.add(item);
     completePersonalAssemblies();
     return null;
@@ -225,35 +267,117 @@ class PaperCraftEngine {
 
   void completePersonalAssemblies() {
     if (space.automated) return;
-    final limit = space.nodes.length + 1;
-    for (var iteration = 0; iteration < limit; iteration++) {
+    // Repeated passes propagate nested completion, while preserving every node.
+    for (var pass = 0; pass <= space.nodes.length; pass++) {
       var changed = false;
-      for (final n in space.nodes.toList()) {
-        if (n.type != CraftNodeKind.assembly ||
-            n.remaining.values.any((c) => c > 0)) {
-          continue;
+      for (final n in space.nodes.where(
+        (n) => n.type == CraftNodeKind.assembly,
+      )) {
+        if (n.attachments.isNotEmpty) {
+          n.ingredients.clear();
+          for (final slot in assemblySlots(n.definition, n.contentRevision)) {
+            final child = space.node(n.attachments[slot.id] ?? '');
+            if (child?.item != null) n.ingredients.add(child!.item!);
+          }
         }
-        final cost = craftDefinitions[n.definition]!.assemblyWork;
-        if (economy.work < cost) continue;
-        economy.work -= cost;
-        n.item = _assembled(n);
-        n.ingredients.clear();
-        n.type = CraftNodeKind.item;
-        if (_route(n, n.item!)) _forget(n);
-        changed = true;
+        final ready = n.remaining.values.every((c) => c == 0);
+        final next = ready ? _assembled(n) : null;
+        if (next?.key != n.item?.key) changed = true;
+        n.item = next;
+        n.progress = ready ? 1 : 0;
       }
       if (!changed) break;
     }
   }
 
-  CraftItem _assembled(CraftNode n) {
-    final colors = <String>[];
-    for (final key in craftDefinitions[n.definition]!.inputs.keys) {
-      for (final i in n.ingredients.where((i) => i.kind == key)) {
-        colors.addAll(i.colors);
+  String? attach(CraftNode target, CraftNode source, String slotId) {
+    final slot = assemblySlots(
+      target.definition,
+      target.contentRevision,
+    ).where((s) => s.id == slotId).firstOrNull;
+    if (source.item == null ||
+        slot == null ||
+        source.item!.kind != slot.kind ||
+        source.item!.contentRevision != slot.revision ||
+        target.attachments.containsKey(slotId) ||
+        source.parentAssembly != null) {
+      return 'Choose an empty matching slot';
+    }
+    for (
+      CraftNode? parent = target;
+      parent != null;
+      parent = space.node(parent.parentAssembly ?? '')
+    ) {
+      if (parent.id == source.id) return 'Assemblies cannot contain themselves';
+    }
+    target.attachments[slotId] = source.id;
+    source.parentAssembly = target.id;
+    completePersonalAssemblies();
+    return null;
+  }
+
+  String? detach(CraftNode target, String slotId) {
+    final source = space.node(target.attachments[slotId] ?? '');
+    if (source == null) return 'Choose an attached component';
+    Offset? spot;
+    for (var radius = 1; radius < space.extent / 30 && spot == null; radius++) {
+      for (var y = -radius; y <= radius && spot == null; y++) {
+        for (var x = -radius; x <= radius; x++) {
+          if (math.max(x.abs(), y.abs()) != radius) continue;
+          final at = target.at + Offset(x * 30, y * 30);
+          final bounds = source.bounds.shift(at - source.at);
+          if (within(bounds) &&
+              !space.nodes.any(
+                (n) =>
+                    n.visible &&
+                    n.id != source.id &&
+                    n.type != CraftNodeKind.sheet &&
+                    n.bounds.overlaps(bounds),
+              )) {
+            spot = at;
+            break;
+          }
+        }
       }
     }
-    return CraftItem(n.definition, colors);
+    if (spot == null) return 'Make space beside the assembly';
+    source.at = spot;
+    source.parentAssembly = null;
+    target.attachments.remove(slotId);
+    target.ingredients.clear();
+    target.item = null;
+    completePersonalAssemblies();
+    return null;
+  }
+
+  String? moveAttachment(CraftNode target, String from, String to) {
+    final source = space.node(target.attachments[from] ?? '');
+    final slot = assemblySlots(
+      target.definition,
+      target.contentRevision,
+    ).where((s) => s.id == to).firstOrNull;
+    if (source == null ||
+        slot?.kind != source.item?.kind ||
+        slot?.revision != source.item?.contentRevision ||
+        target.attachments.containsKey(to)) {
+      return 'Choose an empty matching slot';
+    }
+    target.attachments.remove(from);
+    target.attachments[to] = source.id;
+    completePersonalAssemblies();
+    return null;
+  }
+
+  CraftItem _assembled(CraftNode n) {
+    final colors = <String>[];
+    final remaining = [...n.ingredients];
+    for (final slot in assemblySlots(n.definition, n.contentRevision)) {
+      final i = remaining.indexWhere(
+        (i) => i.kind == slot.kind && i.contentRevision == slot.revision,
+      );
+      if (i >= 0) colors.addAll(remaining.removeAt(i).colors);
+    }
+    return CraftItem(n.definition, colors, '', n.contentRevision);
   }
 
   String? connect(String from, String to) {
@@ -296,6 +420,21 @@ class PaperCraftEngine {
       if (target != null &&
           target.item == null &&
           (target.remaining[item.kind] ?? 0) > 0) {
+        final slots = assemblySlots(target.definition, target.contentRevision)
+            .where(
+              (s) => s.kind == item.kind && s.revision == item.contentRevision,
+            )
+            .length;
+        if (target.ingredients
+                .where(
+                  (i) =>
+                      i.kind == item.kind &&
+                      i.contentRevision == item.contentRevision,
+                )
+                .length >=
+            slots) {
+          continue;
+        }
         target.ingredients.add(item);
         space.cursors[source.id] = index + 1;
         return true;
@@ -319,6 +458,7 @@ class PaperCraftEngine {
   /// Returns actual work consumed; no frame time or animation affects production.
   double produce(double budget) {
     if (!space.automated || budget <= 0) return 0;
+    if (space.blueprints.isNotEmpty) return produceBlueprints(budget);
     final original = budget;
     space.issue = null;
     for (var turn = 0; turn < 10000; turn++) {
@@ -342,7 +482,7 @@ class PaperCraftEngine {
             assembly.remaining.values.any((n) => n > 0)) {
           continue;
         }
-        final cost = craftDefinitions[assembly.definition]!.assemblyWork;
+        final cost = assembly.craft.assemblyWork;
         final spend = math.min(budget, math.max(0, cost - assembly.progress));
         assembly.progress += spend;
         budget -= spend;
@@ -367,6 +507,7 @@ class PaperCraftEngine {
             .toList();
         if (patterns.isEmpty) continue;
         if (!sheet.active) {
+          if (finishBatchesOnly) continue;
           final cuts = <Region>[];
           var valid = true;
           for (final p in patterns) {
@@ -406,7 +547,12 @@ class PaperCraftEngine {
           budget -= spend;
           if (spend > 0) changed = true;
           if (p.progress + 1e-6 >= cost) {
-            p.item = CraftItem(p.definition, [sheet.color]);
+            p.item = CraftItem(
+              p.definition,
+              [sheet.color],
+              '',
+              p.contentRevision,
+            );
             p.progress = 0;
             sheet.cuts.add(p.region);
             sheet.completed.add(p.id);
@@ -429,18 +575,49 @@ class PaperCraftEngine {
   }
 
   bool locked(CraftNode n) =>
-      n.active ||
-      n.progress > 0 ||
-      n.item != null && n.type != CraftNodeKind.item ||
-      n.type == CraftNodeKind.pattern &&
-          space.nodes.any(
-            (s) =>
-                s.type == CraftNodeKind.sheet &&
-                s.active &&
-                s.region.containsRegion(n.region),
-          );
+      space.automated &&
+      (n.active ||
+          n.progress > 0 ||
+          n.item != null && n.type != CraftNodeKind.item ||
+          n.type == CraftNodeKind.pattern &&
+              space.nodes.any(
+                (s) =>
+                    s.type == CraftNodeKind.sheet &&
+                    s.active &&
+                    s.region.containsRegion(n.region),
+              ));
   String? remove(CraftNode n) {
     if (locked(n)) return 'Finish the current batch first';
+    if (n.parentAssembly != null) {
+      return detach(
+        space.node(n.parentAssembly!)!,
+        space
+            .node(n.parentAssembly!)!
+            .attachments
+            .entries
+            .firstWhere((e) => e.value == n.id)
+            .key,
+      );
+    }
+    if (n.type == CraftNodeKind.sheet &&
+        space.nodes.any((p) => p.sheet == n.id)) {
+      return 'Remove the sheet’s parts first';
+    }
+    if (n.attachments.isNotEmpty) {
+      for (final slot in n.attachments.keys.toList()) {
+        final issue = detach(n, slot);
+        if (issue != null) return issue;
+      }
+      n.ingredients.clear();
+    }
+    if (n.sheet != null && n.cutShape != null) {
+      space
+          .node(n.sheet!)
+          ?.cuts
+          .removeWhere(
+            (r) => r.toJson().toString() == n.cutShape!.toJson().toString(),
+          );
+    }
     final items = n.ingredients;
     final spots = <Offset>[];
     for (
@@ -475,9 +652,7 @@ class PaperCraftEngine {
         CraftNode(space.nextId(), CraftNodeKind.item, spots[i], item: items[i]),
       );
     }
-    if (n.type == CraftNodeKind.sheet && !space.automated && n.cuts.isEmpty) {
-      space.paper.update(n.color, (v) => v + 1, ifAbsent: () => 1);
-    }
+
     _forget(n);
     return null;
   }

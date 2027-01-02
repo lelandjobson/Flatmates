@@ -8,7 +8,7 @@ import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/presentation.dart';
 import 'package:flatmates/room_builder/dev_tools.dart';
 import 'view_test.dart' show screenshot;
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 void main() {
   setUpAll(loadScreenshotFonts);

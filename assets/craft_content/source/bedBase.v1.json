@@ -1,0 +1,236 @@
+{
+  "schema": 1,
+  "id": "bedBase",
+  "revision": 1,
+  "label": "Bed base",
+  "shortName": "BED-BASE",
+  "legacy": true,
+  "kind": "assembly",
+  "workSize": 0,
+  "iconView": "isometric",
+  "readingEnergyCost": 25.0,
+  "room": {
+    "size": [
+      0.4,
+      0.7
+    ],
+    "height": 0.1,
+    "category": "furniture",
+    "occupancy": {
+      "version": 1,
+      "surfaces": [
+        {
+          "id": "platform",
+          "region": {
+            "outer": [
+              [
+                -0.2,
+                -0.35
+              ],
+              [
+                0.2,
+                -0.35
+              ],
+              [
+                0.2,
+                0.35
+              ],
+              [
+                -0.2,
+                0.35
+              ]
+            ],
+            "holes": []
+          },
+          "height": 0.1,
+          "placement": [
+            0.0,
+            0.0
+          ],
+          "anchors": [
+            [
+              0.0,
+              0.0
+            ]
+          ],
+          "entries": [
+            1,
+            2,
+            3
+          ],
+          "posture": "rest",
+          "roam": true
+        }
+      ]
+    }
+  },
+  "slots": [
+    {
+      "id": "leg-0-0",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "leg-0-1",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "leg-1-0",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "leg-1-1",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "platform",
+      "part": {
+        "id": "widePanel",
+        "revision": 1
+      }
+    }
+  ],
+  "presentation": [
+    {
+      "id": "leg-0-0",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.035,
+            0.0
+          ],
+          [
+            0.035,
+            0.03500000000000003
+          ],
+          [
+            0.0,
+            0.03500000000000003
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.08
+    },
+    {
+      "id": "leg-0-1",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.6649999999999999
+          ],
+          [
+            0.035,
+            0.6649999999999999
+          ],
+          [
+            0.035,
+            0.7
+          ],
+          [
+            0.0,
+            0.7
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.08
+    },
+    {
+      "id": "leg-1-0",
+      "region": {
+        "outer": [
+          [
+            0.365,
+            0.0
+          ],
+          [
+            0.4,
+            0.0
+          ],
+          [
+            0.4,
+            0.03500000000000003
+          ],
+          [
+            0.365,
+            0.03500000000000003
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.08
+    },
+    {
+      "id": "leg-1-1",
+      "region": {
+        "outer": [
+          [
+            0.365,
+            0.6649999999999999
+          ],
+          [
+            0.4,
+            0.6649999999999999
+          ],
+          [
+            0.4,
+            0.7
+          ],
+          [
+            0.365,
+            0.7
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.08
+    },
+    {
+      "id": "platform",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.4,
+            0.0
+          ],
+          [
+            0.4,
+            0.7
+          ],
+          [
+            0.0,
+            0.7
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.08,
+      "height": 0.02
+    }
+  ]
+}

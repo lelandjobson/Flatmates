@@ -125,7 +125,7 @@ void main() {
     );
 
     testWidgets(
-      'loose items store across the whole toolbar and restore on full inventory with $kind',
+      'authoring products cannot enter real inventory from the toolbar with $kind',
       (tester) async {
         tester.view.physicalSize = const Size(800, 800);
         tester.view.devicePixelRatio = 1;
@@ -155,28 +155,10 @@ void main() {
         }
 
         await drop();
-        expect(w.paper!.personal.node('loose'), isNull);
-        expect(w.paper!.personal.inventory.count(item), 1);
-        w.history(false);
-        await tester.pumpAndSettle();
-        expect(w.paper!.personal.node('loose')!.at, const Offset(220, 230));
+        expect(w.paper!.personal.node('loose'), isNotNull);
         expect(w.paper!.personal.inventory.count(item), 0);
-        w.editPaper((e) {
-          e.personal.inventory.stacks.clear();
-          expect(
-            e.personal.inventory.add(
-              CraftItem('chair'),
-              e.personal.inventory.capacity * 100,
-            ),
-            true,
-          );
-          return null;
-        });
-        await tester.pumpAndSettle();
-        await drop();
-        expect(w.paper!.personal.node('loose')!.at, const Offset(220, 230));
-        expect(w.paper!.personal.inventory.count(item), 0);
-        expect(state.error, 'Inventory is full');
+        expect(find.byTooltip('Store item'), findsNothing);
+        expect(state.error, isNot('Inventory is full'));
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },

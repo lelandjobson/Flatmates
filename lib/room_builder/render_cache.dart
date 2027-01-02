@@ -10,6 +10,7 @@ import 'floor_edges.dart';
 import 'wall_edges.dart';
 import 'volume_creation.dart';
 import '../paper_crafting/catalog.dart';
+import '../paper_crafting/assembly_slots.dart';
 
 /// Geometry follows model changes; panning, selection and fades only change
 /// presentation. Weak keys release old surface/element versions after history.
@@ -41,13 +42,18 @@ class RoomRenderCache {
     final result = _items[entity] ??= colors == null
         ? _batchItem(entity)
         : presentation.itemMeshes(entity);
-    for (final (index, mesh) in result.indexed) {
+    for (final mesh in result) {
       mesh.material = MaterialModel(
         color: volumeCreationColor(
           tint ??
               (colors == null
                   ? presentation.roomWallColor
-                  : paperColors[colors[index % colors.length]]!),
+                  : paperColors[assemblyPartColor(
+                      entity.item.name,
+                      mesh.id.substring(entity.id.length + 1),
+                      colors,
+                      entity.item.revision,
+                    )]!),
           creationProgress,
         ),
         doubleSided: true,

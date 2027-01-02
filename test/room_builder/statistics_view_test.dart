@@ -5,11 +5,10 @@ import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/room_builder/statistics.dart';
 import 'package:flatmates/room_builder/statistics_widgets.dart';
-import 'package:flatmates/paper_crafting/economy_widgets.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'view_test.dart' show app, screenshot;
 import 'move_test.dart' show furniture;
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -39,7 +38,6 @@ void main() {
         await tester.ensureVisible(find.byTooltip('Statistics'));
         await tester.tap(find.byTooltip('Statistics'));
         await tester.pumpAndSettle();
-        expect(find.byType(FinanceTools), findsNothing);
         RoomHeatmapPainter painter() =>
             tester
                     .widget<CustomPaint>(find.byKey(const Key('room-heatmap')))

@@ -11,7 +11,7 @@ import 'package:flatmates/screens/room_builder_view.dart';
 import 'editing_helpers.dart';
 import 'move_test.dart' show furniture;
 import 'view_test.dart' show app, screenshot;
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 ({RoomBuilderController world, RoomEntity desk, RoomEntity bed}) fixture() {
   final world = RoomBuilderController();

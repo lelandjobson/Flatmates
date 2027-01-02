@@ -4,7 +4,13 @@ Room Builder now uses physical paper, semantic components, shared work areas,
 slot inventories, and daily rent. The standalone pipeline and unfold routes keep
 their own behavior and state.
 
-## Crafting
+## Crafting blueprints
+
+P is a free authoring workspace. Paper samples, cutting, folding, and assembly
+consume no inventory or daily work. Finished components stay on the canvas;
+finished assemblies stay in their 3D viewports with a full progress bar.
+Authoring products cannot be stored, sold, or placed in the room. Actual products
+come from friends executing saved crafting blueprints.
 
 The room view’s scrollable work-area tabs on the right open inset panels with
 rounded corners on all sides and the blurred 3D world visible around every edge.
@@ -25,7 +31,7 @@ The room and crafting rails share screen-space top/bottom anchors and a session
 scroll position, so opening or closing crafting keeps visible tabs at the same
 vertical positions, including on devices with safe-area insets. Selecting a tab
 already in view does not recenter the rail.
-Previous/next arrows inside crafting cycle through areas and wrap at either end.
+Crafting has no top area/settings bar; workspace switching uses the side tabs.
 Left-side tabs
 scroll vertically and read bottom to top. The active tab is white with black
 text; every tab has a rectangular strip along its left edge matching its canvas
@@ -33,125 +39,146 @@ background. Dark pastel themes cycle in creation order and stay stable across
 removals and saved worlds. Crafting scroll regions hide scrollbars while keeping
 wheel and touch scrolling. Personal is P; furniture workspaces receive stable
 letter designators (A, B, …, skipping P, then AA, AB, …). Furniture names remain
-in the selected workspace header and accessibility labels. Tabs retain each workspace's camera during the session and clear transient
+in accessibility labels. Tabs retain each workspace's camera during the session and clear transient
 piece selections when switching. A removed workspace falls back to P.
 
-Select chooses and drags pieces. Its action menu starts with Move, selected by
-default. Rotate switches to the shared rotation ring, snapped to 15 degrees;
-Move switches back to dragging. There is no separate Transform tool or Rotate 15°
-button. Dragging blank canvas pans the camera; there is no separate Pan tool.
-Rapidly double-clicking or double-tapping a placed blueprint (within 220 ms)
-toggles between Move and its rotation gizmo without changing its angle. A single
-tap still selects immediately and preserves the selected blueprint's current
-mode; dragging or switching tools clears the double-tap sequence.
-Rotation and mirroring preserve the piece's center. The action panel includes
-Punch/Fold, Mirror, Duplicate, Delete, and item storage or assembly orbit where
-applicable. Duplicate copies blueprint geometry without cloning spent work or
-ingredients; cutouts duplicate as reusable patterns, and finished item copies
-withdraw matching inventory. Sheet copies consume new paper.
+Each area initially fits its visible contents, including placed crafting blueprints
+and papers outside the area. Empty areas start centered on the full crafting area.
+Returning to a visited tab preserves its camera pose. Panning is
+unrestricted in every direction; Fit remains available to frame existing work.
+A small top-center minimap draws the area and a white outlined, translucent
+camera rectangle, clipped to the area's bounds. It fades in over 50 ms while
+panning or zooming, holds for 250 ms after release, then fades out over 150 ms.
+It paints only these rectangles, not a second copy of the scene.
 
-Blueprints opens a centered, searchable catalog. A small swipeable category strip
-selects Components, Furniture, or Rugs; tapping a category centers and activates it.
-The row above contains draggable items with 85%-opaque backgrounds and paging carets.
-Returning a dragged blueprint to the catalog cancels placement. Search uses the device keyboard and ranks close
-name matches, including minor misspellings. Tiles combine their unfolded outline (ingredient outlines for assemblies) with a
-shaded corner-isometric preview of the finished object. Loose items and inventory
-use the same finished-object view. Selecting a tile shows an outline at the square reticle. The browser
-collapses to clear the canvas, retaining its search when reopened. Pan to aim,
-then tap away from the reticle to place the preview. Tapping near the reticle
-opens rotation/reflection actions; tapping away dismisses those actions first.
-Craft definitions provide a full name and a stable short name shared by blueprints,
-patterns, and finished items: for example, Small panel / PNL-SM. Search matches both;
-tooltips use full names. Previews and placed parts show the same short label above their bounds. Names shrink to
-fit the piece width, with opaque backing matching the current crafting canvas.
-Canvas tools → Piece names toggles these labels; the preference is saved with
-the world's UI settings.
+The toolbar provides Select, Marquee, Crafting blueprints, Paper, the existing
+pattern/assembly catalog, and Canvas tools. Controls wrap on narrow screens.
+Personal crafting and isolated blueprint editing have no inventory controls;
+tangible personal stock remains accessible through Room Builder inventory.
+Paper swatches provide free samples of every color without requiring stock.
+Production work areas retain Inventory for their supplies and finished goods.
+Their canvases accept saved crafting blueprints only; stock transfers continue
+through inventories.
 
-Paper and finished crafts share the same Inventory grid in the crafting workspace
-and Room Builder. Only occupied rows and the last row's spare slots are shown;
-there are no separate paper pages or side trays. Drag paper from Inventory onto
-the canvas to preview the snapped 100×100 sheet: a 100 ms pause, an accelerating 180 ms outline expansion,
-then a 400 ms fade to a translucent fill. The outline and fill turn red when
-the snapped sheet overlaps another sheet or extends outside the crafting area,
-using the same placement validation as the drop. All invalid-placement colors
-fade in and out over 200 ms, independently of the reveal animation. The reveal runs independently of input;
-quick drops commit immediately and reduced motion shows the full preview at once.
-Moving back over Inventory or away from the canvas removes the preview; returning
-to the canvas starts a fresh reveal. Dropped sheets have a more opaque fill. Moving an existing sheet uses the same
-red validity feedback, excluding the sheet itself from overlap checks. Invalid
-drops restore its original position without changing stock, cutouts, or undo
-history; valid moves carry its cut boundaries along with it.
-A successful personal drop consumes stock; rejected or canceled drops do not. Work-area
-sheets remain reusable batch templates, and sheets cannot overlap. Grid and
-vertex snapping default on and can be toggled separately under Canvas tools. Corner
-matches take priority over single-axis alignment and the grid; snapping also
-includes existing cut vertices.
+Sheets can overlap or extend beyond the crafting area. Invalid sheets glow red;
+both sheets in an overlap update during dragging, including incoming paper
+previews. Their positions survive drops and saves, and sheets outside the grid
+remain draggable. Move them back into a valid layout before cutting on them or
+saving a blueprint that uses them. Merely touching sheet edges remains valid.
 
-Select a personal pattern and press Punch. It must fit actual remaining material,
-including holes, and cannot overlap another uncut pattern. Outline intersections
-are checked in the engine as well as the moving and stationary previews; touching
-edges are allowed. Work cost is its new cut boundary length, excluding existing
-sheet and cut edges. Selecting an already-selected pattern does not punch it.
-The original sheet retains its scraps. Double-tap a cutout within 220 ms, or use
-Fold, to animate its authored hinges and turn it into a square item icon. Fold
-animations wait for renderer preparation and can fall back to Canvas; reduced
-motion commits immediately. Animation completion does not independently grant
-items or spend work.
+Marquee offers Rectangle and Polygonal lasso. Rectangle captures intersecting
+visible geometry. Lasso finishes by returning to its first point, double-tapping,
+or using its check action. Escape cancels selection. Selected groups can move or
+be saved. Saving includes the full upstream construction of the selected outputs,
+including source sheets, cuts, folds, and nested assembly components. Relationships
+are recorded by actually assembling things; no route drawing is needed.
 
-Assembly cards show an orthographic model, remaining ingredient counts, and an
-Orbit action. Drag a matching item onto the card or its requirements. Ingredients
-are semantic: the same leg can appear differently in different recipes. Component
-colors are retained in recipe order and applied to authored model parts. Recipes
-can consume other recipes, demonstrated by bed bases feeding beds and twin beds.
-Delete an unfinished assembly to return its ingredients in a non-overlapping
-grid. Deletion is rejected if there is no room for those returns.
+A crafting blueprint has a stable ID, immutable numbered revisions, and a
+1–5-letter uppercase designation. Designations need not be unique. Its tile is a
+grid-backed horizontal strip of output icons with circular lower-corner counts.
+Different color compositions stay distinct; consumed intermediate components do
+not count as outputs. Incomplete drafts persist, but cannot publish until their
+outputs and dependencies are complete.
 
-Canvas tools → Routes connects compatible pattern/assembly outputs to assemblies. Tap
-a route midpoint to expose movable endpoints or remove it with Unlink. Cycles
-are rejected. Routes follow objects and split delivery round-robin between
-available compatible destinations. Personal routes move completed items but do
-not perform unattended cutting. Route dots repaint independently of geometry.
+Dropping a saved crafting blueprint into a work area previews and places its full
+layout footprint. Placements must fit the area and cannot overlap. Double-tapping
+one opens its isolated editor, hiding other placements. Save updates the shared
+library definition and every linked placement. Save As creates an independent
+definition. Cancel discards the draft. Closing the panel preserves an unfinished
+draft. Dropping a blueprint into P opens a linked draft; subsequent blueprint
+drops append graphs with fresh identities. New paper, cuts, and assemblies can
+also be added to that draft.
 
-Inventory uses one compact grid for crafts and paper, with opaque 48-pixel tiles
-and bottom-right counts. Mouse users drag immediately from anywhere on a tile;
-touch users hold to drag and swipe to scroll. The same grid serves Room Builder,
-object inventories, and the crafting workspace. Empty paper colors do not reserve
-space. Paper storage and craft-slot capacity retain their existing save rules.
-Dropping a loose finished item anywhere on the crafting toolbar stores it in the
-current inventory. A full inventory leaves the item in its original position;
-storage remains undoable. The canvas can zoom from 0.2× through 5×.
+Select moves parts. Double-tapping a pattern animates a clockwise quarter-turn
+without opening rotation controls. Rotate exposes a handle linked to the center
+pivot and snaps to the nearest 5 degrees, independently of grid snapping; Mirror preserves
+the part's center. Source cut geometry is retained independently of a folded
+part's current location. Moving sheets carries their cut geometry. Two-contact
+snapping combines constraints from paper edges, cut boundaries, and other parts,
+including corners formed by separate objects. Valid two-contact snaps take
+precedence over vertex, single-edge, and grid snaps. Contact markers show both
+matches; snap tolerance remains 16 screen pixels at every zoom.
+
+### Folding and spatial assembly
+
+A single tap selects a cutout. A pinch beginning over the selected cutout scrubs
+its fold graph. If initial finger separation is d0 and current separation is d,
+progress is `clamp(1.5 * (1 - d / d0), 0, 1)`. Leaving two-thirds of the starting
+gap is 50%; leaving one-third is fully folded. Releasing above 50% completes the
+sequence; at or below 50% it returns flat. Pointer cancellation also returns flat.
+Double-tap and the Fold action perform the complete sequence.
+
+Hinges fold sequentially, deepest leaves first, with parent transformations
+carrying folded descendants. Collision-aware fold ordering is deliberately
+reserved for a later geometry-analysis pass. Flat crafts have no hinge work.
+Animation does not grant products or charge work independently of the engine.
+Completed generic components use the shared corner view (or their configured
+clearer default view).
+
+Assembly blueprints are clipped 3D viewports with subdued empty-slot geometry.
+They use Flutter Scene's GPU depth buffer for component occlusion, matching the
+isolated unfolding view. Loading and failure never substitute the whole-face
+Canvas sorter; an unavailable GPU exposes a retry icon. Headless widget tests
+exercise controls and state, while native integration tests verify rendering.
+Dragging a compatible component over one previews the nearest empty slot's
+geometry, orientation, and size; leaving restores its generic appearance.
+Dropping commits the component to that exact slot. Slot identities and nested
+material paths preserve colors in assembly viewports, inventory icons, produced
+items, and placed furniture, independently of mesh draw order.
+
+Double-tapping an assembly grows it into an isolated 3D editor. Select, Orbit, Pan,
+and Move use icon controls. A selected component can move to an empty compatible
+slot; Remove or dragging it off the viewport detaches it into a free position
+beside the assembly. If there is no space, removal is rejected atomically.
+Nested assemblies retain their own attachments and can be opened separately.
+Removing two differently colored table legs and attaching them in exchanged
+positions changes the saved and produced color arrangement without extra work.
+Reduced motion skips the focus/folding settling animations.
 
 ## Production, stock, and placement
 
-Every desk and carpet has an automatic work area. Small, medium, and large areas
-have 2×2, 4×4, and 6×6 sheet-sized bounds with 3, 6, and 9 item slots. Personal
-space is 10×10 sheets with 16 item slots. Paper counts have separate unlimited
-storage. A slot holds 100 identical items; color composition and legacy variation
-signatures distinguish stacks.
+Desks and carpets retain their work areas and inventory capacities. Small, medium,
+and large areas are 2×2, 4×4, and 6×6 sheet-sized bounds with 3, 6, and 9 item slots.
+P remains 10×10 sheets with 16 inventory slots. Paper counts have unlimited
+quantity storage. Craft stacks hold 100 identical products; ordered component
+colors and legacy variation signatures distinguish stacks.
 
-Assign friends to desks in their daytime schedules; the destination implies work
-without an activity toggle. Chairs and open regions currently imply relaxing,
-and beds imply rest; these initial meanings live in one contextual policy. Each friend has a shared
-600-unit daily work allowance, divided proportionally among their enabled
-assignments. At each time boundary workers pool the elapsed fraction in their
-assigned area; adding slots never multiplies the allowance. A sheet batch consumes one sheet
-from that area's stock, cuts its patterns in stable order, folds automatically,
-and routes outputs. Unrouted outputs use inventory; full destinations retain
-products and block subsequent batches. Partial cuts and assemblies survive phase
-changes and saves. Scrap is discarded only after all planned outputs from a sheet
-finish. Editing an active batch is blocked until it finishes.
+Friend assignments retain their existing shared daily work allowance. Production
+compiles a blueprint's final dependency graph, rather than replaying exploratory
+pointer movements. A cut costs its newly required boundary length, excluding
+existing paper and retained cut edges. Each hinge costs one work unit; each
+attachment costs ten. Translation, camera movement, editing, removal, and
+superseded operations add no production cost.
 
-Personal work starts at 1,200 daily units, without rollover. One unit of new cut
-length consumes one unit of work. Assembly costs ten units per ingredient;
-folding and arrangement are free. Personal assemblies that run out of work remain
-pending and complete when the next daily allowance is available. Work budgets and
-route chevron count (default four) are in Dev Tools → Crafting and the workspace's
-settings dialog, persisted with each world.
+An instance reserves the source sheets for one batch when work begins, then
+retains its current operation and partial progress across phases and saves.
+Runnable instances share the area's budget in persisted round-robin order.
+Outputs enter that area's inventory. Full inventory retains undelivered products
+and blocks another batch, without consuming another set of sheets.
+
+Running batches pin their starting revision. Idle placements adopt valid shared
+edits immediately; active placements adopt them between batches. A larger revision
+that does not fit pauses that placement after its current batch, with an actionable
+placement error. Moving it to sufficient space allows the update. Draft edits do
+not alter production state. Blueprint mutations use the existing world save and
+undo transaction path.
+
+Existing saves retain a lossless snapshot of their old crafting layouts. Old desk
+programs are wrapped as imported blueprint placements with a compatibility runtime,
+keeping their paid materials and partial work. An ambiguous in-progress import
+waits for its existing work to finish before switching to a revised recipe.
+Personal completed items, cutouts, and supplied ingredients are credited once to
+inventory (including overflow when necessary); identifiable uncut sheets are
+refunded. Remaining layouts become free drafts. Previously spent work and cut
+sheets are not refunded. Old saves without construction provenance must complete
+that construction in the editor before publishing a new reproducible revision.
 
 Inventory is the second Room Builder toolbar button, beside Build. Personal stock
 sits directly above the toolbar. Object inventories start as 48-pixel inventory
 icons at their projected anchors. Clicking an icon expands its compact stock
-panel; X closes it. Only one object panel opens at a time, and leaving the visible
+panel; tapping the icon again closes it. Inventories show only square item slots
+and counts, with no headings or selected-item title rows. Only one object panel
+opens at a time, and leaving the visible
 world area collapses it without reopening it when the object returns. Icons and
 open panels accept stock drops without requiring the destination to be opened.
 Transfers with one available item happen immediately; larger transfers use the
@@ -409,3 +436,13 @@ phones and landscape, shop/paper paging, and opening the integrated workspace.
 folding, and save restoration after the fold-to-icon transition. Room-builder
 regressions continue to cover partitions, doorways, furniture supports, movement,
 friend schedules, and Saved worlds.
+
+`integration_test/crafting_assembly_gpu_test.dart` checks that the tabletop
+occludes the colored leg caps and that reversing mesh submission order leaves
+the image unchanged. Run with `flutter test
+integration_test/crafting_assembly_gpu_test.dart -d macos`; optionally set
+`--dart-define=ASSEMBLY_GPU_SCREENSHOTS=/tmp/assembly` for native captures.
+
+## Content authoring
+
+Parts, fold graphs, stable assembly slots, and furniture presentation now come from versioned JSON. See [Modular crafting content](craft-content.md) for compilation, packing analysis, bounded dimension experiments, revision migration, and the Content developer preview. The modular leg, panels, desk, and chair use published revision 2 for new crafting; saved content keeps its pinned revision. Double-tap turns patterns 90° clockwise; fine rotation snaps to 5°.

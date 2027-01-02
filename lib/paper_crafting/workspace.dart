@@ -3,6 +3,8 @@ import 'paper_swatch.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart'
+    show RenderStack, BoxHitTestResult, BoxHitTestEntry;
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart'
     show DragStartBehavior, DeviceGestureSettings;
@@ -17,11 +19,18 @@ import 'catalog.dart';
 import 'engine.dart';
 import 'preview.dart';
 import 'inventory.dart';
-import 'settings.dart';
 import 'area_tabs.dart';
 import 'paper_drag_preview.dart';
 import 'validity_transition.dart';
 import 'craft_icon.dart';
+import 'blueprint_engine.dart';
+import 'blueprint_tile.dart';
+import 'assembly_viewport.dart';
+import 'snapping.dart';
+import 'fold_graph.dart';
+import 'craft_minimap.dart';
+
+part 'workspace_blueprints.dart';
 
 class PaperCraftWorkspace extends StatefulWidget {
   const PaperCraftWorkspace({
@@ -43,13 +52,35 @@ class PaperCraftWorkspace extends StatefulWidget {
   State<PaperCraftWorkspace> createState() => _PaperCraftWorkspaceState();
 }
 
-enum _CraftTool { select, route }
+enum _CraftTool { select, route, marquee, lasso }
 
 class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
     with TickerProviderStateMixin {
   late String area = widget.initialArea;
   CraftSpace get space =>
-      widget.world.paper!.spaces[area] ?? widget.world.paper!.personal;
+      economy.blueprintDrafts[area]?.layout ??
+      economy.spaces[area] ??
+      economy.personal;
+  CraftSpace get workArea => economy.spaces[area] ?? economy.personal;
+  bool get authoring => !space.automated;
+  bool get showInventory => inventory && !authoring;
+  bool get selecting => tool == _CraftTool.marquee || tool == _CraftTool.lasso;
+  final Set<String> multiSelection = {};
+  bool movingSelection = false;
+  Offset selectionMoveDelta = Offset.zero;
+  final List<Offset> lasso = [];
+  Offset? marqueeStart, marqueeEnd;
+  bool savedCatalog = false, paperPalette = false;
+  String? savedGhost;
+  Offset? savedGhostAt;
+  String? selectedInstance, hoveredAssembly, hoveredSlot;
+  Offset? instanceDragOrigin;
+  final assemblyKeys = <String, GlobalKey<AssemblyViewportState>>{};
+  List<(Offset, Offset)> snapContacts = [];
+  final pointerPositions = <int, Offset>{};
+  double? pinchDistance, pinchProgress;
+  bool pinchFinishing = false;
+  void refresh(VoidCallback action) => setState(action);
   PaperEconomy get economy => widget.world.paper!;
   Color get canvasColor => craftAreaColor(space.designator);
   final camera = TransformationController();
@@ -88,9 +119,50 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
     duration: const Duration(milliseconds: 240),
   );
   Animation<Matrix4>? cameraTween;
+  late final AnimationController quarterTurnMotion =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 240),
+      )..addListener(() {
+        if (mounted) setState(() {});
+      });
+  String? quarterTurnNode, quarterTurnArea;
+  double quarterTurnFrom = 0, quarterTurnTo = 0;
+
+  CraftNode displayedRotation(CraftNode node) {
+    if (!quarterTurnMotion.isAnimating ||
+        quarterTurnArea != area ||
+        quarterTurnNode != node.id ||
+        node.angle != quarterTurnTo) {
+      return node;
+    }
+    final center = node.bounds.center;
+    final displayed = CraftNode.fromJson(node.toJson());
+    displayed.angle =
+        quarterTurnFrom +
+        (quarterTurnTo - quarterTurnFrom) *
+            Curves.easeInOutCubic.transform(quarterTurnMotion.value);
+    displayed.at += center - displayed.bounds.center;
+    return displayed;
+  }
+
+  void rotateQuarterTurn(CraftNode node) {
+    final from = displayedRotation(node).angle;
+    final to = node.angle + math.pi / 2;
+    quarterTurnMotion.stop();
+    apply((e, s, engine) => engine.transform(s.node(node.id)!, angle: to));
+    if (error != null || MediaQuery.disableAnimationsOf(context)) return;
+    quarterTurnNode = node.id;
+    quarterTurnArea = area;
+    quarterTurnFrom = from;
+    quarterTurnTo = to;
+    quarterTurnMotion.forward(from: 0);
+  }
+
   Offset? dragAt, routeTip, dragOrigin;
   String? lastTap;
-  Timer? tapWindow;
+  Timer? tapWindow, minimapHideTimer;
+  bool minimapVisible = false;
   bool fitted = false;
   @override
   void initState() {
@@ -132,6 +204,19 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
     if (mounted) setState(() {});
   }
 
+  void revealMinimap() {
+    if (selecting || movingSelection || pinchDistance != null) return;
+    minimapHideTimer?.cancel();
+    if (!minimapVisible) setState(() => minimapVisible = true);
+  }
+
+  void scheduleMinimapHide() {
+    minimapHideTimer?.cancel();
+    minimapHideTimer = Timer(const Duration(milliseconds: 250), () {
+      if (mounted) setState(() => minimapVisible = false);
+    });
+  }
+
   void changed() {
     if (mounted) {
       if (!economy.spaces.containsKey(area)) selectArea('personal');
@@ -143,9 +228,11 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
   @override
   void dispose() {
     tapWindow?.cancel();
+    minimapHideTimer?.cancel();
     widget.world.removeListener(changed);
     widget.world.uiTheme.removeListener(changed);
     camera.removeListener(cameraChanged);
+    quarterTurnMotion.dispose();
     cameraMotion.dispose();
     camera.dispose();
     flow.dispose();
@@ -162,19 +249,25 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
     action,
   ) {
     final issue = widget.world.editPaper((e) {
-      final s = e.spaces[area]!;
+      final s = e.blueprintDrafts[area]?.layout ?? e.spaces[area]!;
       return action(e, s, PaperCraftEngine(e, s));
     });
     setState(() => error = issue);
     if (issue == null) HapticFeedback.selectionClick();
   }
 
-  void fit(Size size) {
-    final bounds = space.nodes.isEmpty
-        ? const Rect.fromLTWH(0, 0, 200, 200)
-        : space.nodes
-              .map((n) => n.bounds)
-              .reduce((a, b) => a.expandToInclude(b));
+  Matrix4 fittedCamera(Size size) {
+    final extents = <Rect>[
+      for (final n in space.nodes.where((n) => n.visible)) n.bounds,
+      for (final b in space.blueprints)
+        if (economy.blueprints.containsKey(b.blueprintId))
+          economy.blueprints[b.blueprintId]!
+              .revision(b.revision)
+              .bounds
+              .shift(b.at),
+    ];
+    if (extents.isEmpty) return centeredCamera(size);
+    final bounds = extents.reduce((a, b) => a.expandToInclude(b));
     final available = Rect.fromLTRB(
       64,
       104,
@@ -186,8 +279,8 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
           available.width / (bounds.width + 40),
           available.height / (bounds.height + 40),
         )
-        .clamp(.2, 2.5);
-    final target = Matrix4.identity()
+        .clamp(0.000001, 2.5);
+    return Matrix4.identity()
       ..translateByDouble(
         available.center.dx - bounds.center.dx * scale,
         available.center.dy - bounds.center.dy * scale,
@@ -195,6 +288,10 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
         1,
       )
       ..scaleByDouble(scale, scale, 1, 1);
+  }
+
+  void fit(Size size) {
+    final target = fittedCamera(size);
     if (MediaQuery.disableAnimationsOf(context)) {
       camera.value = target;
     } else {
@@ -204,6 +301,18 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
           );
       cameraMotion.forward(from: 0);
     }
+  }
+
+  Matrix4 centeredCamera(Size size) {
+    const scale = .8;
+    return Matrix4.identity()
+      ..translateByDouble(
+        size.width / 2 - space.extent * scale / 2,
+        size.height / 2 - space.extent * scale / 2,
+        0,
+        1,
+      )
+      ..scaleByDouble(scale, scale, 1, 1);
   }
 
   CraftNode draft() {
@@ -234,6 +343,10 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
   });
 
   void placeBlueprint([CraftNode? dropped]) {
+    if (!authoring) {
+      refresh(() => error = 'Place a crafting blueprint');
+      return;
+    }
     final preview = dropped ?? draft();
     apply((e, s, g) {
       final issue = preview.type == CraftNodeKind.pattern
@@ -268,6 +381,7 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
   }
 
   void storeItem(CraftNode n) {
+    if (authoring) return;
     apply((e, s, g) {
       final current = s.node(n.id)!;
       if (!s.inventory.add(current.item!)) return 'Inventory is full';
@@ -282,15 +396,30 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
   }
 
   CraftNode displayNode(CraftNode n) {
-    if (n.id != selected || dragAt == null) return n;
-    return CraftNode.fromJson(n.toJson())..at = snapped(n, dragAt!);
+    final delta = movingSelection && multiSelection.contains(n.id)
+        ? selectionMoveDelta
+        : n.id == selected && dragAt != null
+        ? snapped(n, dragAt!) - n.at
+        : Offset.zero;
+    if (delta == Offset.zero) return n;
+    return CraftNode.fromJson(n.toJson())..at = n.at + delta;
   }
+
+  Iterable<CraftNode> get displayedSheets => [
+    ...space.nodes.where((n) => n.type == CraftNodeKind.sheet).map(displayNode),
+    if (sheetGhost != null)
+      CraftNode('@paper-preview', CraftNodeKind.sheet, sheetGhost!),
+  ];
 
   bool validNode(CraftNode n) {
     final engine = PaperCraftEngine(economy, space);
     final displayed = displayNode(n);
     if (n.type == CraftNodeKind.sheet) {
-      return engine.sheetPlacementIssue(displayed.bounds, excluding: n.id) ==
+      return engine.sheetPlacementIssue(
+            displayed.bounds,
+            excluding: n.id,
+            sheets: displayedSheets,
+          ) ==
           null;
     }
     if (n.type == CraftNodeKind.pattern) {
@@ -359,6 +488,8 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
   void setTool(_CraftTool value) => setState(() {
     resetTapWindow();
     tool = value;
+    movingSelection = false;
+    selectionMoveDelta = Offset.zero;
     orbit = null;
     catalog = false;
     routeFrom = null;
@@ -372,10 +503,18 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
     if (area == id || !economy.spaces.containsKey(id) || folding != null) {
       return;
     }
+    minimapHideTimer?.cancel();
+    minimapVisible = false;
     cameraMotion.stop();
     resetTapWindow();
     poses[area] = camera.value.clone();
     setState(() {
+      multiSelection.clear();
+      movingSelection = false;
+      selectionMoveDelta = Offset.zero;
+      selectedInstance = null;
+      savedCatalog = false;
+      paperPalette = false;
       area = id;
       selected = null;
       orbit = null;
@@ -395,87 +534,43 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
       lastTap = null;
       browserOpen = false;
       tool = _CraftTool.select;
-      camera.value =
-          poses[id] ??
-          (Matrix4.identity()
-            ..translateByDouble(65, 35, 0, 1)
-            ..scaleByDouble(.8, .8, 1, 1));
+      camera.value = poses[id] ?? fittedCamera(viewport);
     });
     syncFlow();
-    if (!poses.containsKey(id)) fit(viewport);
     widget.world.rememberCraftArea(id);
   }
 
-  void cycleArea(int direction) {
-    final ids = economy.spaces.keys.toList();
-    if (ids.length < 2) return;
-    selectArea(ids[(ids.indexOf(area) + direction) % ids.length]);
-    HapticFeedback.selectionClick();
-  }
-
   Offset snapped(CraftNode node, Offset at) {
-    final radius = 16 / camera.value.getMaxScaleOnAxis();
-    final vertices = <Offset>[], alignments = <Offset>[];
-    if (vertexSnap &&
-        [
-          CraftNodeKind.pattern,
-          CraftNodeKind.cutout,
-          CraftNodeKind.sheet,
-        ].contains(node.type)) {
-      final candidate = CraftNode(
-        node.id,
-        node.type,
-        at,
-        definition: node.definition,
-        angle: node.angle,
-        mirrored: node.mirrored,
-      );
-      for (final other in space.nodes.where(
-        (o) =>
-            o.id != node.id &&
-            [
-              CraftNodeKind.sheet,
-              CraftNodeKind.pattern,
-              CraftNodeKind.cutout,
-            ].contains(o.type),
-      )) {
-        if (!other.bounds.inflate(radius).overlaps(candidate.bounds)) continue;
-        final points = [
-          ...other.region.outer,
-          for (final cut in other.cuts) ...cut.outer,
-        ];
-        for (final a in candidate.region.outer) {
-          for (final b in points) {
-            vertices.add(b - a);
-            if ((b.dx - a.dx).abs() > .00001) {
-              alignments.add(Offset(b.dx - a.dx, 0));
-            }
-            if ((b.dy - a.dy).abs() > .00001) {
-              alignments.add(Offset(0, b.dy - a.dy));
-            }
-          }
+    final result = snapCraftNode(
+      node,
+      at,
+      space.nodes,
+      scale: camera.value.getMaxScaleOnAxis(),
+      vertices: vertexSnap,
+      grid: gridSnap,
+      valid: (position) {
+        final candidate = CraftNode.fromJson(node.toJson())..at = position;
+        final engine = PaperCraftEngine(economy, space);
+        if (node.type == CraftNodeKind.sheet) return true;
+        if (!engine.within(candidate.bounds)) return false;
+        if (node.type == CraftNodeKind.pattern &&
+            engine.sheetFor(candidate) != null) {
+          return engine.placementIssue(candidate) == null;
         }
-      }
-    }
-    Offset? nearest(List<Offset> candidates) {
-      var distance = radius;
-      Offset? best;
-      for (final delta in candidates) {
-        if (delta.distance < distance) {
-          best = delta;
-          distance = delta.distance;
-        }
-      }
-      return best;
-    }
-
-    // A complete corner match wins before one-axis alignment, even when its
-    // diagonal travel is slightly longer. Grid snapping is the final fallback.
-    final delta = nearest(vertices) ?? nearest(alignments);
-    if (delta != null) return at + delta;
-    return gridSnap
-        ? Offset((at.dx / 5).round() * 5, (at.dy / 5).round() * 5)
-        : at;
+        return !space.nodes.any(
+          (other) =>
+              other.id != node.id &&
+              other.visible &&
+              [
+                CraftNodeKind.pattern,
+                CraftNodeKind.cutout,
+              ].contains(other.type) &&
+              other.region.overlaps(candidate.region),
+        );
+      },
+    );
+    snapContacts = result.contacts;
+    return result.at;
   }
 
   void resetTapWindow() {
@@ -485,6 +580,7 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
   }
 
   void tap(CraftNode n) {
+    if (selecting) return;
     final rapid = lastTap == n.id && (tapWindow?.isActive ?? false);
     resetTapWindow();
     if (!rapid) {
@@ -500,6 +596,10 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
       }
       return;
     }
+    if (rapid && n.type == CraftNodeKind.assembly) {
+      openAssembly(n);
+      return;
+    }
     if (rapid && n.type == CraftNodeKind.cutout) {
       fold(n);
       return;
@@ -509,16 +609,14 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
       selected = n.id;
       selectedRoute = null;
       actions = true;
-      rotating =
-          n.type == CraftNodeKind.pattern &&
-          (rapid ? !wasRotating : wasRotating);
+      rotating = n.type == CraftNodeKind.pattern && !rapid && wasRotating;
       error = null;
     });
+    if (rapid && n.type == CraftNodeKind.pattern) rotateQuarterTurn(n);
   }
 
   void fold(CraftNode n) {
-    if (MediaQuery.disableAnimationsOf(context) ||
-        craftDefinitions[n.definition]!.flat) {
+    if (MediaQuery.disableAnimationsOf(context) || n.craft.flat) {
       apply((e, s, engine) => engine.fold(s.node(n.id)!));
       return;
     }
@@ -537,12 +635,17 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
   }
 
   void endDrag(CraftNode n) {
+    if (pinchDistance != null || pinchFinishing) return;
     final at = dragAt;
+    final dropAssembly = hoveredAssembly, dropSlot = hoveredSlot;
+    hoveredAssembly = null;
+    hoveredSlot = null;
     if (routeTool) {
       final target = space.nodes
           .where(
             (x) =>
                 x.id != n.id &&
+                x.visible &&
                 x.type == CraftNodeKind.assembly &&
                 x.bounds.contains(routeTip ?? Offset.zero),
           )
@@ -550,23 +653,21 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
       if (target != null) {
         apply((e, s, engine) => engine.connect(n.id, target.id));
       }
-    } else if (at != null && n.type == CraftNodeKind.item && overToolbar) {
+    } else if (at != null &&
+        n.type == CraftNodeKind.item &&
+        overToolbar &&
+        !authoring) {
       storeItem(n);
     } else if (at != null) {
-      final target = space.nodes
-          .where(
-            (x) =>
-                x.id != n.id &&
-                x.type == CraftNodeKind.assembly &&
-                x.bounds.contains(at + const Offset(13, 13)),
-          )
-          .firstOrNull;
-      if (target != null && n.item != null && n.type == CraftNodeKind.item) {
-        apply((e, s, engine) {
-          final issue = engine.supply(s.node(target.id)!, s.node(n.id)!.item!);
-          if (issue == null) s.nodes.removeWhere((x) => x.id == n.id);
-          return issue;
-        });
+      final target = space.node(dropAssembly ?? '');
+      if (target != null && n.item != null) {
+        final slot = dropSlot;
+        if (slot != null) {
+          apply(
+            (e, s, engine) =>
+                engine.attach(s.node(target.id)!, s.node(n.id)!, slot),
+          );
+        }
       } else {
         final next = snapped(n, at);
         apply((e, s, engine) {
@@ -574,11 +675,6 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
           if (engine.locked(node)) return 'Finish the current batch first';
           final delta = next - node.at;
           if (node.type == CraftNodeKind.sheet) {
-            final issue = engine.sheetPlacementIssue(
-              node.bounds.shift(delta),
-              excluding: node.id,
-            );
-            if (issue != null) return issue;
             for (var i = 0; i < node.cuts.length; i++) {
               final cut = node.cuts[i];
               node.cuts[i] = Region(
@@ -587,8 +683,19 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
               );
             }
           }
+          if (node.type == CraftNodeKind.sheet) {
+            for (final child in s.nodes.where(
+              (p) => p.sheet == node.id && p.cutShape != null,
+            )) {
+              final cut = child.cutShape!;
+              child.cutShape = Region(
+                cut.outer.map((p) => p + delta).toList(),
+                cut.holes.map((h) => h.map((p) => p + delta).toList()).toList(),
+              );
+            }
+          }
           node.at = next;
-          return engine.within(node.bounds)
+          return node.type == CraftNodeKind.sheet || engine.within(node.bounds)
               ? null
               : 'Move inside the crafting area';
         });
@@ -605,13 +712,15 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
   }
 
   Rect nodeBounds(CraftNode n) => n.bounds.shift(
-    selected == n.id && dragAt != null
+    movingSelection && multiSelection.contains(n.id)
+        ? selectionMoveDelta
+        : selected == n.id && dragAt != null
         ? snapped(n, dragAt!) - n.at
         : Offset.zero,
   );
 
   Widget nodeName(CraftNode n) {
-    final bounds = nodeBounds(n);
+    final bounds = nodeBounds(displayedRotation(n));
     return Positioned(
       left: bounds.left,
       top: bounds.top - 14,
@@ -646,8 +755,9 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
   }
 
   Widget nodeWidget(CraftNode n) {
-    final chosen = selected == n.id;
-    final bounds = nodeBounds(n);
+    final chosen = selected == n.id || multiSelection.contains(n.id);
+    final displayed = displayedRotation(n);
+    final bounds = nodeBounds(displayed);
     final child = n.type == CraftNodeKind.assembly
         ? Container(
             decoration: BoxDecoration(
@@ -660,14 +770,17 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
             child: Column(
               children: [
                 Expanded(
-                  child: CraftPreview(
-                    key: ValueKey('preview-${n.id}'),
-                    kind: n.definition,
-                    colors:
-                        n.ingredients.expand((i) => i.colors).toList().isEmpty
-                        ? const ['white']
-                        : n.ingredients.expand((i) => i.colors).toList(),
-                    orbit: orbit == n.id,
+                  child: AssemblyViewport(
+                    key: assemblyKeys.putIfAbsent(
+                      n.id,
+                      () => GlobalKey<AssemblyViewportState>(),
+                    ),
+                    node: n,
+                    layout: space,
+                    hoverSlot: hoveredAssembly == n.id ? hoveredSlot : null,
+                    hoverItem: hoveredAssembly == n.id
+                        ? space.node(selected ?? '')?.item
+                        : null,
                   ),
                 ),
                 Row(
@@ -703,9 +816,9 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
                 ),
                 if (n.progress > 0)
                   LinearProgressIndicator(
-                    value:
-                        n.progress /
-                        craftDefinitions[n.definition]!.assemblyWork,
+                    value: n.item != null
+                        ? 1
+                        : n.progress / n.craft.assemblyWork,
                     minHeight: 2,
                   ),
               ],
@@ -725,10 +838,27 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
                 borderRadius: BorderRadius.circular(4),
                 border: Border.all(color: chosen ? Colors.white : roomAccent),
               ),
-              child: CraftIcon(kind: n.item!.kind, colors: n.item!.colors),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: CraftIcon(
+                      kind: n.item!.kind,
+                      contentRevision: n.item!.contentRevision,
+                      colors: n.item!.colors,
+                    ),
+                  ),
+                  if (authoring)
+                    const Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: LinearProgressIndicator(value: 1, minHeight: 2),
+                    ),
+                ],
+              ),
             ),
           )
-        : patternPaint(n, chosen: chosen);
+        : patternPaint(displayed, chosen: chosen);
     return Positioned(
       key: ValueKey('craft-node-${n.id}'),
       left: bounds.left,
@@ -752,6 +882,12 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
               ? null
               : (d) {
                   resetTapWindow();
+                  quarterTurnMotion.stop();
+                  if (pinchDistance != null ||
+                      pinchFinishing ||
+                      folding != null) {
+                    return;
+                  }
                   dragGlobal = d.globalPosition;
                   setState(() {
                     cameraMotion.stop();
@@ -769,7 +905,13 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
           onPanUpdate: !canMove || orbit == n.id
               ? null
               : (d) {
+                  if (pinchDistance != null ||
+                      pinchFinishing ||
+                      folding != null) {
+                    return;
+                  }
                   dragGlobal = d.globalPosition;
+                  updateAssemblyHover(n, d.globalPosition);
                   setState(() {
                     if (routeTool) {
                       routeTip = local(d.globalPosition);
@@ -784,17 +926,23 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
           onPanEnd: !canMove || orbit == n.id ? null : (_) => endDrag(n),
           onPanCancel: !canMove
               ? null
-              : () => setState(() {
-                  dragAt = null;
-                  dragGlobal = null;
-                  routeTip = null;
-                  routeFrom = null;
-                }),
+              : () {
+                  if (folding != null) return;
+                  setState(() {
+                    dragAt = null;
+                    dragGlobal = null;
+                    routeTip = null;
+                    routeFrom = null;
+                  });
+                },
           child: MouseRegion(
             cursor: canMove
                 ? SystemMouseCursors.move
                 : SystemMouseCursors.click,
-            child: child,
+            child: Opacity(
+              opacity: hoveredAssembly != null && selected == n.id ? 0 : 1,
+              child: child,
+            ),
           ),
         ),
       ),
@@ -921,6 +1069,7 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
   );
 
   void changeAngle(double degrees) {
+    quarterTurnMotion.stop();
     if (placing) {
       setState(() => draftAngle = degrees * math.pi / 180);
       return;
@@ -993,12 +1142,13 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
         _icon(
           'Orbit assembly',
           Icons.threed_rotation,
-          () => setState(() => orbit = orbit == n.id ? null : n.id),
+          () => openAssembly(n),
           active: orbit == n.id,
         ),
-      if (n.type == CraftNodeKind.item)
+      if (n.type == CraftNodeKind.item && !authoring)
         _icon('Store item', Icons.move_to_inbox, () => storeItem(n)),
-      _icon('Duplicate', Icons.copy_outlined, () => duplicate(n)),
+      if (n.item == null)
+        _icon('Duplicate', Icons.copy_outlined, () => duplicate(n)),
       _icon('Delete', Icons.delete_outline, () {
         apply((e, s, g) => g.remove(s.node(n.id)!));
         if (error == null) {
@@ -1014,6 +1164,7 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
   ];
 
   void withdraw(CraftItem item, {Offset? position}) {
+    if (authoring || workArea.automated) return;
     final center = position ?? camera.toScene(viewport.center(Offset.zero));
     String? id;
     apply((e, s, g) {
@@ -1041,709 +1192,836 @@ class _PaperCraftWorkspaceState extends State<PaperCraftWorkspace>
     }
   }
 
-  Widget _settings() => _icon(
-    'Craft settings',
-    Icons.tune,
-    () => showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Crafting'),
-        content: SizedBox(
-          width: 320,
-          child: PaperCraftSettings(world: widget.world),
-        ),
-        actions: [_icon('Close', Icons.close, () => Navigator.pop(ctx))],
-      ),
-    ),
-  );
-
   Widget _toolbar() => _panel(
     key: toolbarKey,
     RoomPanelKind.toolbar,
-    _centeredRow([
-      _icon(
-        'Select',
-        Icons.near_me_outlined,
-        () => setTool(_CraftTool.select),
-        active: tool == _CraftTool.select && !catalog,
-      ),
-      _icon(
-        'Blueprints',
-        Icons.dashboard_outlined,
-        () => setState(() {
-          if (catalog && blueprint != null) {
-            browserOpen = !browserOpen;
-          } else {
-            catalog = !catalog;
-            browserOpen = catalog;
-          }
-          inventory = false;
-          actions = false;
-          rotating = false;
-          selected = null;
-          tool = _CraftTool.select;
-          orbit = null;
-          routeFrom = null;
-          syncFlow();
-        }),
-        active: catalog,
-      ),
-      _icon(
-        'Inventory',
-        Icons.inventory_2_outlined,
-        () => setState(() {
-          inventory = !inventory;
-          catalog = false;
-          actions = false;
-          rotating = false;
-        }),
-        active: inventory,
-      ),
-      PopupMenuButton<String>(
-        tooltip: 'Canvas tools',
-        icon: Icon(
-          Icons.more_horiz,
-          color: routeTool ? roomAccent : Colors.white70,
+    Wrap(
+      alignment: WrapAlignment.center,
+      children: [
+        ...blueprintTools(),
+        _icon(
+          'Select',
+          Icons.near_me_outlined,
+          () => setTool(_CraftTool.select),
+          active: tool == _CraftTool.select && !catalog,
         ),
-        onSelected: (value) {
-          switch (value) {
-            case 'routes':
-              setTool(routeTool ? _CraftTool.select : _CraftTool.route);
-            case 'vertex':
-              setState(() => vertexSnap = !vertexSnap);
-            case 'grid':
-              setState(() => gridSnap = !gridSnap);
-            case 'names':
-              widget.world.uiTheme.showCraftNames =
-                  !widget.world.uiTheme.showCraftNames;
-            case 'fit':
-              fit(viewport);
-            case 'unlink':
-              apply((e, s, g) {
-                s.routes.removeAt(selectedRoute!);
-                return null;
-              });
-              setState(() => selectedRoute = null);
-          }
-        },
-        itemBuilder: (_) => [
-          CheckedPopupMenuItem(
-            value: 'routes',
-            checked: routeTool,
-            child: const Text('Routes'),
+        if (authoring)
+          _icon(
+            'Blueprints',
+            Icons.dashboard_outlined,
+            () => setState(() {
+              if (catalog && blueprint != null) {
+                browserOpen = !browserOpen;
+              } else {
+                catalog = !catalog;
+                browserOpen = catalog;
+              }
+              inventory = false;
+              actions = false;
+              rotating = false;
+              selected = null;
+              tool = _CraftTool.select;
+              orbit = null;
+              routeFrom = null;
+              syncFlow();
+            }),
+            active: catalog,
           ),
-          CheckedPopupMenuItem(
-            value: 'vertex',
-            checked: vertexSnap,
-            child: const Text('Vertex snap'),
+        if (!authoring)
+          _icon(
+            'Inventory',
+            Icons.inventory_2_outlined,
+            () => setState(() {
+              inventory = !inventory;
+              catalog = false;
+              actions = false;
+              rotating = false;
+            }),
+            active: inventory,
           ),
-          CheckedPopupMenuItem(
-            value: 'grid',
-            checked: gridSnap,
-            child: const Text('Grid snap'),
+        PopupMenuButton<String>(
+          tooltip: 'Canvas tools',
+          icon: Icon(
+            Icons.more_horiz,
+            color: routeTool ? roomAccent : Colors.white70,
           ),
-          CheckedPopupMenuItem(
-            value: 'names',
-            checked: widget.world.uiTheme.showCraftNames,
-            child: const Text('Piece names'),
-          ),
-          const PopupMenuItem(
-            value: 'fit',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.fit_screen, size: 20),
-                SizedBox(width: 8),
-                Text('Zoom to fit'),
-              ],
+          onSelected: (value) {
+            switch (value) {
+              case 'routes':
+                setTool(routeTool ? _CraftTool.select : _CraftTool.route);
+              case 'vertex':
+                setState(() => vertexSnap = !vertexSnap);
+              case 'grid':
+                setState(() => gridSnap = !gridSnap);
+              case 'names':
+                widget.world.uiTheme.showCraftNames =
+                    !widget.world.uiTheme.showCraftNames;
+              case 'fit':
+                fit(viewport);
+              case 'unlink':
+                apply((e, s, g) {
+                  s.routes.removeAt(selectedRoute!);
+                  return null;
+                });
+                setState(() => selectedRoute = null);
+            }
+          },
+          itemBuilder: (_) => [
+            CheckedPopupMenuItem(
+              value: 'vertex',
+              checked: vertexSnap,
+              child: const Text('Vertex snap'),
             ),
-          ),
-          if (selectedRoute != null && selectedRoute! < space.routes.length)
+            CheckedPopupMenuItem(
+              value: 'grid',
+              checked: gridSnap,
+              child: const Text('Grid snap'),
+            ),
+            CheckedPopupMenuItem(
+              value: 'names',
+              checked: widget.world.uiTheme.showCraftNames,
+              child: const Text('Piece names'),
+            ),
             const PopupMenuItem(
-              value: 'unlink',
+              value: 'fit',
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.link_off, size: 20),
+                  Icon(Icons.fit_screen, size: 20),
                   SizedBox(width: 8),
-                  Text('Delete route'),
+                  Text('Zoom to fit'),
                 ],
               ),
             ),
-        ],
-      ),
-    ]),
+            if (selectedRoute != null && selectedRoute! < space.routes.length)
+              const PopupMenuItem(
+                value: 'unlink',
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.link_off, size: 20),
+                    SizedBox(width: 8),
+                    Text('Delete route'),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ],
+    ),
   );
 
   @override
   Widget build(BuildContext context) {
     final node = selected == null ? null : space.node(selected!);
-    return ScrollConfiguration(
-      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-      child: DecoratedBox(
-        decoration: BoxDecoration(gradient: workspaceGradient(canvasColor)),
-        child: LayoutBuilder(
-          builder: (context, size) {
-            viewport = size.biggest;
-            if (!fitted) {
-              fitted = true;
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) fit(viewport);
-              });
-            }
-            final showCatalog = catalog && browserOpen && !actions && !rotating;
-            final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-            final usableHeight = math.max(100.0, viewport.height - keyboard);
-            final showToolbar = keyboard == 0 || usableHeight > 280;
-            final toolbarHeight = showToolbar
-                ? 44 + widget.world.uiTheme[RoomPanelKind.toolbar].padding * 2
-                : 0.0;
-            // Keep the work-area rail clear; inventory owns all stock controls.
-            final panelWidth = math.min(
-              520.0,
-              math.max(100.0, viewport.width - 112),
-            );
-            final panelHeight = math.min(
-              math.min(126.0, math.max(110.0, usableHeight * .32)),
-              math.max(
-                56.0,
-                usableHeight -
-                    toolbarHeight -
-                    2 * widget.world.uiTheme[RoomPanelKind.work].padding -
-                    16,
-              ),
-            );
-            final inventoryColumns = math.min(
-              8,
-              math.max(
-                1,
-                ((panelWidth -
-                            2 *
-                                widget
-                                    .world
-                                    .uiTheme[RoomPanelKind.inventory]
-                                    .padding -
-                            10) /
-                        48)
-                    .floor(),
-              ),
-            );
-            final inventoryHeight = math.min(
-              panelHeight,
-              10.0 +
-                  math.min(
-                        4,
-                        math.max(
-                          1,
-                          (CraftInventoryGrid.occupiedSlots(space) /
-                                  inventoryColumns)
-                              .ceil(),
-                        ),
-                      ) *
-                      48,
-            );
-            final lowerHeight =
-                toolbarHeight +
-                ((showCatalog || inventory)
-                    ? (inventory ? inventoryHeight : panelHeight) +
-                          8 +
-                          2 * widget.world.uiTheme[RoomPanelKind.work].padding
-                    : 0) +
-                16;
-            final preview = blueprintGhost ?? (placing ? draft() : null);
-            final position = preview?.bounds.center ?? node?.bounds.center;
-            final screen = position == null
-                ? null
-                : MatrixUtils.transformPoint(camera.value, position);
-            final chosenName = preview == null
-                ? (node == null
-                      ? null
-                      : craftDefinitions[node.definition]?.shortName ??
-                            craftDefinitions[node.item?.kind]?.shortName)
-                : craftDefinitions[preview.definition]!.shortName;
-            return Stack(
-              children: [
-                Positioned.fill(
-                  key: const ValueKey('craft-canvas-layer'),
-                  child: DragTarget<BlueprintDrag>(
-                    onWillAcceptWithDetails: (d) =>
-                        economy.unlocked.contains(d.data.definition),
-                    onMove: (d) => setState(() {
-                      cameraMotion.stop();
-                      blueprintGhost = blueprintAt(d.data.definition, d.offset);
-                    }),
-                    onLeave: (_) => setState(() => blueprintGhost = null),
-                    onAcceptWithDetails: (d) {
-                      placeBlueprint(blueprintAt(d.data.definition, d.offset));
-                      setState(() => blueprintGhost = null);
-                    },
-                    builder: (context, _, _) => DragTarget<StockDrag>(
-                      onWillAcceptWithDetails: (d) => d.data.source == area,
-                      onMove: (d) => setState(() {
-                        sheetColor = d.data.paper;
-                        if (sheetColor == null) {
-                          sheetGhost = null;
-                          return;
-                        }
-                        final n = CraftNode(
-                          '@paper',
-                          CraftNodeKind.sheet,
-                          local(d.offset) - const Offset(50, 50),
-                        );
-                        sheetGhost = snapped(n, n.at);
-                      }),
-                      onLeave: (_) => clearPaperPreview(),
-                      onAcceptWithDetails: (d) {
-                        if (d.data.item != null) {
-                          withdraw(d.data.item!, position: local(d.offset));
-                          return;
-                        }
-                        final n = CraftNode(
-                          '@paper',
-                          CraftNodeKind.sheet,
-                          local(d.offset) - const Offset(50, 50),
-                        );
-                        final at = snapped(n, n.at);
-                        apply((e, s, g) => g.addSheet(d.data.paper!, at));
-                        setState(() {
-                          sheetColor = null;
-                          sheetGhost = null;
-                        });
-                      },
-                      builder: (context, incoming, rejected) => MouseRegion(
-                        cursor: SystemMouseCursors.grab,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTapUp: (d) => canvasTap(d.globalPosition),
-                          child: InteractiveViewer(
-                            key: canvasKey,
-                            transformationController: camera,
-                            constrained: false,
-                            minScale: .2,
-                            maxScale: 5,
-                            boundaryMargin: const EdgeInsets.all(180),
-                            onInteractionStart: (_) {
-                              resetTapWindow();
-                              cameraMotion.stop();
-                            },
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              child: SizedBox(
-                                width: space.extent,
-                                height: space.extent,
-                                child: Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    Positioned.fill(
-                                      child: CustomPaint(
-                                        painter: _GridPainter(),
-                                      ),
-                                    ),
-                                    for (final n in space.nodes.where(
-                                      (n) =>
-                                          n.type == CraftNodeKind.sheet &&
-                                          !(n.id == selected && dragAt != null),
-                                    ))
-                                      nodeWidget(n),
-                                    if (dragAt != null &&
-                                        selected != null &&
-                                        space.node(selected!)?.type ==
-                                            CraftNodeKind.sheet)
-                                      nodeWidget(space.node(selected!)!),
-                                    Positioned.fill(
-                                      child: IgnorePointer(
-                                        child: RepaintBoundary(
-                                          child: CustomPaint(
-                                            painter: _RoutesPainter(
-                                              space,
-                                              flow,
-                                              economy.balance.chevrons,
-                                              routeFrom,
-                                              routeTip,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    for (final n in space.nodes.where(
-                                      (n) => n.type != CraftNodeKind.sheet,
-                                    ))
-                                      nodeWidget(n),
-                                    if (widget.world.uiTheme.showCraftNames)
-                                      for (final n in space.nodes.where(
-                                        (n) => n.type != CraftNodeKind.sheet,
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape &&
+            (selecting || multiSelection.isNotEmpty)) {
+          refresh(() {
+            lasso.clear();
+            multiSelection.clear();
+            marqueeStart = null;
+            marqueeEnd = null;
+            tool = _CraftTool.select;
+          });
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Listener(
+        onPointerDown: foldPointerDown,
+        onPointerMove: foldPointerMove,
+        onPointerUp: foldPointerUp,
+        onPointerCancel: foldPointerCancel,
+        child: ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: DecoratedBox(
+            decoration: BoxDecoration(gradient: workspaceGradient(canvasColor)),
+            child: LayoutBuilder(
+              builder: (context, size) {
+                viewport = size.biggest;
+                if (!fitted) {
+                  fitted = true;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) camera.value = fittedCamera(viewport);
+                  });
+                }
+                final showCatalog =
+                    catalog && browserOpen && !actions && !rotating;
+                final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+                final usableHeight = math.max(
+                  100.0,
+                  viewport.height - keyboard,
+                );
+                final showToolbar = keyboard == 0 || usableHeight > 280;
+                final toolbarHeight = showToolbar
+                    ? 48 *
+                              ((authoring ? 6 : 5) /
+                                      math.max(
+                                        1,
+                                        ((math.min(520.0, viewport.width - 16) -
+                                                    widget
+                                                            .world
+                                                            .uiTheme[RoomPanelKind
+                                                                .toolbar]
+                                                            .padding *
+                                                        2) /
+                                                48)
+                                            .floor(),
                                       ))
-                                        nodeName(n),
-                                    if (!placing) ...routeHandles(),
-                                    if (preview != null)
-                                      Positioned.fromRect(
-                                        rect: preview.bounds,
-                                        child: IgnorePointer(
-                                          child:
-                                              preview.type ==
-                                                  CraftNodeKind.pattern
-                                              ? patternPaint(
-                                                  preview,
-                                                  chosen: true,
-                                                  ghost: true,
-                                                  key: const Key(
-                                                    'blueprint-preview',
-                                                  ),
-                                                )
-                                              : Container(
-                                                  key: const Key(
-                                                    'blueprint-preview',
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    border: Border.all(
-                                                      color: Colors.white,
-                                                    ),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          6,
-                                                        ),
-                                                  ),
-                                                  child: CraftIcon(
-                                                    kind: preview.definition,
-                                                  ),
-                                                ),
-                                        ),
-                                      ),
-                                    if (preview != null &&
-                                        widget.world.uiTheme.showCraftNames)
-                                      nodeName(preview),
-                                    if (sheetColor != null &&
-                                        sheetGhost != null)
-                                      Positioned(
-                                        left: sheetGhost!.dx,
-                                        top: sheetGhost!.dy,
-                                        width: 100,
-                                        height: 100,
-                                        child: PaperDragPreview(
-                                          key: const Key('paper-drag-preview'),
-                                          color: paperColors[sheetColor]!,
-                                          valid:
-                                              PaperCraftEngine(
-                                                economy,
-                                                space,
-                                              ).sheetPlacementIssue(
-                                                Rect.fromLTWH(
-                                                  sheetGhost!.dx,
-                                                  sheetGhost!.dy,
-                                                  100,
-                                                  100,
-                                                ),
-                                              ) ==
-                                              null,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                                  .ceil() +
+                          widget.world.uiTheme[RoomPanelKind.toolbar].padding *
+                              2
+                    : 0.0;
+                // Keep the work-area rail clear; inventory owns all stock controls.
+                final panelWidth = math.min(
+                  520.0,
+                  math.max(100.0, viewport.width - 112),
+                );
+                final panelHeight = math.min(
+                  math.min(126.0, math.max(110.0, usableHeight * .32)),
+                  math.max(
+                    56.0,
+                    usableHeight -
+                        toolbarHeight -
+                        2 * widget.world.uiTheme[RoomPanelKind.work].padding -
+                        16,
                   ),
-                ),
-                if (placing && blueprintGhost == null)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: CustomPaint(
-                        key: const Key('craft-reticle'),
-                        painter: RoomFocusReticlePainter(
-                          progress: 0,
-                          color: Colors.white,
-                          selectable: true,
-                        ),
-                      ),
-                    ),
-                  ),
-                if (rotating &&
-                    screen != null &&
-                    (placing
-                        ? craftDefinitions[blueprint]!.pattern
-                        : transformable))
-                  Positioned.fill(
-                    child: RotationGizmo(
-                      center: screen,
-                      rotationDeg:
-                          (placing ? draftAngle : node!.angle) * 180 / math.pi,
-                      objectName: '',
-                      screenRefAngle: 0,
-                      rotationSign: 1,
-                      ringRadius: math.min(76, viewport.shortestSide * .22),
-                      snapDegrees: 15,
-                      tickCount: 24,
-                      onRotationChanged: changeAngle,
-                      onDismiss: () => setState(() => rotating = false),
-                    ),
-                  ),
-                if (keyboard == 0)
-                  Positioned(
-                    key: const ValueKey('craft-header-layer'),
-                    top: 8,
-                    left: 56,
-                    right: 56,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _panel(
-                          RoomPanelKind.status,
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (economy.spaces.length > 1)
-                                SizedBox(
-                                  width: 32,
-                                  child: _icon(
-                                    'Previous work area',
-                                    Icons.chevron_left,
-                                    folding == null
-                                        ? () => cycleArea(-1)
-                                        : null,
-                                  ),
-                                ),
-                              Flexible(
-                                child: Text(
-                                  space.automated
-                                      ? '${space.designator} · ${widget.world.entities[area]?.item.label ?? 'Work area'}'
-                                      : 'P',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              if (economy.spaces.length > 1)
-                                SizedBox(
-                                  width: 32,
-                                  child: _icon(
-                                    'Next work area',
-                                    Icons.chevron_right,
-                                    folding == null ? () => cycleArea(1) : null,
-                                  ),
-                                ),
-                              _settings(),
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: Text(
-                                  space.automated
-                                      ? '${space.inventory.stacks.length}/${space.inventory.capacity}'
-                                      : '${economy.work.floor()}',
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (chosenName != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: _panel(
-                              RoomPanelKind.status,
-                              Text(
-                                chosenName.toUpperCase(),
-                                key: const Key('selected-blueprint-name'),
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontFamily: 'monospace',
-                                  fontFamilyFallback: [
-                                    'Menlo',
-                                    'Consolas',
-                                    'Roboto',
-                                  ],
-                                  fontSize: 11,
-                                  letterSpacing: 1.2,
-                                ),
-                              ),
-                            ),
-                          ),
-                        if (error != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: _panel(
-                              RoomPanelKind.status,
-                              Text(
-                                error!,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Color(0xffef9c97),
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                if (actions &&
-                    screen != null &&
-                    keyboard == 0 &&
-                    (node != null || placing))
-                  Positioned(
-                    left: (viewport.width - panelWidth) / 2,
-                    right: (viewport.width - panelWidth) / 2,
-                    top: (screen.dy + 54).clamp(
-                      error == null ? 106.0 : 156.0,
-                      math.max(
-                        error == null ? 106 : 156,
-                        viewport.height - lowerHeight - 62,
-                      ),
-                    ),
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: math.min(
-                            panelWidth,
-                            selectionActions(node).length * 44 +
+                );
+                final inventoryColumns = math.min(
+                  8,
+                  math.max(
+                    1,
+                    ((panelWidth -
                                 2 *
                                     widget
                                         .world
-                                        .uiTheme[RoomPanelKind.card]
-                                        .padding,
-                          ),
-                        ),
-                        child: _panel(
-                          RoomPanelKind.card,
-                          _centeredRow(selectionActions(node)),
-                          key: const Key('craft-selection-actions'),
-                        ),
-                      ),
-                    ),
+                                        .uiTheme[RoomPanelKind.inventory]
+                                        .padding -
+                                10) /
+                            48)
+                        .floor(),
                   ),
-                Positioned(
-                  key: const ValueKey('craft-controls-layer'),
-                  left: 8,
-                  right: 8,
-                  bottom: keyboard + 8,
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 520),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (catalog)
-                            Offstage(
-                              offstage: !showCatalog,
-                              child: SizedBox(
-                                width: panelWidth,
-                                child: _panel(
-                                  RoomPanelKind.work,
-                                  BlueprintCatalog(
-                                    unlocked: economy.unlocked,
-                                    selected: blueprint,
-                                    height: panelHeight,
-                                    onSelected: selectBlueprint,
-                                  ),
-                                ),
-                              ),
+                );
+                final inventoryHeight = math.min(
+                  panelHeight,
+                  10.0 +
+                      math.min(
+                            4,
+                            math.max(
+                              1,
+                              (CraftInventoryGrid.occupiedSlots(space) /
+                                      inventoryColumns)
+                                  .ceil(),
                             ),
-                          if (inventory)
-                            SizedBox(
-                              width: panelWidth,
-                              child: _panel(
-                                RoomPanelKind.inventory,
-                                SizedBox(
-                                  height: inventoryHeight,
-                                  child: SingleChildScrollView(
-                                    child: CraftInventoryGrid(
-                                      world: widget.world,
-                                      area: area,
-                                      columns: 8,
-                                      onWithdraw: withdraw,
-                                      onPaperWithdraw: (color) {
-                                        final n = CraftNode(
-                                          '@paper',
-                                          CraftNodeKind.sheet,
-                                          camera.toScene(
-                                                viewport.center(Offset.zero),
-                                              ) -
-                                              const Offset(50, 50),
-                                        );
-                                        apply(
-                                          (e, s, g) => g.addSheet(
-                                            color,
-                                            snapped(n, n.at),
+                          ) *
+                          48,
+                );
+                final lowerHeight =
+                    toolbarHeight +
+                    ((showCatalog ||
+                            showInventory ||
+                            savedCatalog ||
+                            paperPalette)
+                        ? (showInventory ? inventoryHeight : panelHeight) +
+                              8 +
+                              2 *
+                                  widget
+                                      .world
+                                      .uiTheme[RoomPanelKind.work]
+                                      .padding
+                        : 0) +
+                    16;
+                final preview = blueprintGhost ?? (placing ? draft() : null);
+                final position = preview?.bounds.center ?? node?.bounds.center;
+                final screen = position == null
+                    ? null
+                    : MatrixUtils.transformPoint(camera.value, position);
+                final chosenName = preview == null
+                    ? (node == null
+                          ? null
+                          : craftDefinitions[node.definition]?.shortName ??
+                                craftDefinitions[node.item?.kind]?.shortName)
+                    : craftDefinitions[preview.definition]!.shortName;
+                return Stack(
+                  children: [
+                    Positioned.fill(
+                      key: const ValueKey('craft-canvas-layer'),
+                      child: DragTarget<PaperSampleDrag>(
+                        onWillAcceptWithDetails: (_) => authoring,
+                        onMove: (d) => refresh(() {
+                          sheetColor = d.data.color;
+                          final node = CraftNode(
+                            '@paper',
+                            CraftNodeKind.sheet,
+                            local(d.offset) - const Offset(50, 50),
+                          );
+                          sheetGhost = snapped(node, node.at);
+                        }),
+                        onLeave: (_) => refresh(() {
+                          sheetGhost = null;
+                          sheetColor = null;
+                        }),
+                        onAcceptWithDetails: (d) {
+                          addPaper(d.data.color, local(d.offset));
+                          refresh(() {
+                            sheetGhost = null;
+                            sheetColor = null;
+                          });
+                        },
+                        builder: (context, _, _) => DragTarget<SavedBlueprintDrag>(
+                          onWillAcceptWithDetails: (d) =>
+                              economy.blueprints.containsKey(d.data.id),
+                          onMove: (d) => refresh(() {
+                            savedGhost = d.data.id;
+                            savedGhostAt = local(d.offset);
+                          }),
+                          onLeave: (_) => refresh(() {
+                            savedGhost = null;
+                            savedGhostAt = null;
+                          }),
+                          onAcceptWithDetails: (d) {
+                            dropSavedBlueprint(d.data.id, local(d.offset));
+                            refresh(() {
+                              savedGhost = null;
+                              savedGhostAt = null;
+                            });
+                          },
+                          builder: (context, _, _) => DragTarget<BlueprintDrag>(
+                            onWillAcceptWithDetails: (d) =>
+                                authoring &&
+                                economy.unlocked.contains(d.data.definition),
+                            onMove: (d) => setState(() {
+                              cameraMotion.stop();
+                              blueprintGhost = blueprintAt(
+                                d.data.definition,
+                                d.offset,
+                              );
+                            }),
+                            onLeave: (_) =>
+                                setState(() => blueprintGhost = null),
+                            onAcceptWithDetails: (d) {
+                              placeBlueprint(
+                                blueprintAt(d.data.definition, d.offset),
+                              );
+                              setState(() => blueprintGhost = null);
+                            },
+                            builder: (context, _, _) => DragTarget<StockDrag>(
+                              onWillAcceptWithDetails: (d) =>
+                                  authoring &&
+                                  d.data.paper != null &&
+                                  d.data.source == area,
+                              onMove: (d) => setState(() {
+                                sheetColor = d.data.paper;
+                                if (sheetColor == null) {
+                                  sheetGhost = null;
+                                  return;
+                                }
+                                final n = CraftNode(
+                                  '@paper',
+                                  CraftNodeKind.sheet,
+                                  local(d.offset) - const Offset(50, 50),
+                                );
+                                sheetGhost = snapped(n, n.at);
+                              }),
+                              onLeave: (_) => clearPaperPreview(),
+                              onAcceptWithDetails: (d) {
+                                if (d.data.item != null) {
+                                  withdraw(
+                                    d.data.item!,
+                                    position: local(d.offset),
+                                  );
+                                  return;
+                                }
+                                final n = CraftNode(
+                                  '@paper',
+                                  CraftNodeKind.sheet,
+                                  local(d.offset) - const Offset(50, 50),
+                                );
+                                final at = snapped(n, n.at);
+                                apply(
+                                  (e, s, g) => g.addSheet(d.data.paper!, at),
+                                );
+                                setState(() {
+                                  sheetColor = null;
+                                  sheetGhost = null;
+                                });
+                              },
+                              builder: (context, incoming, rejected) => MouseRegion(
+                                cursor: SystemMouseCursors.grab,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTapUp: (d) => canvasTap(d.globalPosition),
+                                  child: InteractiveViewer(
+                                    key: canvasKey,
+                                    transformationController: camera,
+                                    constrained: false,
+                                    panEnabled:
+                                        !selecting &&
+                                        !movingSelection &&
+                                        pinchDistance == null,
+                                    scaleEnabled:
+                                        !selecting && pinchDistance == null,
+                                    minScale: math.min(
+                                      .2,
+                                      camera.value.getMaxScaleOnAxis(),
+                                    ),
+                                    maxScale: 5,
+                                    boundaryMargin: const EdgeInsets.all(
+                                      double.infinity,
+                                    ),
+                                    onInteractionStart: (_) {
+                                      resetTapWindow();
+                                      cameraMotion.stop();
+                                      minimapHideTimer?.cancel();
+                                    },
+                                    onInteractionUpdate: (_) => revealMinimap(),
+                                    onInteractionEnd: (_) =>
+                                        scheduleMinimapHide(),
+                                    child: _CraftSurface(
+                                      children: [
+                                        SizedBox(
+                                          width: space.extent,
+                                          height: space.extent,
+                                        ),
+                                        Positioned.fill(
+                                          child: CustomPaint(
+                                            painter: _GridPainter(),
                                           ),
-                                        );
-                                      },
-                                      onStockDragStarted: (stock) {
-                                        cameraMotion.stop();
-                                        setState(() {
-                                          sheetColor = stock.paper;
-                                          actions = false;
-                                          rotating = false;
-                                        });
-                                      },
-                                      onStockDragEnd: () {
-                                        if (!mounted) return;
-                                        setState(() {
-                                          sheetColor = null;
-                                          sheetGhost = null;
-                                        });
-                                      },
+                                        ),
+                                        for (final instance in space.blueprints)
+                                          placedBlueprint(instance),
+                                        if (savedGhost != null &&
+                                            savedGhostAt != null)
+                                          savedBlueprintPreview(),
+                                        for (final n in space.nodes.where(
+                                          (n) =>
+                                              n.visible &&
+                                              n.type == CraftNodeKind.sheet &&
+                                              !(n.id == selected &&
+                                                  dragAt != null),
+                                        ))
+                                          nodeWidget(n),
+                                        if (dragAt != null &&
+                                            selected != null &&
+                                            space.node(selected!)?.type ==
+                                                CraftNodeKind.sheet)
+                                          nodeWidget(space.node(selected!)!),
+                                        Positioned.fill(
+                                          child: IgnorePointer(
+                                            child: RepaintBoundary(
+                                              child: CustomPaint(
+                                                painter: _RoutesPainter(
+                                                  space,
+                                                  flow,
+                                                  economy.balance.chevrons,
+                                                  routeFrom,
+                                                  routeTip,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        for (final n in space.nodes.where(
+                                          (n) =>
+                                              n.visible &&
+                                              n.type != CraftNodeKind.sheet,
+                                        ))
+                                          nodeWidget(n),
+                                        if (widget.world.uiTheme.showCraftNames)
+                                          for (final n in space.nodes.where(
+                                            (n) =>
+                                                n.visible &&
+                                                n.type != CraftNodeKind.sheet,
+                                          ))
+                                            nodeName(n),
+
+                                        if (selecting || movingSelection)
+                                          selectionOverlay(),
+                                        if (snapContacts.isNotEmpty &&
+                                            dragAt != null)
+                                          Positioned.fill(
+                                            child: IgnorePointer(
+                                              child: CustomPaint(
+                                                painter: _SelectionPainter(
+                                                  const [],
+                                                  const {},
+                                                  space,
+                                                  contacts: snapContacts,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        if (preview != null)
+                                          Positioned.fromRect(
+                                            rect: preview.bounds,
+                                            child: IgnorePointer(
+                                              child:
+                                                  preview.type ==
+                                                      CraftNodeKind.pattern
+                                                  ? patternPaint(
+                                                      preview,
+                                                      chosen: true,
+                                                      ghost: true,
+                                                      key: const Key(
+                                                        'blueprint-preview',
+                                                      ),
+                                                    )
+                                                  : Container(
+                                                      key: const Key(
+                                                        'blueprint-preview',
+                                                      ),
+                                                      decoration: BoxDecoration(
+                                                        border: Border.all(
+                                                          color: Colors.white,
+                                                        ),
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              6,
+                                                            ),
+                                                      ),
+                                                      child: CraftIcon(
+                                                        kind:
+                                                            preview.definition,
+                                                      ),
+                                                    ),
+                                            ),
+                                          ),
+                                        if (preview != null &&
+                                            widget.world.uiTheme.showCraftNames)
+                                          nodeName(preview),
+                                        if (sheetColor != null &&
+                                            sheetGhost != null)
+                                          Positioned(
+                                            left: sheetGhost!.dx,
+                                            top: sheetGhost!.dy,
+                                            width: 100,
+                                            height: 100,
+                                            child: PaperDragPreview(
+                                              key: const Key(
+                                                'paper-drag-preview',
+                                              ),
+                                              color: paperColors[sheetColor]!,
+                                              valid:
+                                                  PaperCraftEngine(
+                                                    economy,
+                                                    space,
+                                                  ).sheetPlacementIssue(
+                                                    Rect.fromLTWH(
+                                                      sheetGhost!.dx,
+                                                      sheetGhost!.dy,
+                                                      100,
+                                                      100,
+                                                    ),
+                                                  ) ==
+                                                  null,
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                          if (showCatalog || inventory)
-                            const SizedBox(height: 8),
-                          if (showToolbar)
-                            SizedBox(
-                              width: math.min(
-                                viewport.width - 16,
-                                3 * 44 +
-                                    48 +
-                                    2 *
-                                        widget
-                                            .world
-                                            .uiTheme[RoomPanelKind.toolbar]
-                                            .padding,
-                              ),
-                              child: _toolbar(),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  top: widget.areaTabInsets?.top ?? 80,
-                  bottom: widget.areaTabInsets?.bottom ?? lowerHeight,
-                  width: 48,
-                  child: CraftAreaTabs(
-                    scrollState: widget.areaTabScrollState,
-                    spaces: economy.spaces.values.toList(),
-                    selected: area,
-                    label: (s) => s.automated
-                        ? '${s.designator} · ${widget.world.entities[s.id]?.item.label ?? 'Work area'}'
-                        : 'Personal crafting',
-                    onSelected: selectArea,
-                    onDismiss:
-                        widget.onClose ?? () => Navigator.maybePop(context),
-                  ),
-                ),
-                if (folding != null)
-                  Positioned.fill(
-                    child: ColoredBox(
-                      color: Colors.black54,
-                      child: Center(
-                        child: SizedBox(
-                          width: 240,
-                          height: 240,
-                          child: PatternFoldPreview(
-                            definition: craftDefinitions[folding!.definition]!,
-                            color: folding!.color,
-                            onDone: finishFold,
                           ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            );
-          },
+                    if (placing && blueprintGhost == null)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            key: const Key('craft-reticle'),
+                            painter: RoomFocusReticlePainter(
+                              progress: 0,
+                              color: Colors.white,
+                              selectable: true,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (rotating &&
+                        screen != null &&
+                        (placing
+                            ? craftDefinitions[blueprint]!.pattern
+                            : transformable))
+                      Positioned.fill(
+                        child: RotationGizmo(
+                          center: screen,
+                          rotationDeg:
+                              (placing ? draftAngle : node!.angle) *
+                              180 /
+                              math.pi,
+                          objectName: '',
+                          screenRefAngle: 0,
+                          rotationSign: 1,
+                          ringRadius: math.min(76, viewport.shortestSide * .22),
+                          snapDegrees: 5,
+                          tickCount: 24,
+                          onRotationChanged: changeAngle,
+                          onDismiss: () => setState(() => rotating = false),
+                        ),
+                      ),
+                    if (keyboard == 0 && (chosenName != null || error != null))
+                      Positioned(
+                        key: const ValueKey('craft-header-layer'),
+                        top: 8,
+                        left: 56,
+                        right: 56,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (chosenName != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: _panel(
+                                  RoomPanelKind.status,
+                                  Text(
+                                    chosenName.toUpperCase(),
+                                    key: const Key('selected-blueprint-name'),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontFamilyFallback: [
+                                        'Menlo',
+                                        'Consolas',
+                                        'Roboto',
+                                      ],
+                                      fontSize: 11,
+                                      letterSpacing: 1.2,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            if (error != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: _panel(
+                                  RoomPanelKind.status,
+                                  Text(
+                                    error!,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      color: Color(0xffef9c97),
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    if (actions &&
+                        screen != null &&
+                        keyboard == 0 &&
+                        (node != null || placing))
+                      Positioned(
+                        left: math.max(144, (viewport.width - panelWidth) / 2),
+                        right: (viewport.width - panelWidth) / 2,
+                        top: (screen.dy + 54).clamp(
+                          error == null ? 106.0 : 156.0,
+                          math.max(
+                            error == null ? 106 : 156,
+                            viewport.height - lowerHeight - 62,
+                          ),
+                        ),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: math.min(
+                                panelWidth,
+                                selectionActions(node).length * 44 +
+                                    2 *
+                                        widget
+                                            .world
+                                            .uiTheme[RoomPanelKind.card]
+                                            .padding,
+                              ),
+                            ),
+                            child: _panel(
+                              RoomPanelKind.card,
+                              _centeredRow(selectionActions(node)),
+                              key: const Key('craft-selection-actions'),
+                            ),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      key: const ValueKey('craft-controls-layer'),
+                      left: 8,
+                      right: 8,
+                      bottom: keyboard + 8,
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 520),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (savedCatalog)
+                                savedBlueprintBrowser(panelWidth),
+                              if (paperPalette && authoring)
+                                paperBrowser(panelWidth),
+                              if (selecting ||
+                                  multiSelection.isNotEmpty ||
+                                  economy.blueprintDrafts.containsKey(area) ||
+                                  selectedInstance != null)
+                                blueprintActions(),
+                              if (catalog)
+                                Offstage(
+                                  offstage: !showCatalog,
+                                  child: SizedBox(
+                                    width: panelWidth,
+                                    child: _panel(
+                                      RoomPanelKind.work,
+                                      BlueprintCatalog(
+                                        unlocked: economy.unlocked,
+                                        selected: blueprint,
+                                        height: panelHeight,
+                                        onSelected: selectBlueprint,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (showInventory)
+                                SizedBox(
+                                  width: panelWidth,
+                                  child: _panel(
+                                    RoomPanelKind.inventory,
+                                    SizedBox(
+                                      height: inventoryHeight,
+                                      child: SingleChildScrollView(
+                                        child: CraftInventoryGrid(
+                                          world: widget.world,
+                                          area: area,
+                                          columns: 8,
+                                          onWithdraw: withdraw,
+                                          onPaperWithdraw: (color) {
+                                            final n = CraftNode(
+                                              '@paper',
+                                              CraftNodeKind.sheet,
+                                              camera.toScene(
+                                                    viewport.center(
+                                                      Offset.zero,
+                                                    ),
+                                                  ) -
+                                                  const Offset(50, 50),
+                                            );
+                                            apply(
+                                              (e, s, g) => g.addSheet(
+                                                color,
+                                                snapped(n, n.at),
+                                              ),
+                                            );
+                                          },
+                                          onStockDragStarted: (stock) {
+                                            cameraMotion.stop();
+                                            setState(() {
+                                              sheetColor = stock.paper;
+                                              actions = false;
+                                              rotating = false;
+                                            });
+                                          },
+                                          onStockDragEnd: () {
+                                            if (!mounted) return;
+                                            setState(() {
+                                              sheetColor = null;
+                                              sheetGhost = null;
+                                            });
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (showCatalog || showInventory)
+                                const SizedBox(height: 8),
+                              if (showToolbar)
+                                SizedBox(
+                                  width: math.min(
+                                    viewport.width - 16,
+                                    7 * 44 +
+                                        48 +
+                                        2 *
+                                            widget
+                                                .world
+                                                .uiTheme[RoomPanelKind.toolbar]
+                                                .padding,
+                                  ),
+                                  child: _toolbar(),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      top: widget.areaTabInsets?.top ?? 80,
+                      bottom: widget.areaTabInsets?.bottom ?? lowerHeight,
+                      width: 48,
+                      child: CraftAreaTabs(
+                        scrollState: widget.areaTabScrollState,
+                        spaces: economy.spaces.values.toList(),
+                        selected: area,
+                        label: (s) => s.automated
+                            ? '${s.designator} · ${widget.world.entities[s.id]?.item.label ?? 'Work area'}'
+                            : 'Personal crafting',
+                        onSelected: selectArea,
+                        onDismiss:
+                            widget.onClose ?? () => Navigator.maybePop(context),
+                      ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: 12,
+                      child: IgnorePointer(
+                        child: Center(
+                          child: AnimatedOpacity(
+                            key: const ValueKey('craft-minimap-visibility'),
+                            opacity: minimapVisible ? 1 : 0,
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : Duration(
+                                    milliseconds: minimapVisible ? 50 : 150,
+                                  ),
+                            child: CraftMinimap(
+                              camera: camera,
+                              viewport: viewport,
+                              extent: space.extent,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (folding != null)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: ColoredBox(
+                            color: Colors.black54,
+                            child: Center(
+                              child: SizedBox(
+                                width: 240,
+                                height: 240,
+                                child: PatternFoldPreview(
+                                  definition: folding!.craft,
+                                  color: folding!.color,
+                                  onDone: finishFold,
+                                  progress: pinchProgress,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
         ),
       ),
     );
@@ -1787,11 +2065,16 @@ class _PatternPainter extends CustomPainter {
     final b = node.bounds;
     Path path(List<Offset> points) =>
         Path()..addPolygon(points.map((p) => p - b.topLeft).toList(), true);
-    final shape = path(node.region.outer);
+    final shape = path(node.region.outer)..fillType = PathFillType.evenOdd;
+    for (final hole in node.region.holes) {
+      shape.addPath(path(hole), Offset.zero);
+    }
     if (node.type == CraftNodeKind.sheet) {
       shape.fillType = PathFillType.evenOdd;
       for (final cut in node.cuts) {
-        shape.addPath(path(cut.outer), Offset.zero);
+        for (final ring in cut.rings) {
+          shape.addPath(path(ring), Offset.zero);
+        }
       }
     }
     final color = Color.lerp(
@@ -1799,6 +2082,16 @@ class _PatternPainter extends CustomPainter {
       invalidCraftColor,
       invalidAmount,
     )!;
+    if (node.type == CraftNodeKind.sheet && invalidAmount > 0) {
+      c.drawPath(
+        shape,
+        Paint()
+          ..color = invalidCraftColor.withValues(alpha: .5 * invalidAmount)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+      );
+    }
     c.drawPath(
       shape,
       Paint()
@@ -1834,7 +2127,7 @@ class _PatternPainter extends CustomPainter {
         ..strokeWidth = selected ? 1.5 : .6,
     );
     if (node.type != CraftNodeKind.sheet) {
-      for (final (a, bp) in craftDefinitions[node.definition]!.hinges) {
+      for (final (a, bp) in node.craft.hinges) {
         final start = node.transform(a) - b.topLeft,
             end = node.transform(bp) - b.topLeft,
             v = end - start;
@@ -1893,4 +2186,27 @@ class _RoutesPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_RoutesPainter old) => true;
+}
+
+/// The paper area is a validity boundary, not a hit-test boundary. The viewer
+/// still clips to its viewport; visible sheets outside the grid remain draggable.
+class _CraftSurface extends Stack {
+  const _CraftSurface({required super.children})
+    : super(clipBehavior: Clip.none);
+
+  @override
+  RenderStack createRenderObject(BuildContext context) =>
+      _CraftSurfaceRenderStack(textDirection: Directionality.maybeOf(context));
+}
+
+class _CraftSurfaceRenderStack extends RenderStack {
+  _CraftSurfaceRenderStack({super.textDirection})
+    : super(clipBehavior: Clip.none);
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!hitTestChildren(result, position: position)) return false;
+    result.add(BoxHitTestEntry(this, position));
+    return true;
+  }
 }

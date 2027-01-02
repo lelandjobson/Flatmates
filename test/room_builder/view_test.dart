@@ -17,7 +17,7 @@ import 'package:flatmates/room_builder/presentation.dart';
 import 'package:flatmates/room_builder/catalog.dart';
 import 'package:flatmates/pipeline/painter.dart';
 import 'package:flatmates/pipeline/geometry.dart';
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 Future<void> screenshot(WidgetTester tester, String name) async {
   const output = String.fromEnvironment('ROOM_SCREENSHOTS');

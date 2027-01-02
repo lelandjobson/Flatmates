@@ -67,6 +67,16 @@ class RotationGizmo extends StatelessWidget {
     return Stack(
       clipBehavior: Clip.none,
       children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: CustomPaint(
+              painter: _RotationPivotPainter(
+                center,
+                Offset(handleDx, handleDy),
+              ),
+            ),
+          ),
+        ),
         Positioned(
           left: center.dx - 50,
           top: center.dy - _ringRadius - 40,
@@ -173,4 +183,33 @@ class RotationGizmo extends StatelessWidget {
       ],
     );
   }
+}
+
+class _RotationPivotPainter extends CustomPainter {
+  const _RotationPivotPainter(this.pivot, this.handle);
+  final Offset pivot, handle;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawLine(
+      pivot,
+      handle,
+      Paint()
+        ..color = Colors.black54
+        ..strokeWidth = 3,
+    );
+    canvas.drawLine(
+      pivot,
+      handle,
+      Paint()
+        ..color = Colors.white70
+        ..strokeWidth = 1,
+    );
+    canvas.drawCircle(pivot, 4, Paint()..color = Colors.black87);
+    canvas.drawCircle(pivot, 2.5, Paint()..color = Colors.cyanAccent);
+  }
+
+  @override
+  bool shouldRepaint(_RotationPivotPainter old) =>
+      pivot != old.pivot || handle != old.handle;
 }

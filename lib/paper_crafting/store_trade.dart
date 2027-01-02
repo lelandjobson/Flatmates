@@ -16,18 +16,15 @@ class StoreTrade {
   int get price {
     if (paper != null) return paperShopItems['paper/$paper']?.price ?? 0;
     if (item == null || !craftDefinitions.containsKey(item!.kind)) return 0;
-    double sheets(String kind) {
-      final definition = craftDefinitions[kind]!;
+    double sheets(String kind, int revision) {
+      final definition = craftDefinition(kind, revision);
       if (definition.pattern) {
-        return definition.faces.fold<double>(
-              0,
-              (sum, face) => sum + face.width * face.height,
-            ) /
-            10000;
+        return definition.outline.area / 10000;
       }
-      return definition.inputs.entries.fold<double>(
+      return definition.content.slots.fold<double>(
         0,
-        (sum, input) => sum + sheets(input.key) * input.value,
+        (sum, slot) =>
+            sum + sheets(slot['part']['id'], slot['part']['revision']),
       );
     }
 
@@ -39,7 +36,10 @@ class StoreTrade {
               sum + (paperShopItems['paper/$color']?.price ?? 1) / 10,
         ) /
         math.max(1, colors.length);
-    return math.max(1, (sheets(item!.kind) * paperValue).ceil());
+    return math.max(
+      1,
+      (sheets(item!.kind, item!.contentRevision) * paperValue).ceil(),
+    );
   }
 
   int available(PaperEconomy economy) {

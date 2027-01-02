@@ -57,7 +57,7 @@ void main() {
       expect(g.cutCost(p), 60);
       final work = e.work;
       expect(g.punch(p), isNull);
-      expect(e.work, work - 60);
+      expect(e.work, work);
       expect(s.nodes.first.cuts.single.area, 875);
       g.addPattern('carpetSmall', const Offset(35, 0));
       expect(g.cutCost(s.nodes.last), 60);
@@ -93,7 +93,7 @@ void main() {
         engine.supply(chair, CraftItem('leg', ['sage']));
       for (var i = 0; i < 2; i++)
         engine.supply(chair, CraftItem('smallPanel', ['rose']));
-      expect(chair.type, CraftNodeKind.item);
+      expect(chair.type, CraftNodeKind.assembly);
       expect(chair.item!.colors, [
         'sage',
         'sage',
@@ -102,7 +102,7 @@ void main() {
         'rose',
         'rose',
       ]);
-      expect(e.work, 1140);
+      expect(e.work, 1200);
       expect(g.space.empty, true);
     },
   );

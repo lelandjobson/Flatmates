@@ -12,6 +12,7 @@ class RoomDevSettings {
   ) => {
     'version': 1,
     'world': {
+      'godMode': world.godMode,
       'wallAlignment': world.wallAlignment.value,
       'paperFlowVersion': 2,
       'paperFlowAngle': world.paperFlowAngle.value,
@@ -97,6 +98,7 @@ class RoomDevSettings {
       throw const FormatException('Unsupported Devtools settings version');
     }
     final w = _Values(data['world']);
+    world.setGodMode(w.boolean('godMode') ?? world.godMode);
     // The previous angle controlled the center sheet, not the next sheet.
     world.paperFlowAngle.value = w.number('paperFlowVersion') == 2
         ? (w.number('paperFlowAngle') ?? 25).clamp(2.0, 85.0)

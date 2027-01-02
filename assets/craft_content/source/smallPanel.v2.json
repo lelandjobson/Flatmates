@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "id": "smallPanel",
+  "revision": 2,
+  "label": "Small panel",
+  "shortName": "PNL-SM",
+  "legacy": false,
+  "kind": "part",
+  "workSize": 0,
+  "iconView": "isometric",
+  "readingEnergyCost": 25.0,
+  "room": {
+    "size": [
+      0.2,
+      0.2
+    ],
+    "height": 0.035,
+    "category": "furniture",
+    "occupancy": null
+  },
+  "net": {
+    "template": "box",
+    "dimensions": [
+      25,
+      30,
+      5
+    ]
+  },
+  "slots": [],
+  "presentation": [
+    {
+      "id": "body",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.2,
+            0.0
+          ],
+          [
+            0.2,
+            0.2
+          ],
+          [
+            0.0,
+            0.2
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.035
+    }
+  ],
+  "published": true,
+  "tuning": {
+    "dimensionRanges": [
+      [
+        25,
+        25
+      ],
+      [
+        30,
+        30
+      ],
+      [
+        5,
+        5
+      ]
+    ],
+    "note": "Published modular dimensions; preserve material demand."
+  }
+}

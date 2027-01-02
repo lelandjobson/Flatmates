@@ -7,7 +7,7 @@ import 'package:flatmates/screens/room_builder_view.dart';
 import 'view_test.dart' show app, screenshot;
 import 'move_test.dart' show furniture;
 import 'editing_helpers.dart' show openFriendCard, pickFriendSlot;
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 void main() {
   setUpAll(loadScreenshotFonts);

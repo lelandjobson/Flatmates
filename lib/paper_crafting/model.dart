@@ -6,21 +6,37 @@ import '../protoplane/models.dart' show rectangle;
 import 'catalog.dart';
 import 'book_catalog.dart';
 
+part 'blueprint_model.dart';
+
 List<double> xy(Offset p) => [p.dx, p.dy];
 Offset point(dynamic j) =>
     Offset((j[0] as num).toDouble(), (j[1] as num).toDouble());
 
 class CraftItem {
-  CraftItem(this.kind, [List<String>? colors, this.variant = ''])
-    : colors = List.unmodifiable(colors ?? ['white']);
+  CraftItem(
+    this.kind, [
+    List<String>? colors,
+    this.variant = '',
+    int? contentRevision,
+  ]) : contentRevision =
+           contentRevision ?? craftDefinitions[kind]?.revision ?? 1,
+       colors = List.unmodifiable(colors ?? ['white']);
   final String kind;
+  final int contentRevision;
+  CraftDefinition get craft => craftDefinition(kind, contentRevision);
   final String variant;
   String get fullName => craftDefinitions[kind]?.fullName ?? kind;
   String get shortName => craftDefinitions[kind]?.shortName ?? kind;
   final List<String> colors;
-  String get key => jsonEncode([kind, colors, variant]);
+  String get key => jsonEncode([
+    kind,
+    colors,
+    variant,
+    if (contentRevision != 1) contentRevision,
+  ]);
   Map<String, dynamic> toJson() => {
     'kind': kind,
+    'contentRevision': contentRevision,
     'colors': colors,
     'variant': variant,
   };
@@ -29,7 +45,12 @@ class CraftItem {
     if (colors.isEmpty || colors.any((c) => !paperColors.containsKey(c))) {
       throw const FormatException('Invalid item colors');
     }
-    return CraftItem(j['kind'], colors, j['variant'] ?? '');
+    return CraftItem(
+      j['kind'],
+      colors,
+      j['variant'] ?? '',
+      j['contentRevision'] ?? 1,
+    );
   }
 }
 
@@ -41,15 +62,16 @@ class ItemStack {
 }
 
 class CraftInventory {
-  CraftInventory(this.capacity);
+  CraftInventory(this.capacity, {this.stackLimit = 100});
   final int capacity;
+  final int stackLimit;
   final List<ItemStack> stacks = [];
   final List<ItemStack> overflow = [];
   int roomFor(CraftItem item) =>
-      (capacity - stacks.length) * 100 +
+      (capacity - stacks.length) * stackLimit +
       stacks
           .where((s) => s.item.key == item.key)
-          .fold(0, (a, s) => a + 100 - s.count);
+          .fold(0, (a, s) => a + stackLimit - s.count);
   int count(CraftItem item) => [
     ...stacks,
     ...overflow,
@@ -57,12 +79,12 @@ class CraftInventory {
   bool add(CraftItem item, [int count = 1]) {
     if (count < 1 || roomFor(item) < count) return false;
     for (final stack in stacks.where((s) => s.item.key == item.key)) {
-      final n = math.min(count, 100 - stack.count);
+      final n = math.min(count, stackLimit - stack.count);
       stack.count += n;
       count -= n;
     }
     while (count > 0) {
-      final n = math.min(count, 100);
+      final n = math.min(count, stackLimit);
       stacks.add(ItemStack(item, n));
       count -= n;
     }
@@ -96,12 +118,18 @@ class CraftInventory {
 
   Map<String, dynamic> toJson() => {
     'capacity': capacity,
+    if (stackLimit != 100) 'stackLimit': stackLimit,
     'stacks': stacks.map((s) => s.toJson()).toList(),
     'overflow': overflow.map((s) => s.toJson()).toList(),
   };
   factory CraftInventory.fromJson(dynamic j) {
-    final result = CraftInventory(j['capacity']);
-    if (result.capacity < 1 || result.capacity > 100) {
+    final result = CraftInventory(
+      j['capacity'],
+      stackLimit: j['stackLimit'] ?? 100,
+    );
+    if (result.capacity < 1 ||
+        result.capacity > (result.stackLimit == 999 ? 1000 : 100) ||
+        ![100, 999].contains(result.stackLimit)) {
       throw const FormatException('Invalid inventory size');
     }
     for (final (key, list) in [
@@ -110,7 +138,7 @@ class CraftInventory {
     ]) {
       for (final raw in j[key] as List? ?? []) {
         final n = raw['count'] as int;
-        if (n < 1 || (key == 'stacks' && n > 100)) {
+        if (n < 1 || (key == 'stacks' && n > result.stackLimit)) {
           throw const FormatException('Invalid stack');
         }
         list.add(ItemStack(CraftItem.fromJson(raw['item']), n));
@@ -131,6 +159,7 @@ class CraftNode {
     this.type,
     this.at, {
     this.definition = '',
+    int? contentRevision,
     this.color = 'white',
     this.angle = 0,
     this.mirrored = false,
@@ -138,7 +167,10 @@ class CraftNode {
     this.sheet,
     this.progress = 0,
     this.active = false,
-  });
+  }) : contentRevision =
+           contentRevision ?? craftDefinitions[definition]?.revision ?? 1;
+  int contentRevision;
+  CraftDefinition get craft => craftDefinition(definition, contentRevision);
   final String id;
   String get fullName =>
       craftDefinitions[definition]?.fullName ?? item?.fullName ?? '';
@@ -154,6 +186,12 @@ class CraftNode {
   final List<Region> cuts = [];
   final List<CraftItem> ingredients = [];
   final Set<String> completed = {};
+
+  /// Authoring provenance survives folding, moving and attachment.
+  Region? cutShape;
+  String? parentAssembly;
+  final Map<String, String> attachments = {};
+  bool get visible => parentAssembly == null;
   Offset transform(Offset p) {
     final c = math.cos(angle), s = math.sin(angle), x = mirrored ? -p.dx : p.dx;
     return at + Offset(x * c - p.dy * s, x * s + p.dy * c);
@@ -162,7 +200,8 @@ class CraftNode {
   Region get region => type == CraftNodeKind.sheet
       ? rectangle(100, 100, origin: at)
       : Region(
-          craftDefinitions[definition]!.outline.outer.map(transform).toList(),
+          craft.outline.outer.map(transform).toList(),
+          craft.outline.holes.map((h) => h.map(transform).toList()).toList(),
         );
   Rect get bounds => switch (type) {
     CraftNodeKind.sheet ||
@@ -172,9 +211,7 @@ class CraftNode {
     CraftNodeKind.item => Rect.fromLTWH(at.dx, at.dy, 26, 26),
   };
   Map<String, int> get remaining {
-    final result = Map<String, int>.of(
-      craftDefinitions[definition]?.inputs ?? {},
-    );
+    final result = Map<String, int>.of(definition.isEmpty ? {} : craft.inputs);
     for (final i in ingredients) {
       result[i.kind] = (result[i.kind] ?? 0) - 1;
     }
@@ -186,6 +223,7 @@ class CraftNode {
     'type': type.name,
     'at': xy(at),
     'definition': definition,
+    'contentRevision': contentRevision,
     'color': color,
     'angle': angle,
     'mirrored': mirrored,
@@ -196,6 +234,9 @@ class CraftNode {
     'cuts': cuts.map((r) => r.toJson()).toList(),
     'ingredients': ingredients.map((i) => i.toJson()).toList(),
     'completed': completed.toList(),
+    'cutShape': cutShape?.toJson(),
+    'parentAssembly': parentAssembly,
+    'attachments': attachments,
   };
   factory CraftNode.fromJson(dynamic j) {
     final n = CraftNode(
@@ -203,6 +244,7 @@ class CraftNode {
       CraftNodeKind.values.byName(j['type']),
       point(j['at']),
       definition: j['definition'],
+      contentRevision: j['contentRevision'] ?? 1,
       color: j['color'],
       angle: (j['angle'] as num).toDouble(),
       mirrored: j['mirrored'],
@@ -225,9 +267,15 @@ class CraftNode {
         !craftDefinitions.containsKey(n.definition)) {
       throw const FormatException('Unknown pattern');
     }
+    if (n.definition.isNotEmpty) {
+      n.craft;
+    }
     n.cuts.addAll((j['cuts'] as List).map((r) => Region.fromJson(r)));
     n.ingredients.addAll((j['ingredients'] as List).map(CraftItem.fromJson));
     n.completed.addAll(List<String>.from(j['completed']));
+    n.cutShape = j['cutShape'] == null ? null : Region.fromJson(j['cutShape']);
+    n.parentAssembly = j['parentAssembly'];
+    n.attachments.addAll(Map<String, String>.from(j['attachments'] ?? {}));
     return n;
   }
 }
@@ -263,12 +311,15 @@ class CraftSpace {
 
   final List<CraftNode> nodes = [];
   final List<CraftRoute> routes = [];
+  final List<CraftingBlueprintInstance> blueprints = [];
+  int productionCursor = 0;
   final Map<String, int> cursors = {};
   int serial = 0;
   String? issue;
   String nextId() => '$id-${serial++}';
   CraftNode? node(String id) => nodes.where((n) => n.id == id).firstOrNull;
   bool get empty =>
+      blueprints.isEmpty &&
       nodes.isEmpty &&
       inventory.stacks.isEmpty &&
       inventory.overflow.isEmpty &&
@@ -283,6 +334,8 @@ class CraftSpace {
     'nodes': nodes.map((n) => n.toJson()).toList(),
     'routes': routes.map((r) => r.toJson()).toList(),
     'cursors': cursors,
+    'blueprints': blueprints.map((b) => b.toJson()).toList(),
+    'productionCursor': productionCursor,
   };
   factory CraftSpace.fromJson(dynamic j) {
     final s = CraftSpace(j['id'], j['size']);
@@ -306,6 +359,10 @@ class CraftSpace {
       (j['routes'] as List).map((r) => CraftRoute(r['from'], r['to'])),
     );
     s.cursors.addAll(Map<String, int>.from(j['cursors']));
+    s.blueprints.addAll(
+      (j['blueprints'] as List? ?? []).map(CraftingBlueprintInstance.fromJson),
+    );
+    s.productionCursor = j['productionCursor'] as int? ?? 0;
     return s;
   }
 }
@@ -354,6 +411,10 @@ class PaperEconomy {
 
   final balance = CraftBalance();
   final Map<String, CraftSpace> spaces = {};
+  final Map<String, CraftingBlueprintDefinition> blueprints = {};
+  final Map<String, CraftingBlueprintDraft> blueprintDrafts = {};
+  final Map<String, dynamic> legacyCrafting = {};
+  int blueprintSerial = 0;
   int _nextAreaNumber = 0;
 
   /// Stable labels survive furniture removal, save/load, and reordered tabs.
@@ -394,6 +455,11 @@ class PaperEconomy {
   }
 
   Map<String, dynamic> toJson() => {
+    'blueprintVersion': 1,
+    'blueprintSerial': blueprintSerial,
+    'blueprints': blueprints.map((k, v) => MapEntry(k, v.toJson())),
+    'blueprintDrafts': blueprintDrafts.map((k, v) => MapEntry(k, v.toJson())),
+    'legacyCrafting': legacyCrafting,
     'nextAreaNumber': _nextAreaNumber,
     'coins': coins,
     'work': work,
@@ -477,6 +543,22 @@ class PaperEconomy {
     e.revenue.addAll(Map<String, int>.from(j['revenue']));
     e.materialCosts.addAll(Map<String, int>.from(j['materialCosts']));
     e.settled.addAll(List<String>.from(j['settled']));
+    e.blueprintSerial = j['blueprintSerial'] as int? ?? 0;
+    e.blueprints.addAll(
+      (j['blueprints'] as Map? ?? {}).map(
+        (k, v) =>
+            MapEntry(k as String, CraftingBlueprintDefinition.fromJson(v)),
+      ),
+    );
+    e.blueprintDrafts.addAll(
+      (j['blueprintDrafts'] as Map? ?? {}).map(
+        (k, v) => MapEntry(k as String, CraftingBlueprintDraft.fromJson(v)),
+      ),
+    );
+    e.legacyCrafting.addAll(
+      Map<String, dynamic>.from(j['legacyCrafting'] ?? {}),
+    );
+    if (j['blueprintVersion'] == null) e.migrateCrafting();
     return e;
   }
 }

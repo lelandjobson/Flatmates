@@ -1,5 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui';
+import '../craft_content/definition.dart';
+import '../craft_content/generated.dart';
+import 'dart:collection';
 import 'package:flutter/material.dart' show IconData, Icons;
 import 'package:vector_math/vector_math_64.dart';
 import '../protoplane/geometry.dart';
@@ -20,103 +23,290 @@ enum PlacementAction {
   final IconData icon;
 }
 
-enum RoomItem {
-  square('Square room', Icons.crop_square, 0, 'room-square'),
-  triangle('Triangular room', Icons.change_history, 0, 'room-triangle'),
-  // Retained for decoding legacy saves; new doorways are wall cuts.
-  door('Door', Icons.door_front_door, 1, 'door'),
-  window('Window', Icons.window, 1, 'windows'),
-  column('Column', Icons.account_balance, 1, 'column'),
-  partition('Partition wall', Icons.view_week_outlined, 1, 'partition'),
-  desk('Desk', Icons.desk, 2, 'desk'),
-  chair('Chair', Icons.chair_alt, 2, 'chair'),
-  bed('Bed', Icons.bed, 2, 'bed'),
-  pillow('Pillow', Icons.rectangle_outlined, 2, 'pillow'),
-  floor('Floor', Icons.square_outlined, 0, 'floor'),
-  leg('Leg', Icons.view_column_outlined, 2, 'leg'),
-  smallPanel('Small panel', Icons.crop_square, 2, 'smallPanel'),
-  widePanel('Wide panel', Icons.crop_landscape, 2, 'widePanel'),
-  bedBase('Bed base', Icons.bed_outlined, 2, 'bedBase'),
-  twinBed('Twin bed', Icons.single_bed_outlined, 2, 'twinBed'),
-  carpetSmall('Small carpet', Icons.texture, 2, 'carpetSmall'),
-  carpetMedium('Medium carpet', Icons.texture, 2, 'carpetMedium'),
-  carpetLarge('Large carpet', Icons.texture, 2, 'carpetLarge'),
-  lamp('Lamp', Icons.light_outlined, 2, 'lamp'),
-  rug('Rug', Icons.texture, 2, 'rug');
-
-  const RoomItem(this.label, this.icon, this.category, this.blueprint);
-  static final buildable = List<RoomItem>.unmodifiable(
-    values.where((item) => item != door),
+class RoomItem {
+  const RoomItem(
+    this.name,
+    this.label,
+    this.icon,
+    this.category,
+    this.blueprint, {
+    this.revision = 1,
+  });
+  static const square = RoomItem(
+    'square',
+    'Square room',
+    Icons.crop_square,
+    0,
+    'room-square',
   );
-
-  final String label, blueprint;
+  static const triangle = RoomItem(
+    'triangle',
+    'Triangular room',
+    Icons.change_history,
+    0,
+    'room-triangle',
+  );
+  static const door = RoomItem(
+    'door',
+    'Door',
+    Icons.door_front_door,
+    1,
+    'door',
+  );
+  static const window = RoomItem(
+    'window',
+    'Window',
+    Icons.window,
+    1,
+    'windows',
+  );
+  static const column = RoomItem(
+    'column',
+    'Column',
+    Icons.account_balance,
+    1,
+    'column',
+  );
+  static const partition = RoomItem(
+    'partition',
+    'Partition wall',
+    Icons.view_week_outlined,
+    1,
+    'partition',
+  );
+  static const desk = RoomItem('desk', 'Desk', Icons.desk, 2, 'desk');
+  static const chair = RoomItem('chair', 'Chair', Icons.chair_alt, 2, 'chair');
+  static const bed = RoomItem('bed', 'Bed', Icons.bed, 2, 'bed');
+  static const pillow = RoomItem(
+    'pillow',
+    'Pillow',
+    Icons.rectangle_outlined,
+    2,
+    'pillow',
+  );
+  static const floor = RoomItem(
+    'floor',
+    'Floor',
+    Icons.square_outlined,
+    0,
+    'floor',
+  );
+  static const leg = RoomItem(
+    'leg',
+    'Leg',
+    Icons.view_column_outlined,
+    2,
+    'leg',
+  );
+  static const smallPanel = RoomItem(
+    'smallPanel',
+    'Small panel',
+    Icons.crop_square,
+    2,
+    'smallPanel',
+  );
+  static const widePanel = RoomItem(
+    'widePanel',
+    'Wide panel',
+    Icons.crop_landscape,
+    2,
+    'widePanel',
+  );
+  static const bedBase = RoomItem(
+    'bedBase',
+    'Bed base',
+    Icons.bed_outlined,
+    2,
+    'bedBase',
+  );
+  static const twinBed = RoomItem(
+    'twinBed',
+    'Twin bed',
+    Icons.single_bed_outlined,
+    2,
+    'twinBed',
+  );
+  static const carpetSmall = RoomItem(
+    'carpetSmall',
+    'Small carpet',
+    Icons.texture,
+    2,
+    'carpetSmall',
+  );
+  static const carpetMedium = RoomItem(
+    'carpetMedium',
+    'Medium carpet',
+    Icons.texture,
+    2,
+    'carpetMedium',
+  );
+  static const carpetLarge = RoomItem(
+    'carpetLarge',
+    'Large carpet',
+    Icons.texture,
+    2,
+    'carpetLarge',
+  );
+  static const lamp = RoomItem('lamp', 'Lamp', Icons.light_outlined, 2, 'lamp');
+  static const rug = RoomItem('rug', 'Rug', Icons.texture, 2, 'rug');
+  final String name, label, blueprint;
   final IconData icon;
-  final int category;
-  String get categoryLabel => switch (category) {
-    0 => 'Volumes',
-    1 => 'Architecture',
-    2 => 'Furniture',
-    _ => throw StateError('Unknown catalog category: $category'),
+  final int category, revision;
+  ContentDefinition? get content =>
+      category == 2 ? contentRegistry.resolve(CraftRef(name, revision)) : null;
+  String get storageKey => revision == 1 ? name : '$name@$revision';
+  static RoomItem fromStorageKey(String key) {
+    final split = key.lastIndexOf('@');
+    if (split >= 0) {
+      return craft(
+        key.substring(0, split),
+        int.parse(key.substring(split + 1)),
+      );
+    }
+    return contentRegistry.latest.containsKey(key)
+        ? craft(key, 1)
+        : values.byName(key);
+  }
+
+  static final values = RoomItems();
+  static final buildable = List<RoomItem>.unmodifiable(
+    values.where((i) => i != door),
+  );
+  static RoomItem craft(String id, [int? revision]) {
+    final d = revision == null
+        ? contentRegistry.latest[id]!
+        : contentRegistry.resolve(CraftRef(id, revision));
+    final builtIn = _builtIns
+        .where((i) => i.name == id && i.revision == d.revision)
+        .firstOrNull;
+    return builtIn ??
+        RoomItem(
+          id,
+          d.metadata['label'],
+          Icons.category_outlined,
+          2,
+          id,
+          revision: d.revision,
+        );
+  }
+
+  String get categoryLabel =>
+      ['Volumes', 'Architecture', 'Furniture'][category];
+  static const _legacyRoles = <String, Set<String>>{
+    'desk': {'work', 'catalog'},
+    'chair': {'seat', 'catalog'},
+    'bed': {'bed', 'rest', 'catalog'},
+    'twinBed': {'bed', 'rest'},
+    'bedBase': {'rest'},
+    'pillow': {'rest', 'cushion', 'catalog'},
+    'lamp': {'light'},
   };
+  bool hasRole(String role) =>
+      ((content?.room['roles'] as List?)?.contains(role) ??
+      (_legacyRoles[name]?.contains(role) ?? false));
+  bool get showInCatalog =>
+      content?.room['catalog'] as bool? ??
+      (hasRole('catalog') || content?.metadata['legacy'] == false);
+  String get assignmentActivity =>
+      content?.room['activity'] as String? ??
+      (hasRole('work')
+          ? 'work'
+          : hasRole('rest')
+          ? 'rest'
+          : 'play');
+  double get collisionHeight =>
+      (content?.room['collisionHeight'] as num?)?.toDouble() ??
+      (name == 'bed' ? 0.3 : height);
+  int? get restBenefit =>
+      content?.room['restBenefit'] as int? ??
+      (hasRole('bed')
+          ? 6
+          : hasRole('rest')
+          ? 4
+          : null);
+  int get workThroughput =>
+      content?.room['throughput'] as int? ?? (hasRole('work') ? 2 : 1);
+  double get workQuality =>
+      (content?.room['quality'] as num?)?.toDouble() ??
+      (hasRole('work')
+          ? 1.25
+          : name == 'bed'
+          ? 0.8
+          : 1);
   bool get isRoom => category == 0;
   bool get isVolume => isRoom && this != floor;
-  bool get isCarpet => this == rug || name.startsWith('carpet');
+  bool get isCarpet => content?.room['category'] == 'carpet';
   bool get isWallStructure => isRoom || this == partition;
   bool get isOpening => this == door || this == window;
-  Set<PlacementAction> get placementActions => switch (this) {
-    desk ||
-    chair ||
-    bed ||
-    pillow ||
-    leg ||
-    smallPanel ||
-    widePanel ||
-    bedBase ||
-    twinBed ||
-    carpetSmall ||
-    carpetMedium ||
-    carpetLarge ||
-    lamp ||
-    rug => const {PlacementAction.rotate},
-    _ => const {},
-  };
-  Size get size => switch (this) {
-    door => const Size(.3, .7),
-    window => const Size(.35, .35),
-    column => const Size(.12, .12),
-    desk => const Size(.48, .25),
-    chair => const Size(.2, .2),
-    bed => const Size(.4, .7),
-    pillow => const Size(.2, .12),
-    leg => const Size(.04, .04),
-    smallPanel => const Size(.2, .2),
-    widePanel => const Size(.48, .25),
-    bedBase => const Size(.4, .7),
-    twinBed => const Size(.28, .7),
-    carpetSmall => const Size(.35, .35),
-    carpetMedium => const Size(.65, .65),
-    carpetLarge => const Size(1, 1),
-    lamp => const Size(.18, .18),
-    rug => const Size(.5, .4),
-    _ => const Size(defaultRoomSide, defaultRoomSide),
-  };
-  double get height => switch (this) {
-    column => 1,
-    desk => .35,
-    chair => .4,
-    bed => .22,
-    pillow => .06,
-    floor => 0,
-    leg => .3,
-    smallPanel || widePanel => .035,
-    bedBase => .1,
-    twinBed => .22,
-    carpetSmall || carpetMedium || carpetLarge || rug => .008,
-    lamp => .45,
-    partition => .01,
-    door || window => .025,
-    _ => 1,
-  };
+  Set<PlacementAction> get placementActions =>
+      category == 2 ? const {PlacementAction.rotate} : const {};
+  Size get size {
+    final c = content;
+    if (c != null) {
+      final s = c.room['size'];
+      return Size((s[0] as num).toDouble(), (s[1] as num).toDouble());
+    }
+    return switch (this) {
+      door => const Size(.3, .7),
+      window => const Size(.35, .35),
+      column => const Size(.12, .12),
+      _ => const Size(defaultRoomSide, defaultRoomSide),
+    };
+  }
+
+  double get height => content != null
+      ? (content!.room['height'] as num).toDouble()
+      : switch (this) {
+          floor => 0,
+          partition => .01,
+          door || window => .025,
+          _ => 1,
+        };
+  @override
+  bool operator ==(Object other) =>
+      other is RoomItem && name == other.name && revision == other.revision;
+  @override
+  int get hashCode => Object.hash(name, revision);
+  static const _builtIns = [
+    square,
+    triangle,
+    door,
+    window,
+    column,
+    partition,
+    desk,
+    chair,
+    bed,
+    pillow,
+    floor,
+    leg,
+    smallPanel,
+    widePanel,
+    bedBase,
+    twinBed,
+    carpetSmall,
+    carpetMedium,
+    carpetLarge,
+    lamp,
+    rug,
+  ];
+}
+
+class RoomItems extends IterableBase<RoomItem> {
+  @override
+  Iterator<RoomItem> get iterator => [
+    for (final i in RoomItem._builtIns)
+      i.category == 2 ? RoomItem.craft(i.name) : i,
+    for (final id in contentRegistry.latest.keys.where(
+      (id) => !RoomItem._builtIns.any((i) => i.name == id),
+    ))
+      RoomItem.craft(id),
+  ].iterator;
+  RoomItem byName(String name) =>
+      RoomItem._builtIns
+          .where((i) => i.name == name && i.category != 2)
+          .firstOrNull ??
+      RoomItem.craft(name);
 }
 
 CraftPlane groundFrame(String id) => CraftPlane(
@@ -165,6 +355,7 @@ class RoomEntity {
   String get id => object.id;
   Map<String, dynamic> toJson() => {
     'item': item.name,
+    'contentRevision': item.revision,
     'object': object.toJson(),
     'frame': frame.toJson(),
     'support': support,
@@ -173,7 +364,9 @@ class RoomEntity {
     'alignment': alignment,
   };
   factory RoomEntity.fromJson(Map<String, dynamic> j) => RoomEntity(
-    RoomItem.values.byName(j['item']),
+    contentRegistry.latest.containsKey(j['item'])
+        ? RoomItem.craft(j['item'], j['contentRevision'] ?? 1)
+        : RoomItem.values.byName(j['item']),
     CraftObject.fromJson(j['object']),
     CraftPlane.fromJson(j['frame']),
     support: j['support'],

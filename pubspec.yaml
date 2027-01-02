@@ -44,28 +44,7 @@ flutter:
     - shaders/landscape_crumple.frag
 
   assets:
+    - assets/craft_content/reports/
     - assets/audio/
     - flutter_scene_generated/
-    - lib/geometry/prefabs/Cableclamp.obj
-    - assets/crafts/
-    - assets/crafts/img/
-    - assets/crafting_blueprints/house_foo/
-    - assets/craft_collections/
-    - assets/craft_viewer/craft_Birdhouse/
-    - assets/craft_viewer/craft_BoxStack/
-    - assets/craft_viewer/craft_CoffeeCup/
-    - assets/craft_viewer/craft_Cube/
-    - assets/craft_viewer/craft_Nightstand/
-    - assets/craft_viewer/craft_Rocket/
-    - assets/models/house_foo/steps/
-    - assets/gameplay/recordings/
-    - assets/gameplay/movement_profiles/
-    - assets/gameplay/eye_profiles/
     - assets/textures/paper/
-    - levels/puzzles/
-    - levels/sharp-turns/
-    - levels/side-table/
-    - levels/side-table-consolidated/
-    - levels/cube/
-    - levels/boxes/
-    - levels/papercraft/

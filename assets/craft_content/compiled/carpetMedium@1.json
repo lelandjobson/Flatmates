@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "id": "carpetMedium",
+  "revision": 1,
+  "label": "Medium carpet",
+  "shortName": "RUG-MD",
+  "legacy": true,
+  "kind": "part",
+  "workSize": 2,
+  "iconView": "isometric",
+  "readingEnergyCost": 25.0,
+  "room": {
+    "size": [
+      0.65,
+      0.65
+    ],
+    "height": 0.008,
+    "category": "carpet",
+    "occupancy": null
+  },
+  "net": {
+    "dimensions": [
+      50.0,
+      40.0,
+      0.0
+    ],
+    "faces": [
+      {
+        "id": "front",
+        "polygon": {
+          "outer": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              50.0,
+              0.0
+            ],
+            [
+              50.0,
+              40.0
+            ],
+            [
+              0.0,
+              40.0
+            ]
+          ],
+          "holes": []
+        }
+      }
+    ],
+    "hinges": [],
+    "outline": {
+      "outer": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          50.0,
+          0.0
+        ],
+        [
+          50.0,
+          40.0
+        ],
+        [
+          0.0,
+          40.0
+        ]
+      ],
+      "holes": []
+    }
+  },
+  "slots": [],
+  "presentation": [
+    {
+      "id": "body",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.65,
+            0.0
+          ],
+          [
+            0.65,
+            0.65
+          ],
+          [
+            0.0,
+            0.65
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.008,
+      "component": "body"
+    }
+  ]
+}

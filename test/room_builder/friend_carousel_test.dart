@@ -12,7 +12,7 @@ import 'package:flatmates/screens/room_builder_view.dart';
 import 'package:flatmates/ui/game/friend_portrait.dart';
 import 'editing_helpers.dart';
 import 'view_test.dart' show app, screenshot;
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 RoomBuilderController roster(int count) {
   final world = RoomBuilderController();

@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/room_builder/focus_reticle.dart';
 import 'package:flatmates/ui/game/control_set_switcher.dart';
-import 'package:flatmates/ui/game/floating_game_content.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flatmates/paper_crafting/inventory.dart';
 import 'package:flatmates/room_builder/controller.dart';
@@ -159,7 +158,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 40));
       final placed = world.entities.values.singleWhere(
-        (e) => e.item == RoomItem.leg,
+        (e) => e.item == RoomItem.craft('leg'),
       );
       expect(
         scene.meshes
@@ -173,7 +172,7 @@ void main() {
       expect((camera.target - before).length, lessThan(1e-6));
       expect(
         world.entities.values
-            .singleWhere((e) => e.item == RoomItem.leg)
+            .singleWhere((e) => e.item == RoomItem.craft('leg'))
             .object
             .region
             .bounds
@@ -185,7 +184,7 @@ void main() {
         isEmpty,
       );
       expect(
-        world.entities.values.where((e) => e.item == RoomItem.leg),
+        world.entities.values.where((e) => e.item == RoomItem.craft('leg')),
         hasLength(1),
       );
       expect(world.paper!.personal.inventory.count(item), 1);
@@ -195,7 +194,7 @@ void main() {
   );
 
   testWidgets(
-    'inventory follows Build and tapping a craft keeps slots and a shadowed name above them',
+    'inventory follows Build and tapping a craft keeps only the item squares',
     (tester) async {
       final world = RoomBuilderController(paperGame: true);
       addTearDown(world.dispose);
@@ -222,20 +221,12 @@ void main() {
       expect(find.byType(CraftInventoryGrid), findsOneWidget);
       expect(find.byKey(const ValueKey('paper-white')), findsOneWidget);
       final name = find.byKey(const ValueKey('inventory-selected-name'));
-      expect(tester.widget<Text>(name).data, item.fullName);
-      expect(
-        tester.getBottomLeft(name).dy,
-        lessThanOrEqualTo(tester.getTopLeft(tile).dy),
-      );
-      expect(
-        DefaultTextStyle.of(tester.element(name)).style.shadows,
-        floatingGameShadows,
-      );
+      expect(name, findsNothing);
       await tester.tap(find.byKey(const Key('room-world')));
       await tester.pumpAndSettle();
       expect(world.paper!.personal.inventory.count(item), 1);
       expect(
-        world.entities.values.where((e) => e.item == RoomItem.leg),
+        world.entities.values.where((e) => e.item == RoomItem.craft('leg')),
         hasLength(1),
       );
       expect(name, findsNothing);
@@ -304,7 +295,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(world.paper!.personal.inventory.count(item), 2);
           expect(
-            world.entities.values.where((e) => e.item == RoomItem.leg),
+            world.entities.values.where((e) => e.item == RoomItem.craft('leg')),
             isEmpty,
           );
           expect(world.placementItem, isNull);
@@ -326,13 +317,13 @@ void main() {
       world.place(world.preview(RoomItem.floor, const Offset(.75, .75)));
       world.place(
         world.preview(
-          RoomItem.desk,
+          RoomItem.craft('desk'),
           const Offset(.7, .9),
           support: world.surface(world.volumes.single.id, 'floor'),
         ),
       );
       final desk = world.entities.values.singleWhere(
-        (e) => e.item == RoomItem.desk,
+        (e) => e.item == RoomItem.craft('desk'),
       );
       final item = CraftItem('leg', ['sage']);
       world.paper!.personal.inventory.add(item);
@@ -380,9 +371,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(panel, findsOneWidget);
       expect(tester.getSize(panel).height, lessThan(140));
-      await tester.tap(
-        find.byKey(ValueKey('close-object-inventory-${desk.id}')),
+      expect(
+        find.descendant(of: panel, matching: find.text(desk.item.label)),
+        findsNothing,
       );
+      await tester.tap(icon);
       await tester.pumpAndSettle();
       expect(panel, findsNothing);
       await tester.tap(icon);
@@ -451,7 +444,7 @@ void main() {
       world.place(world.preview(RoomItem.floor, const Offset(.75, .75)));
       world.place(
         world.preview(
-          RoomItem.desk,
+          RoomItem.craft('desk'),
           const Offset(.7, .9),
           support: world.surface(world.volumes.single.id, 'floor'),
         ),
@@ -466,7 +459,7 @@ void main() {
       expect(tester.getSize(toolbar).height, lessThanOrEqualTo(130));
       await screenshot(tester, 'room-inventory-${size.width.toInt()}');
       final desk = world.entities.values.singleWhere(
-        (e) => e.item == RoomItem.desk,
+        (e) => e.item == RoomItem.craft('desk'),
       );
       final icon = find.byKey(ValueKey('object-inventory-${desk.id}'));
       if (icon.evaluate().isNotEmpty) {

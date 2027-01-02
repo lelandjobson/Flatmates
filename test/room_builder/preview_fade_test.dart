@@ -6,7 +6,7 @@ import 'package:flatmates/room_builder/model.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/room_builder/focus_reticle.dart';
 import 'view_test.dart' show app, screenshot;
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 void main() {
   setUpAll(loadScreenshotFonts);

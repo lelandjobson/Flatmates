@@ -8,6 +8,7 @@ import 'package:flatmates/paper_crafting/paper_drag_preview.dart';
 import 'package:flatmates/paper_crafting/engine.dart';
 import 'package:flatmates/paper_crafting/catalog.dart';
 import 'package:flatmates/paper_crafting/blueprint_catalog.dart';
+import 'package:flatmates/paper_crafting/blueprint_tile.dart';
 import 'package:flatmates/paper_crafting/inventory.dart';
 import 'package:flatmates/room_builder/controller.dart';
 import 'package:flatmates/room_builder/model.dart' show RoomItem;
@@ -17,7 +18,7 @@ import 'package:flatmates/protoplane/geometry.dart' show Region;
 import '../room_builder/view_test.dart' show app, screenshot;
 import 'visual_test_helpers.dart';
 
-Future<void> rotateGizmo(WidgetTester tester) async {
+Future<void> rotateGizmo(WidgetTester tester, {double target = 90}) async {
   final finder = find.byType(RotationGizmo);
   final gizmo = tester.widget<RotationGizmo>(finder);
   final center = tester.getTopLeft(finder) + gizmo.center;
@@ -28,10 +29,10 @@ Future<void> rotateGizmo(WidgetTester tester) async {
             math.sin(degrees * math.pi / 180),
           ) *
           gizmo.ringRadius;
-  final drag = await tester.startGesture(at(0));
-  await drag.moveTo(at(30));
+  final drag = await tester.startGesture(at(gizmo.rotationDeg));
+  await drag.moveTo(at(target - 10));
   await tester.pump();
-  await drag.moveTo(at(15));
+  await drag.moveTo(at(target));
   await tester.pump();
   await drag.up();
   await tester.pumpAndSettle();
@@ -45,6 +46,23 @@ Future<void> openInventory(WidgetTester tester) async {
     ),
   );
   await tester.pumpAndSettle();
+}
+
+Future<void> openPaper(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Paper'));
+  await tester.pumpAndSettle();
+}
+
+Finder whiteSample() => find.byWidgetPredicate(
+  (w) => w is Draggable<PaperSampleDrag> && w.data?.color == 'white',
+);
+
+CraftSpace stockedProduction(RoomBuilderController world) {
+  final area = CraftSpace('desk', 2);
+  area.paper['white'] = 36;
+  area.inventory.add(CraftItem('leg', ['sage']), 7);
+  world.paper!.spaces[area.id] = area;
+  return area;
 }
 
 void main() {
@@ -89,8 +107,8 @@ void main() {
       s.nodes.add(item);
       expect(g.duplicate(item, const Offset(490, 60)), isNotNull);
       s.inventory.add(item.item!);
-      expect(g.duplicate(item, const Offset(490, 60)), isNull);
-      expect(s.inventory.count(item.item!), 0);
+      expect(g.duplicate(item, const Offset(490, 60)), isNotNull);
+      expect(s.inventory.count(item.item!), 1);
     },
   );
 
@@ -186,7 +204,7 @@ void main() {
       await tester.pumpAndSettle();
       final n = w.paper!.personal.nodes.single;
       expect(n.mirrored, true);
-      expect(n.angle, closeTo(.261799, .00001));
+      expect(n.angle, closeTo(math.pi / 2, .00001));
       expect(find.byKey(ValueKey('part-name-${n.id}')), findsOneWidget);
       await screenshot(tester, 'crafting-blueprint-placement');
       expect(tester.takeException(), isNull);
@@ -196,15 +214,17 @@ void main() {
 
   for (final size in [const Size(320, 640), const Size(844, 390)]) {
     testWidgets(
-      'unified stock stays compact and paper drags from inventory at $size',
+      'production inventory stays compact and rejects loose paper drops at $size',
       (tester) async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
         final w = RoomBuilderController(paperGame: true);
         addTearDown(w.dispose);
-        w.paper!.personal.inventory.add(CraftItem('leg', ['sage']), 7);
+        final area = stockedProduction(w);
         final state = await open(tester, w);
+        state.selectArea(area.id);
+        await tester.pumpAndSettle();
         await openInventory(tester);
         final white = find.byKey(const Key('paper-white'));
         final grid = find.descendant(
@@ -224,7 +244,7 @@ void main() {
         final canvas = find.byKey(state.canvasKey as GlobalKey);
         (state.camera as TransformationController).value = Matrix4.identity();
         final dropTarget = tester.getTopLeft(canvas) + const Offset(100, 140);
-        final before = w.paper!.personal.paper['white']!;
+        final before = area.paper['white']!;
         final drag = await tester.startGesture(
           tester.getCenter(white),
           kind: PointerDeviceKind.mouse,
@@ -233,9 +253,10 @@ void main() {
         await tester.pump();
         await drag.up();
         await tester.pumpAndSettle();
-        expect(w.paper!.personal.paper['white'], before - 1);
+        expect(area.paper['white'], before);
+        expect(area.nodes, isEmpty);
         w.editPaper((e) {
-          e.personal.paper.clear();
+          e.spaces[area.id]!.paper.clear();
           return null;
         });
         await tester.pumpAndSettle();
@@ -251,13 +272,13 @@ void main() {
     );
   }
 
-  testWidgets('paper drops consume stock only on valid canvas placement', (
+  testWidgets('paper sample drops preserve stock and validate canvas placement', (
     tester,
   ) async {
     final w = RoomBuilderController(paperGame: true);
     addTearDown(w.dispose);
     final state = await open(tester, w);
-    await openInventory(tester);
+    await openPaper(tester);
     final canvas = find.byKey(state.canvasKey as GlobalKey);
     final target = tester.getCenter(canvas);
     final stock = w.paper!.personal.paper['white']!;
@@ -277,7 +298,7 @@ void main() {
             .top
             .color;
     Future<void> drop({required bool valid}) async {
-      final start = tester.getCenter(find.byKey(const ValueKey('paper-white')));
+      final start = tester.getCenter(whiteSample());
       final gesture = await tester.startGesture(
         start,
         kind: PointerDeviceKind.mouse,
@@ -292,14 +313,15 @@ void main() {
     }
 
     await drop(valid: true);
-    expect(w.paper!.personal.paper['white'], stock - 1);
+    expect(w.paper!.personal.paper['white'], stock);
     expect(
       w.paper!.personal.nodes.where((n) => n.type == CraftNodeKind.sheet),
       hasLength(1),
     );
     await drop(valid: false);
-    expect(w.paper!.personal.paper['white'], stock - 1);
-    expect(find.text('Sheets cannot overlap'), findsOneWidget);
+    expect(w.paper!.personal.paper['white'], stock);
+    expect(w.paper!.personal.nodes, hasLength(2));
+    expect(find.text('Separate overlapping sheets'), findsNothing);
     // The pointer can be inside the viewport while part of its sheet is beyond
     // the crafting area's edge. Preview and commit must agree at that position.
     (state.camera as TransformationController).value = Matrix4.identity()
@@ -308,7 +330,7 @@ void main() {
     await tester.pump();
     final origin = tester.getTopLeft(canvas);
     final gesture = await tester.startGesture(
-      tester.getCenter(find.byKey(const ValueKey('paper-white'))),
+      tester.getCenter(whiteSample()),
       kind: PointerDeviceKind.mouse,
     );
     await gesture.moveTo(origin + const Offset(150, 200));
@@ -316,7 +338,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 680));
     expect(tester.widget<PaperDragPreview>(ghost).valid, false);
     expect(outline(), const Color(0xffde776c));
-    await gesture.moveTo(origin + const Offset(400, 350));
+    await gesture.moveTo(origin + const Offset(300, 350));
     await tester.pump();
     expect(tester.widget<PaperDragPreview>(ghost).valid, true);
     expect(outline(), const Color(0xffde776c));
@@ -332,16 +354,16 @@ void main() {
     expect(outline(), const Color(0xffde776c));
     await gesture.up();
     await tester.pumpAndSettle();
-    expect(w.paper!.personal.paper['white'], stock - 1);
-    expect(w.paper!.personal.nodes, hasLength(1));
-    expect(find.text('Move inside the crafting area'), findsOneWidget);
+    expect(w.paper!.personal.paper['white'], stock);
+    expect(w.paper!.personal.nodes, hasLength(3));
+    expect(find.text('Move inside the crafting area'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
 
   for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
     testWidgets(
-      'existing sheet previews and rejects invalid moves with $kind',
+      'existing sheet previews and preserves invalid moves with $kind',
       (tester) async {
         final w = RoomBuilderController(paperGame: true);
         addTearDown(w.dispose);
@@ -398,10 +420,14 @@ void main() {
           expect(w.paper!.personal.node(id)!.toJson(), original);
           await drag.up();
           await tester.pumpAndSettle();
+          expect(tester.getRect(node), isNot(originalBounds));
+          expect(w.paper!.personal.node(id)!.toJson(), isNot(original));
+          expect(w.paper!.personal.paper['white'], stock);
+          expect(w.canUndo, true);
+          w.history(false);
+          await tester.pumpAndSettle();
           expect(tester.getRect(node), originalBounds);
           expect(w.paper!.personal.node(id)!.toJson(), original);
-          expect(w.paper!.personal.paper['white'], stock);
-          expect(w.canUndo, false);
         }
 
         final drag = await tester.startGesture(
@@ -431,17 +457,15 @@ void main() {
       },
     );
 
-    testWidgets('unified inventory paper drag can be canceled with $kind', (
-      tester,
-    ) async {
+    testWidgets('paper sample drag can be canceled with $kind', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final w = RoomBuilderController(paperGame: true);
       addTearDown(w.dispose);
       final state = await open(tester, w);
-      await openInventory(tester);
-      final white = find.byKey(const Key('paper-white'));
+      await openPaper(tester);
+      final white = whiteSample();
       final start = tester.getCenter(white);
       final stock = w.paper!.personal.paper['white']!;
       final canvas = find.byKey(state.canvasKey as GlobalKey);
@@ -452,9 +476,9 @@ void main() {
       }
       await gesture.moveBy(const Offset(0, -26));
       await tester.pump();
-      expect(state.sheetColor, 'white');
       await gesture.moveTo(target);
       await tester.pump();
+      expect(state.sheetColor, 'white');
       final ghost = find.byKey(const Key('paper-drag-preview'));
       expect(ghost, findsOneWidget);
       double opacity() => tester
@@ -525,7 +549,7 @@ void main() {
       expect(opacity(), 0);
       await quick.up();
       await tester.pump();
-      expect(w.paper!.personal.paper['white'], stock - 1);
+      expect(w.paper!.personal.paper['white'], stock);
       expect(w.paper!.personal.nodes.single.type, CraftNodeKind.sheet);
       expect(ghost, findsNothing);
       await tester.pump(const Duration(milliseconds: 700));
@@ -558,27 +582,32 @@ void main() {
       expect(buttons.first.tooltip, 'Move');
       expect(buttons.first.isSelected, true);
       expect(find.byType(RotationGizmo), findsNothing);
+      var angle = 0.0;
       for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
-        // Separate clicks remain immediate selections; only a rapid pair opens rotation.
+        // Separate clicks select; a rapid pair turns clockwise without a gizmo.
         await tester.pump(const Duration(milliseconds: 250));
         await tester.tap(piece, kind: kind);
         await tester.pump(const Duration(milliseconds: 250));
         await tester.tap(piece, kind: kind);
         await tester.pump();
         expect(find.byType(RotationGizmo), findsNothing);
+        final pivot = w.paper!.personal.node(id)!.bounds.center;
         await tester.pump(const Duration(milliseconds: 60));
         await tester.tap(piece, kind: kind);
-        await tester.pumpAndSettle();
-        expect(find.byType(RotationGizmo), findsOneWidget);
-        expect(w.paper!.personal.node(id)!.angle, 0);
-        await tester.pump(const Duration(milliseconds: 250));
-        await tester.tap(piece, kind: kind);
-        await tester.pump(const Duration(milliseconds: 60));
-        expect(find.byType(RotationGizmo), findsOneWidget);
-        await tester.tap(piece, kind: kind);
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+        final displayed =
+            state.displayedRotation(w.paper!.personal.node(id)!) as CraftNode;
+        expect(displayed.angle, inExclusiveRange(angle, angle + math.pi / 2));
+        expect((displayed.bounds.center - pivot).distance, lessThan(.00001));
         expect(find.byType(RotationGizmo), findsNothing);
-        expect(w.paper!.personal.node(id)!.angle, 0);
+        await tester.pumpAndSettle();
+        angle += math.pi / 2;
+        expect(w.paper!.personal.node(id)!.angle, closeTo(angle, .00001));
+        expect(
+          (w.paper!.personal.node(id)!.bounds.center - pivot).distance,
+          lessThan(.00001),
+        );
       }
       await tester.tap(find.byTooltip('Rotate'));
       await tester.pumpAndSettle();
@@ -591,8 +620,22 @@ void main() {
             .isSelected,
         false,
       );
+      expect(
+        tester.widget<RotationGizmo>(find.byType(RotationGizmo)).snapDegrees,
+        5,
+      );
+      await rotateGizmo(tester, target: 37);
+      expect(
+        w.paper!.personal.node(id)!.angle * 180 / math.pi,
+        closeTo(35, .00001),
+      );
+      await rotateGizmo(tester, target: 38);
+      expect(
+        w.paper!.personal.node(id)!.angle * 180 / math.pi,
+        closeTo(40, .00001),
+      );
       await rotateGizmo(tester);
-      expect(w.paper!.personal.node(id)!.angle, closeTo(math.pi / 12, .00001));
+      expect(w.paper!.personal.node(id)!.angle, closeTo(math.pi / 2, .00001));
       await tester.tap(piece);
       await tester.pump(const Duration(milliseconds: 60));
       await tester.tap(piece);
@@ -607,7 +650,14 @@ void main() {
         true,
       );
       expect(find.byType(RotationGizmo), findsNothing);
-      expect(w.paper!.personal.node(id)!.angle, closeTo(math.pi / 12, .00001));
+      expect(w.paper!.personal.node(id)!.angle, closeTo(math.pi, .00001));
+      // Animation frames must not create intermediate history entries.
+      w.history(false);
+      await tester.pumpAndSettle();
+      expect(w.paper!.personal.node(id)!.angle, closeTo(math.pi / 2, .00001));
+      w.history(true);
+      await tester.pumpAndSettle();
+      expect(w.paper!.personal.node(id)!.angle, closeTo(math.pi, .00001));
       final before = w.paper!.personal.node(id)!.at;
       await screenshot(tester, 'crafting-transform');
       final gesture = await tester.startGesture(tester.getCenter(piece));
@@ -677,12 +727,14 @@ void main() {
   );
 
   testWidgets(
-    'inventory shows crafts and paper together with bottom-right counts',
+    'production inventory shows crafts and paper with bottom-right counts',
     (tester) async {
       final w = RoomBuilderController(paperGame: true);
       addTearDown(w.dispose);
-      w.paper!.personal.inventory.add(CraftItem('leg', ['sage']), 7);
-      await open(tester, w);
+      final area = stockedProduction(w);
+      final state = await open(tester, w);
+      state.selectArea(area.id);
+      await tester.pumpAndSettle();
       await openInventory(tester);
       final grid = find.descendant(
         of: find.byType(PaperCraftWorkspace),

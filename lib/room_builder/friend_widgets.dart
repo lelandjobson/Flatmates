@@ -66,15 +66,16 @@ class RoomProperties extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([world, selection]),
     builder: (context, _) {
-      final target = selection.selected ?? selection.hovered;
-      final f = target?.kind == SelectionKind.friend
-          ? world.friends[target!.id]
+      final target = selection.selected;
+      if (target == null) return const SizedBox.shrink();
+      final f = target.kind == SelectionKind.friend
+          ? world.friends[target.id]
           : null;
-      final e = target == null ? null : world.entities[target.id];
+      final e = world.entities[target.id];
       final roomId = f == null
-          ? target?.kind == SelectionKind.room
-                ? target!.id
-                : world.roomGraph.roomOfVolume[target?.id]
+          ? target.kind == SelectionKind.room
+                ? target.id
+                : world.roomGraph.roomOfVolume[target.id]
           : world.friendRoom(f);
       final room = world.roomGraph.rooms[roomId];
       final title = selection.title(world, target);
@@ -293,7 +294,6 @@ class RoomFriendOverlay extends StatelessWidget {
       var overflow = 0;
       for (final f in world.friends.values) {
         if (f.id == heldFriend) continue;
-        final urgent = world.needsResidency(f);
         final actor = simulation.actors[f.id];
         if (actor == null || !actor.body.visible) continue;
         final projection = camera.projectToScreenOrEdge(
@@ -369,37 +369,6 @@ class RoomFriendOverlay extends StatelessWidget {
                     ),
                   ),
                 ),
-              ),
-            ),
-          );
-        } else if (!controlled && !f.collected) {
-          final bounds = projectedBounds(
-            target,
-            world,
-            scene,
-            camera,
-            viewport,
-          );
-          if (bounds == null) continue;
-          final left = (bounds.right + 12)
-              .clamp(4.0, math.max(4.0, viewport.width - 62))
-              .toDouble();
-          final top = math.max(4.0, bounds.top - 52);
-          final thoughtRect = Rect.fromLTWH(left, top, 58, 52);
-          if (availableBounds != null &&
-              (!availableBounds!.contains(thoughtRect.topLeft) ||
-                  !availableBounds!.contains(thoughtRect.bottomRight))) {
-            continue;
-          }
-          children.add(
-            Positioned(
-              left: left,
-              top: top,
-              child: RoomFriendThought(
-                caretAlignment: Alignment.bottomLeft,
-                friend: f,
-                urgent: urgent,
-                onResidency: onResidency == null ? null : () => onResidency!(f),
               ),
             ),
           );

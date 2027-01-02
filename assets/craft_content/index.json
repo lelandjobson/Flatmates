@@ -1,0 +1,1008 @@
+[
+  {
+    "schema": 1,
+    "id": "leg",
+    "revision": 1,
+    "label": "Leg",
+    "shortName": "LEG",
+    "legacy": true,
+    "kind": "part",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.04,
+        0.04
+      ],
+      "height": 0.3,
+      "category": "furniture",
+      "occupancy": null
+    },
+    "slots": []
+  },
+  {
+    "schema": 1,
+    "id": "widePanel",
+    "revision": 1,
+    "label": "Wide panel",
+    "shortName": "PNL-WD",
+    "legacy": true,
+    "kind": "part",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.48,
+        0.25
+      ],
+      "height": 0.035,
+      "category": "furniture",
+      "occupancy": null
+    },
+    "slots": []
+  },
+  {
+    "schema": 1,
+    "id": "bedBase",
+    "revision": 1,
+    "label": "Bed base",
+    "shortName": "BED-BASE",
+    "legacy": true,
+    "kind": "assembly",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.4,
+        0.7
+      ],
+      "height": 0.1,
+      "category": "furniture",
+      "occupancy": {
+        "version": 1,
+        "surfaces": [
+          {
+            "id": "platform",
+            "region": {
+              "outer": [
+                [
+                  -0.2,
+                  -0.35
+                ],
+                [
+                  0.2,
+                  -0.35
+                ],
+                [
+                  0.2,
+                  0.35
+                ],
+                [
+                  -0.2,
+                  0.35
+                ]
+              ],
+              "holes": []
+            },
+            "height": 0.1,
+            "placement": [
+              0.0,
+              0.0
+            ],
+            "anchors": [
+              [
+                0.0,
+                0.0
+              ]
+            ],
+            "entries": [
+              1,
+              2,
+              3
+            ],
+            "posture": "rest",
+            "roam": true
+          }
+        ]
+      }
+    },
+    "slots": [
+      {
+        "id": "leg-0-0",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "leg-0-1",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "leg-1-0",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "leg-1-1",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "platform",
+        "part": {
+          "id": "widePanel",
+          "revision": 1
+        }
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "pillow",
+    "revision": 1,
+    "label": "Cushion",
+    "shortName": "CUSH",
+    "legacy": true,
+    "kind": "part",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.2,
+        0.12
+      ],
+      "height": 0.06,
+      "category": "furniture",
+      "occupancy": {
+        "version": 1,
+        "surfaces": [
+          {
+            "id": "body",
+            "region": {
+              "outer": [
+                [
+                  -0.1,
+                  -0.06
+                ],
+                [
+                  0.1,
+                  -0.06
+                ],
+                [
+                  0.1,
+                  0.06
+                ],
+                [
+                  -0.1,
+                  0.06
+                ]
+              ],
+              "holes": []
+            },
+            "height": 0.06,
+            "placement": [
+              0.0,
+              0.0
+            ],
+            "anchors": [
+              [
+                0.0,
+                0.0
+              ]
+            ],
+            "entries": [
+              1,
+              2,
+              3
+            ],
+            "posture": "rest",
+            "roam": true
+          }
+        ]
+      }
+    },
+    "slots": []
+  },
+  {
+    "schema": 1,
+    "id": "bed",
+    "revision": 1,
+    "label": "Bed",
+    "shortName": "BED",
+    "legacy": true,
+    "kind": "assembly",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.4,
+        0.7
+      ],
+      "height": 0.22,
+      "category": "furniture",
+      "occupancy": {
+        "version": 1,
+        "surfaces": [
+          {
+            "id": "mattress",
+            "region": {
+              "outer": [
+                [
+                  -0.2,
+                  -0.35
+                ],
+                [
+                  0.2,
+                  -0.35
+                ],
+                [
+                  0.2,
+                  0.35
+                ],
+                [
+                  -0.2,
+                  0.35
+                ]
+              ],
+              "holes": []
+            },
+            "height": 0.1,
+            "placement": [
+              0.0,
+              0.0
+            ],
+            "anchors": [
+              [
+                0.0,
+                0.0
+              ]
+            ],
+            "entries": [
+              1,
+              2,
+              3
+            ],
+            "posture": "rest",
+            "roam": true
+          }
+        ]
+      }
+    },
+    "slots": [
+      {
+        "id": "base",
+        "part": {
+          "id": "bedBase",
+          "revision": 1
+        }
+      },
+      {
+        "id": "head",
+        "part": {
+          "id": "widePanel",
+          "revision": 1
+        }
+      },
+      {
+        "id": "pillow-0",
+        "part": {
+          "id": "pillow",
+          "revision": 1
+        }
+      },
+      {
+        "id": "pillow-1",
+        "part": {
+          "id": "pillow",
+          "revision": 1
+        }
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "carpetLarge",
+    "revision": 1,
+    "label": "Large carpet",
+    "shortName": "RUG-LG",
+    "legacy": true,
+    "kind": "part",
+    "workSize": 3,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        1.0,
+        1.0
+      ],
+      "height": 0.008,
+      "category": "carpet",
+      "occupancy": null
+    },
+    "slots": []
+  },
+  {
+    "schema": 1,
+    "id": "carpetMedium",
+    "revision": 1,
+    "label": "Medium carpet",
+    "shortName": "RUG-MD",
+    "legacy": true,
+    "kind": "part",
+    "workSize": 2,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.65,
+        0.65
+      ],
+      "height": 0.008,
+      "category": "carpet",
+      "occupancy": null
+    },
+    "slots": []
+  },
+  {
+    "schema": 1,
+    "id": "carpetSmall",
+    "revision": 1,
+    "label": "Small carpet",
+    "shortName": "RUG-SM",
+    "legacy": true,
+    "kind": "part",
+    "workSize": 1,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.35,
+        0.35
+      ],
+      "height": 0.008,
+      "category": "carpet",
+      "occupancy": null
+    },
+    "slots": []
+  },
+  {
+    "schema": 1,
+    "id": "smallPanel",
+    "revision": 1,
+    "label": "Small panel",
+    "shortName": "PNL-SM",
+    "legacy": true,
+    "kind": "part",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.2,
+        0.2
+      ],
+      "height": 0.035,
+      "category": "furniture",
+      "occupancy": null
+    },
+    "slots": []
+  },
+  {
+    "schema": 1,
+    "id": "chair",
+    "revision": 1,
+    "label": "Chair",
+    "shortName": "CHAIR",
+    "legacy": true,
+    "kind": "assembly",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.2,
+        0.2
+      ],
+      "height": 0.4,
+      "category": "furniture",
+      "occupancy": {
+        "version": 1,
+        "surfaces": [
+          {
+            "id": "seat",
+            "region": {
+              "outer": [
+                [
+                  -0.1,
+                  -0.1
+                ],
+                [
+                  0.1,
+                  -0.1
+                ],
+                [
+                  0.1,
+                  0.1
+                ],
+                [
+                  -0.1,
+                  0.1
+                ]
+              ],
+              "holes": []
+            },
+            "height": 0.225,
+            "placement": [
+              0.0,
+              0.035
+            ],
+            "anchors": [
+              [
+                0.0,
+                0.035
+              ]
+            ],
+            "entries": [
+              2
+            ],
+            "posture": "sit",
+            "roam": false
+          }
+        ]
+      }
+    },
+    "slots": [
+      {
+        "id": "leg-0-0",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "leg-0-1",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "leg-1-0",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "leg-1-1",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "seat",
+        "part": {
+          "id": "smallPanel",
+          "revision": 1
+        }
+      },
+      {
+        "id": "back",
+        "part": {
+          "id": "smallPanel",
+          "revision": 1
+        }
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "leg",
+    "revision": 2,
+    "label": "Leg",
+    "shortName": "LEG",
+    "legacy": false,
+    "kind": "part",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.04,
+        0.04
+      ],
+      "height": 0.3,
+      "category": "furniture",
+      "occupancy": null
+    },
+    "slots": [],
+    "published": true,
+    "tuning": {
+      "dimensionRanges": [
+        [
+          5,
+          5
+        ],
+        [
+          30,
+          30
+        ],
+        [
+          5,
+          5
+        ]
+      ],
+      "note": "Published modular dimensions; preserve material demand."
+    }
+  },
+  {
+    "schema": 1,
+    "id": "smallPanel",
+    "revision": 2,
+    "label": "Small panel",
+    "shortName": "PNL-SM",
+    "legacy": false,
+    "kind": "part",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.2,
+        0.2
+      ],
+      "height": 0.035,
+      "category": "furniture",
+      "occupancy": null
+    },
+    "slots": [],
+    "published": true,
+    "tuning": {
+      "dimensionRanges": [
+        [
+          25,
+          25
+        ],
+        [
+          30,
+          30
+        ],
+        [
+          5,
+          5
+        ]
+      ],
+      "note": "Published modular dimensions; preserve material demand."
+    }
+  },
+  {
+    "schema": 1,
+    "id": "chair",
+    "revision": 2,
+    "label": "Chair",
+    "shortName": "CHAIR",
+    "legacy": false,
+    "kind": "assembly",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.2,
+        0.2
+      ],
+      "height": 0.4,
+      "category": "furniture",
+      "occupancy": {
+        "version": 1,
+        "surfaces": [
+          {
+            "id": "seat",
+            "region": {
+              "outer": [
+                [
+                  -0.1,
+                  -0.1
+                ],
+                [
+                  0.1,
+                  -0.1
+                ],
+                [
+                  0.1,
+                  0.1
+                ],
+                [
+                  -0.1,
+                  0.1
+                ]
+              ],
+              "holes": []
+            },
+            "height": 0.225,
+            "placement": [
+              0.0,
+              0.035
+            ],
+            "anchors": [
+              [
+                0.0,
+                0.035
+              ]
+            ],
+            "entries": [
+              2
+            ],
+            "posture": "sit",
+            "roam": false
+          }
+        ]
+      }
+    },
+    "slots": [
+      {
+        "id": "leg-0-0",
+        "part": {
+          "id": "leg",
+          "revision": 2
+        }
+      },
+      {
+        "id": "leg-0-1",
+        "part": {
+          "id": "leg",
+          "revision": 2
+        }
+      },
+      {
+        "id": "leg-1-0",
+        "part": {
+          "id": "leg",
+          "revision": 2
+        }
+      },
+      {
+        "id": "leg-1-1",
+        "part": {
+          "id": "leg",
+          "revision": 2
+        }
+      },
+      {
+        "id": "seat",
+        "part": {
+          "id": "smallPanel",
+          "revision": 2
+        }
+      },
+      {
+        "id": "back",
+        "part": {
+          "id": "smallPanel",
+          "revision": 2
+        }
+      }
+    ],
+    "published": true
+  },
+  {
+    "schema": 1,
+    "id": "desk",
+    "revision": 1,
+    "label": "Desk",
+    "shortName": "DESK",
+    "legacy": true,
+    "kind": "assembly",
+    "workSize": 2,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.48,
+        0.25
+      ],
+      "height": 0.35,
+      "category": "furniture",
+      "occupancy": null
+    },
+    "slots": [
+      {
+        "id": "leg-0-0",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "leg-0-1",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "leg-1-0",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "leg-1-1",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "top",
+        "part": {
+          "id": "widePanel",
+          "revision": 1
+        }
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "widePanel",
+    "revision": 2,
+    "label": "Wide panel",
+    "shortName": "PNL-WD",
+    "legacy": false,
+    "kind": "part",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.48,
+        0.25
+      ],
+      "height": 0.035,
+      "category": "furniture",
+      "occupancy": null
+    },
+    "slots": [],
+    "published": true,
+    "tuning": {
+      "dimensionRanges": [
+        [
+          55,
+          55
+        ],
+        [
+          30,
+          30
+        ],
+        [
+          5,
+          5
+        ]
+      ],
+      "note": "Published modular dimensions; preserve material demand."
+    }
+  },
+  {
+    "schema": 1,
+    "id": "desk",
+    "revision": 2,
+    "label": "Desk",
+    "shortName": "DESK",
+    "legacy": false,
+    "kind": "assembly",
+    "workSize": 2,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.48,
+        0.25
+      ],
+      "height": 0.35,
+      "category": "furniture",
+      "occupancy": null
+    },
+    "slots": [
+      {
+        "id": "leg-0-0",
+        "part": {
+          "id": "leg",
+          "revision": 2
+        }
+      },
+      {
+        "id": "leg-0-1",
+        "part": {
+          "id": "leg",
+          "revision": 2
+        }
+      },
+      {
+        "id": "leg-1-0",
+        "part": {
+          "id": "leg",
+          "revision": 2
+        }
+      },
+      {
+        "id": "leg-1-1",
+        "part": {
+          "id": "leg",
+          "revision": 2
+        }
+      },
+      {
+        "id": "top",
+        "part": {
+          "id": "widePanel",
+          "revision": 2
+        }
+      }
+    ],
+    "published": true
+  },
+  {
+    "schema": 1,
+    "id": "lamp",
+    "revision": 1,
+    "label": "Lamp",
+    "shortName": "LAMP",
+    "legacy": true,
+    "kind": "assembly",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.18,
+        0.18
+      ],
+      "height": 0.45,
+      "category": "furniture",
+      "occupancy": null
+    },
+    "slots": [
+      {
+        "id": "stem",
+        "part": {
+          "id": "leg",
+          "revision": 1
+        }
+      },
+      {
+        "id": "base",
+        "part": {
+          "id": "smallPanel",
+          "revision": 1
+        }
+      },
+      {
+        "id": "shade",
+        "part": {
+          "id": "smallPanel",
+          "revision": 1
+        }
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "rug",
+    "revision": 1,
+    "label": "Rug",
+    "shortName": "RUG",
+    "legacy": true,
+    "kind": "part",
+    "workSize": 0,
+    "iconView": "top",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.5,
+        0.4
+      ],
+      "height": 0.008,
+      "category": "carpet",
+      "occupancy": null
+    },
+    "slots": []
+  },
+  {
+    "schema": 1,
+    "id": "twinBed",
+    "revision": 1,
+    "label": "Twin bed",
+    "shortName": "BED-TWN",
+    "legacy": true,
+    "kind": "assembly",
+    "workSize": 0,
+    "iconView": "isometric",
+    "readingEnergyCost": 25.0,
+    "room": {
+      "size": [
+        0.28,
+        0.7
+      ],
+      "height": 0.22,
+      "category": "furniture",
+      "occupancy": {
+        "version": 1,
+        "surfaces": [
+          {
+            "id": "mattress",
+            "region": {
+              "outer": [
+                [
+                  -0.14,
+                  -0.35
+                ],
+                [
+                  0.14,
+                  -0.35
+                ],
+                [
+                  0.14,
+                  0.35
+                ],
+                [
+                  -0.14,
+                  0.35
+                ]
+              ],
+              "holes": []
+            },
+            "height": 0.1,
+            "placement": [
+              0.0,
+              0.0
+            ],
+            "anchors": [
+              [
+                0.0,
+                0.0
+              ]
+            ],
+            "entries": [
+              1,
+              2,
+              3
+            ],
+            "posture": "rest",
+            "roam": true
+          }
+        ]
+      }
+    },
+    "slots": [
+      {
+        "id": "base",
+        "part": {
+          "id": "bedBase",
+          "revision": 1
+        }
+      },
+      {
+        "id": "pillow-0",
+        "part": {
+          "id": "pillow",
+          "revision": 1
+        }
+      }
+    ]
+  }
+]

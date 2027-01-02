@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "id": "carpetLarge",
+  "revision": 1,
+  "label": "Large carpet",
+  "shortName": "RUG-LG",
+  "legacy": true,
+  "kind": "part",
+  "workSize": 3,
+  "iconView": "isometric",
+  "readingEnergyCost": 25.0,
+  "room": {
+    "size": [
+      1.0,
+      1.0
+    ],
+    "height": 0.008,
+    "category": "carpet",
+    "occupancy": null
+  },
+  "net": {
+    "dimensions": [
+      70.0,
+      50.0,
+      0.0
+    ],
+    "faces": [
+      {
+        "id": "front",
+        "polygon": {
+          "outer": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              70.0,
+              0.0
+            ],
+            [
+              70.0,
+              50.0
+            ],
+            [
+              0.0,
+              50.0
+            ]
+          ],
+          "holes": []
+        }
+      }
+    ],
+    "hinges": [],
+    "outline": {
+      "outer": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          70.0,
+          0.0
+        ],
+        [
+          70.0,
+          50.0
+        ],
+        [
+          0.0,
+          50.0
+        ]
+      ],
+      "holes": []
+    }
+  },
+  "slots": [],
+  "presentation": [
+    {
+      "id": "body",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ],
+          [
+            0.0,
+            1.0
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.008,
+      "component": "body"
+    }
+  ]
+}

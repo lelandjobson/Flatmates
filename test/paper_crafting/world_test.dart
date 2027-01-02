@@ -8,9 +8,10 @@ import 'package:flatmates/paper_crafting/engine.dart';
 
 void main() {
   test('starter supplies can be used, saved and reset without duplication', () {
+    final desk = RoomItem.craft('desk');
     final w = RoomBuilderController(paperGame: true);
     addTearDown(w.dispose);
-    expect(w.availableStock[RoomItem.desk], 1);
+    expect(w.availableStock[desk], 1);
     expect(w.availableStock[RoomItem.bed], 2);
     expect(w.paper!.personal.paper, {'white': 36, 'sage': 2, 'rose': 2});
     w.paper!.personal.paper['sage'] = 0;
@@ -19,26 +20,23 @@ void main() {
     expect(
       w.place(
         w.preview(
-          RoomItem.desk,
+          desk,
           const Offset(.7, .9),
           support: w.surface(w.volumes.single.id, 'floor'),
         ),
       ),
       isNull,
     );
-    expect(w.availableStock[RoomItem.desk], 0);
+    expect(w.availableStock[desk], 0);
     final saved = RoomBuilderController.fromJson(w.toJson());
     addTearDown(saved.dispose);
-    expect(saved.availableStock[RoomItem.desk], 0);
+    expect(saved.availableStock[desk], 0);
     expect(saved.availableStock[RoomItem.bed], 2);
     expect(saved.paper!.personal.paper['sage'], 0);
     expect(saved.paper!.personal.paper['rose'], isNull);
-    expect(
-      saved.entities.values.where((e) => e.item == RoomItem.desk),
-      hasLength(1),
-    );
+    expect(saved.entities.values.where((e) => e.item == desk), hasLength(1));
     saved.clear();
-    expect(saved.availableStock[RoomItem.desk], 1);
+    expect(saved.availableStock[desk], 1);
     expect(saved.availableStock[RoomItem.bed], 2);
     expect(saved.paper!.personal.paper['white'], 36);
     expect(saved.paper!.personal.paper['sage'], 2);

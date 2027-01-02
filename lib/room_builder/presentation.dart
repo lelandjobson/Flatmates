@@ -2,7 +2,7 @@ import 'furniture_parts.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
-import '../geometry/geometry.dart' show MaterialModel;
+import '../geometry/geometry.dart' show MaterialModel, Geometry;
 import '../protoplane/meshes.dart';
 import '../rendering/mesh.dart';
 import '../rendering/mesh_edges.dart';
@@ -76,7 +76,47 @@ List<Mesh> itemMeshes(RoomEntity e, {double opacity = 1, Color? tint}) => [
         strokeEdges: false,
       ),
     ),
+  if (e.item.content != null)
+    for (final m in e.item.content!.presentation.where(
+      (m) => m['vertices'] != null,
+    ))
+      Mesh(
+        id: '${e.id}/${m['id']}',
+        name: e.item.label,
+        position: Vector3(0, furniturePresentationLift(e), 0),
+        geometry: Geometry(
+          id: '${e.id}/${m['id']}',
+          name: e.item.label,
+          vertices: [for (final v in m['vertices']) _presentationVertex(e, v)],
+          faces: [for (final f in m['faces']) List<int>.from(f)],
+          colorSeed: 0,
+        ),
+        shadeEdges: true,
+        creaseEdges: opacity == 1,
+        edgeCategory: MeshEdgeCategory.furniture,
+        material: MaterialModel(
+          color: tint ?? const Color(0xffe8dfc6),
+          doubleSided: true,
+          opacity: opacity,
+          strokeEdges: false,
+        ),
+      ),
 ];
+
+Vector3 _presentationVertex(RoomEntity e, dynamic v) {
+  final center = e.object.region.bounds.center;
+  final origin = center - Offset(e.item.size.width / 2, e.item.size.height / 2);
+  final p = rotatePlacementPoint(
+    origin + Offset((v[0] as num).toDouble(), (v[1] as num).toDouble()),
+    center,
+    e.quarterTurns,
+    e.alignment,
+  );
+  return e.frame.origin +
+      e.frame.u * p.dx +
+      e.frame.v * p.dy +
+      e.frame.normal * (v[2] as num).toDouble();
+}
 
 class FaceInkPainter extends CustomPainter {
   FaceInkPainter(

@@ -1,0 +1,422 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flatmates.local/schemas/craft-content-v1.json",
+  "title": "Flatmates content source v1",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "revision",
+    "kind",
+    "label",
+    "shortName",
+    "room"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "kind": {
+      "enum": [
+        "part",
+        "assembly"
+      ]
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1
+    },
+    "shortName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "published": {
+      "type": "boolean",
+      "default": true
+    },
+    "legacy": {
+      "type": "boolean",
+      "default": false
+    },
+    "grid": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "default": 5
+    },
+    "workSize": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    },
+    "iconView": {
+      "enum": [
+        "isometric",
+        "top"
+      ]
+    },
+    "readingEnergyCost": {
+      "type": "number",
+      "minimum": 0
+    },
+    "room": {
+      "type": "object",
+      "required": [
+        "size",
+        "height",
+        "category"
+      ],
+      "properties": {
+        "size": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0
+        },
+        "category": {
+          "enum": [
+            "furniture",
+            "carpet"
+          ]
+        },
+        "occupancy": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "activity": {
+          "enum": [
+            "work",
+            "rest",
+            "play"
+          ]
+        },
+        "catalog": {
+          "type": "boolean"
+        },
+        "collisionHeight": {
+          "type": "number",
+          "minimum": 0
+        },
+        "restBenefit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "throughput": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "quality": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "net": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "template",
+            "dimensions"
+          ],
+          "properties": {
+            "template": {
+              "enum": [
+                "box",
+                "rectangle"
+              ]
+            },
+            "dimensions": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "faces",
+            "hinges",
+            "outline"
+          ],
+          "properties": {
+            "outline": {
+              "$ref": "#/$defs/polygon"
+            },
+            "faces": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "polygon"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "polygon": {
+                    "$ref": "#/$defs/polygon"
+                  }
+                }
+              }
+            },
+            "hinges": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "parent",
+                  "child",
+                  "a",
+                  "b",
+                  "angle"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "parent": {
+                    "type": "string"
+                  },
+                  "child": {
+                    "type": "string"
+                  },
+                  "a": {
+                    "$ref": "#/$defs/point"
+                  },
+                  "b": {
+                    "$ref": "#/$defs/point"
+                  },
+                  "angle": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "slots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "part"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "part": {
+            "$ref": "#/$defs/ref"
+          },
+          "transform": {
+            "type": "array",
+            "minItems": 16,
+            "maxItems": 16,
+            "items": {
+              "type": "number"
+            }
+          },
+          "presentation": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/mesh"
+            }
+          }
+        }
+      }
+    },
+    "presentation": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/mesh"
+      }
+    },
+    "genericOrientation": {
+      "enum": [
+        "flat",
+        "upright"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "part"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "net",
+          "presentation"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "assembly"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "slots"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "point": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number"
+      }
+    },
+    "ring": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "$ref": "#/$defs/point"
+      }
+    },
+    "polygon": {
+      "type": "object",
+      "required": [
+        "outer",
+        "holes"
+      ],
+      "properties": {
+        "outer": {
+          "$ref": "#/$defs/ring"
+        },
+        "holes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ring"
+          }
+        }
+      }
+    },
+    "ref": {
+      "type": "object",
+      "required": [
+        "id",
+        "revision"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "mesh": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "component": {
+          "type": "string"
+        },
+        "region": {
+          "$ref": "#/$defs/polygon"
+        },
+        "base": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "vertices": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "faces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "region",
+            "base",
+            "height"
+          ]
+        },
+        {
+          "required": [
+            "vertices",
+            "faces"
+          ]
+        }
+      ]
+    }
+  }
+}

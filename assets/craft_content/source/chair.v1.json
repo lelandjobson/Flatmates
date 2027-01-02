@@ -1,0 +1,267 @@
+{
+  "schema": 1,
+  "id": "chair",
+  "revision": 1,
+  "label": "Chair",
+  "shortName": "CHAIR",
+  "legacy": true,
+  "kind": "assembly",
+  "workSize": 0,
+  "iconView": "isometric",
+  "readingEnergyCost": 25.0,
+  "room": {
+    "size": [
+      0.2,
+      0.2
+    ],
+    "height": 0.4,
+    "category": "furniture",
+    "occupancy": {
+      "version": 1,
+      "surfaces": [
+        {
+          "id": "seat",
+          "region": {
+            "outer": [
+              [
+                -0.1,
+                -0.1
+              ],
+              [
+                0.1,
+                -0.1
+              ],
+              [
+                0.1,
+                0.1
+              ],
+              [
+                -0.1,
+                0.1
+              ]
+            ],
+            "holes": []
+          },
+          "height": 0.225,
+          "placement": [
+            0.0,
+            0.035
+          ],
+          "anchors": [
+            [
+              0.0,
+              0.035
+            ]
+          ],
+          "entries": [
+            2
+          ],
+          "posture": "sit",
+          "roam": false
+        }
+      ]
+    }
+  },
+  "slots": [
+    {
+      "id": "leg-0-0",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "leg-0-1",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "leg-1-0",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "leg-1-1",
+      "part": {
+        "id": "leg",
+        "revision": 1
+      }
+    },
+    {
+      "id": "seat",
+      "part": {
+        "id": "smallPanel",
+        "revision": 1
+      }
+    },
+    {
+      "id": "back",
+      "part": {
+        "id": "smallPanel",
+        "revision": 1
+      }
+    }
+  ],
+  "presentation": [
+    {
+      "id": "leg-0-0",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.035,
+            0.0
+          ],
+          [
+            0.035,
+            0.035
+          ],
+          [
+            0.0,
+            0.035
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.19
+    },
+    {
+      "id": "leg-0-1",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.165
+          ],
+          [
+            0.035,
+            0.165
+          ],
+          [
+            0.035,
+            0.2
+          ],
+          [
+            0.0,
+            0.2
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.19
+    },
+    {
+      "id": "leg-1-0",
+      "region": {
+        "outer": [
+          [
+            0.165,
+            0.0
+          ],
+          [
+            0.2,
+            0.0
+          ],
+          [
+            0.2,
+            0.035
+          ],
+          [
+            0.165,
+            0.035
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.19
+    },
+    {
+      "id": "leg-1-1",
+      "region": {
+        "outer": [
+          [
+            0.165,
+            0.165
+          ],
+          [
+            0.2,
+            0.165
+          ],
+          [
+            0.2,
+            0.2
+          ],
+          [
+            0.165,
+            0.2
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.19
+    },
+    {
+      "id": "seat",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.2,
+            0.0
+          ],
+          [
+            0.2,
+            0.2
+          ],
+          [
+            0.0,
+            0.2
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.19,
+      "height": 0.035
+    },
+    {
+      "id": "back",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.2,
+            0.0
+          ],
+          [
+            0.2,
+            0.024999999999999994
+          ],
+          [
+            0.0,
+            0.024999999999999994
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.225,
+      "height": 0.17500000000000002
+    }
+  ]
+}

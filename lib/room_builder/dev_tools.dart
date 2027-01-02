@@ -1,3 +1,4 @@
+import '../craft_content/authoring_preview.dart';
 import '../debug/frame_timing_stats.dart';
 import '../rendering/gpu/renderer_controller.dart';
 import 'package:flutter/material.dart';
@@ -398,7 +399,7 @@ class RoomBuilderDevTools extends StatelessWidget {
             height: constraints.maxHeight / .75,
             child: DefaultTabController(
               length:
-                  (renderer == null ? 4 : 7) + (craftSettings == null ? 0 : 1),
+                  (renderer == null ? 5 : 8) + (craftSettings == null ? 0 : 1),
               child: Column(
                 children: [
                   Row(
@@ -442,6 +443,7 @@ class RoomBuilderDevTools extends StatelessWidget {
                       ],
                       const Tab(text: 'Inventory'),
                       if (craftSettings != null) const Tab(text: 'Crafting'),
+                      const Tab(text: 'Content'),
                       const Tab(text: 'UI theme'),
                       const Tab(text: 'Saved worlds'),
                     ],
@@ -452,33 +454,49 @@ class RoomBuilderDevTools extends StatelessWidget {
                       builder: (context, _) => TabBarView(
                         children: [
                           _list([
-                            if (onLoadDemo != null)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                ),
-                                child: MenuAnchor(
-                                  useRootOverlay: true,
-                                  consumeOutsideTap: true,
-                                  menuChildren: [
-                                    for (final option in RoomDemo.values)
-                                      MenuItemButton(
-                                        key: Key('load-demo-${option.name}'),
-                                        onPressed: () => onLoadDemo!(option),
-                                        child: Text(option.label),
-                                      ),
-                                  ],
-                                  builder: (context, menu, _) =>
-                                      TextButton.icon(
-                                        key: const Key('load-demo'),
-                                        onPressed: () => menu.isOpen
-                                            ? menu.close()
-                                            : menu.open(),
-                                        icon: const Icon(Icons.arrow_drop_down),
-                                        label: const Text('Load demo'),
-                                      ),
-                                ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
                               ),
+                              child: Row(
+                                children: [
+                                  if (onLoadDemo != null)
+                                    MenuAnchor(
+                                      useRootOverlay: true,
+                                      consumeOutsideTap: true,
+                                      menuChildren: [
+                                        for (final option in RoomDemo.values)
+                                          MenuItemButton(
+                                            key: Key(
+                                              'load-demo-${option.name}',
+                                            ),
+                                            onPressed: () =>
+                                                onLoadDemo!(option),
+                                            child: Text(option.label),
+                                          ),
+                                      ],
+                                      builder: (context, menu, _) =>
+                                          TextButton.icon(
+                                            key: const Key('load-demo'),
+                                            onPressed: () => menu.isOpen
+                                                ? menu.close()
+                                                : menu.open(),
+                                            icon: const Icon(
+                                              Icons.arrow_drop_down,
+                                            ),
+                                            label: const Text('Load demo'),
+                                          ),
+                                    ),
+                                  const Spacer(),
+                                  const Text('God mode'),
+                                  Switch.adaptive(
+                                    key: const Key('god-mode'),
+                                    value: world.godMode,
+                                    onChanged: world.setGodMode,
+                                  ),
+                                ],
+                              ),
+                            ),
                             if (demo != null) _stat('Demo', demo!.label),
                             if (onReturnToWorld != null)
                               TextButton.icon(
@@ -952,6 +970,7 @@ class RoomBuilderDevTools extends StatelessWidget {
                               ),
                           ]),
                           ?craftSettings,
+                          const ContentAuthoringPreview(),
                           RoomUiThemeControls(theme: world.uiTheme),
                           savedWorlds ?? const SizedBox.shrink(),
                         ],

@@ -14,7 +14,7 @@ import 'package:flatmates/room_builder/selection.dart';
 import 'package:flatmates/room_builder/friend_widgets.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/screens/room_builder_view.dart';
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 import 'view_test.dart' show app, screenshot;
 
 void main() {

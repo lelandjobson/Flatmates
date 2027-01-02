@@ -1,0 +1,29 @@
+{
+  "id": "screenshot-v1",
+  "demands": [
+    {
+      "craft": {
+        "id": "widePanel",
+        "revision": 1
+      },
+      "count": 1,
+      "color": "white"
+    },
+    {
+      "craft": {
+        "id": "smallPanel",
+        "revision": 1
+      },
+      "count": 1,
+      "color": "white"
+    },
+    {
+      "craft": {
+        "id": "leg",
+        "revision": 1
+      },
+      "count": 1,
+      "color": "white"
+    }
+  ]
+}

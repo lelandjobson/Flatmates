@@ -158,9 +158,9 @@ Map<String, RoomStatistics> calculateRoomStatistics(
         continue;
       }
       data.occupied += node.footprint.area / math.max(1, node.rooms.length);
-      if (item == RoomItem.bed || item == RoomItem.twinBed) data.beds++;
-      if (item == RoomItem.chair) data.seats++;
-      if (item == RoomItem.desk) data.desks++;
+      if (item.hasRole('bed')) data.beds++;
+      if (item.hasRole('seat')) data.seats++;
+      if (item.hasRole('work')) data.desks++;
     }
   }
   for (final friend in world.friends.values.where((f) => f.collected)) {

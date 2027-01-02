@@ -37,28 +37,12 @@ class PaperCraftSettings extends StatelessWidget {
         shrinkWrap: true,
         children: [
           slider(
-            'Daily work',
-            balance.personalWork,
-            200,
-            4000,
-            19,
-            (e, v) => e.balance.personalWork = v,
-          ),
-          slider(
             'Friend work',
             balance.friendWork,
             100,
             2000,
             19,
             (e, v) => e.balance.friendWork = v,
-          ),
-          slider(
-            'Route chevrons',
-            balance.chevrons.toDouble(),
-            0,
-            12,
-            12,
-            (e, v) => e.balance.chevrons = v.round(),
           ),
         ],
       );

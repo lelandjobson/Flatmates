@@ -60,6 +60,16 @@ class _PaperDragPreviewState extends State<PaperDragPreview>
                   decoration: BoxDecoration(
                     color: color.withValues(alpha: .12 * fill),
                     border: Border.all(color: color, width: 1.2),
+                    boxShadow: [
+                      if (invalidAmount > 0)
+                        BoxShadow(
+                          color: invalidCraftColor.withValues(
+                            alpha: .3 * invalidAmount,
+                          ),
+                          blurRadius: 8,
+                          spreadRadius: 1,
+                        ),
+                    ],
                   ),
                   child: const SizedBox.expand(),
                 ),

@@ -1,0 +1,21 @@
+{
+  "id": "desk-chair-v1",
+  "demands": [
+    {
+      "craft": {
+        "id": "desk",
+        "revision": 1
+      },
+      "count": 1,
+      "color": "white"
+    },
+    {
+      "craft": {
+        "id": "chair",
+        "revision": 1
+      },
+      "count": 1,
+      "color": "white"
+    }
+  ]
+}

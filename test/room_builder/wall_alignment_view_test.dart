@@ -11,7 +11,7 @@ import 'package:flatmates/screens/room_builder_view.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'move_test.dart' show world, furniture;
 import 'view_test.dart' show app, screenshot;
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 void main() {
   setUpAll(loadScreenshotFonts);

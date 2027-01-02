@@ -1,0 +1,13 @@
+{
+  "id": "desk-v2",
+  "demands": [
+    {
+      "craft": {
+        "id": "desk",
+        "revision": 2
+      },
+      "count": 1,
+      "color": "white"
+    }
+  ]
+}

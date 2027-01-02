@@ -12,7 +12,7 @@ import 'package:flatmates/room_builder/friend_card.dart';
 import 'package:flatmates/room_builder/thought_space.dart';
 import 'package:flatmates/paper_crafting/shop.dart';
 import 'package:flatmates/paper_crafting/workspace.dart';
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 import 'editing_helpers.dart' show openFriendCard;
 import 'view_test.dart' show app, screenshot;
 

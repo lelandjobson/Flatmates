@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "id": "carpetSmall",
+  "revision": 1,
+  "label": "Small carpet",
+  "shortName": "RUG-SM",
+  "legacy": true,
+  "kind": "part",
+  "workSize": 1,
+  "iconView": "isometric",
+  "readingEnergyCost": 25.0,
+  "room": {
+    "size": [
+      0.35,
+      0.35
+    ],
+    "height": 0.008,
+    "category": "carpet",
+    "occupancy": null
+  },
+  "net": {
+    "template": "rectangle",
+    "dimensions": [
+      35.0,
+      25.0,
+      0.0
+    ]
+  },
+  "slots": [],
+  "presentation": [
+    {
+      "id": "body",
+      "region": {
+        "outer": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.35,
+            0.0
+          ],
+          [
+            0.35,
+            0.35
+          ],
+          [
+            0.0,
+            0.35
+          ]
+        ],
+        "holes": []
+      },
+      "base": 0.0,
+      "height": 0.008
+    }
+  ]
+}

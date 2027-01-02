@@ -1,0 +1,13 @@
+{
+  "id": "chair-v2",
+  "demands": [
+    {
+      "craft": {
+        "id": "chair",
+        "revision": 2
+      },
+      "count": 1,
+      "color": "white"
+    }
+  ]
+}

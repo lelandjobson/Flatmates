@@ -1,7 +1,8 @@
 import 'dart:ui';
 import '../room_builder/occupancy.dart';
 import '../protoplane/geometry.dart';
-import '../protoplane/models.dart' show rectangle;
+import '../craft_content/definition.dart';
+import '../craft_content/generated.dart';
 
 const paperColors = <String, Color>{
   'white': Color(0xffe8dfc6),
@@ -25,159 +26,58 @@ enum CraftIconView { isometric, top }
 
 enum CraftIconStyle { colored, wireframe, whiteFaces, silhouette }
 
+/// Runtime facade over compiled content. Geometry is decoded once on demand.
 class CraftDefinition {
-  const CraftDefinition(
-    this.id,
-    this.label, {
-    required this.shortName,
-    this.inputs = const {},
-    this.dimensions,
-    this.flat = false,
-    this.workSize = 0,
-    this.occupancy,
-    this.iconView = CraftIconView.isometric,
-    this.readingEnergyCost = 25,
-  });
-  final String id, label, shortName;
+  CraftDefinition(this.content);
+  final ContentDefinition content;
+  String get id => content.id;
+  int get revision => content.revision;
+  String get label => content.metadata['label'];
+  String get shortName => content.metadata['shortName'];
   String get fullName => label;
-  final Map<String, int> inputs;
-  final (double, double, double)? dimensions;
-  final bool flat;
-  final int workSize;
-  final OccupancyProfile? occupancy;
-  final CraftIconView iconView;
-  final double readingEnergyCost;
-  bool get pattern => dimensions != null;
-  double get assemblyWork => inputs.values.fold(0, (a, b) => a + b) * 10;
-  List<Rect> get faces {
-    final (w, h, d) = dimensions!;
-    if (flat) return [Rect.fromLTWH(0, 0, w, h)];
-    return [
-      Rect.fromLTWH(d, d, w, h),
-      Rect.fromLTWH(0, d, d, h),
-      Rect.fromLTWH(w + d, d, d, h),
-      Rect.fromLTWH(d, 0, w, d),
-      Rect.fromLTWH(d, h + d, w, d),
-      Rect.fromLTWH(d, h + 2 * d, w, h),
-    ];
+  late final Map<String, int> inputs = {
+    for (final slot in content.slots)
+      slot['part']['id'] as String: content.slots
+          .where((s) => s['part']['id'] == slot['part']['id'])
+          .length,
+  };
+  NetDefinition? get net => content.net;
+  (double, double, double)? get dimensions {
+    final d = net?.dimensions;
+    return d == null ? null : (d[0], d[1], d[2]);
   }
 
-  static final _outlines = <String, Region>{};
-  Region get outline => _outlines.putIfAbsent(id, _outline);
-  Region _outline() {
-    var regions = <Region>[];
-    for (final r in faces) {
-      final next = rectangle(r.width, r.height, origin: r.topLeft);
-      regions = regions.isEmpty ? [next] : regions.single.union(next);
-    }
-    return regions.single;
-  }
-
-  List<(Offset, Offset)> get hinges {
-    if (flat) return [];
-    final (w, h, d) = dimensions!;
-    return [
-      (Offset(d, d), Offset(d, d + h)),
-      (Offset(d + w, d), Offset(d + w, d + h)),
-      (Offset(d, d), Offset(d + w, d)),
-      (Offset(d, d + h), Offset(d + w, d + h)),
-      (Offset(d, h + 2 * d), Offset(d + w, h + 2 * d)),
-    ];
-  }
+  bool get flat => pattern && net!.hinges.isEmpty;
+  bool get pattern => content.isPart;
+  int get workSize => content.metadata['workSize'] ?? 0;
+  OccupancyProfile? get occupancy => content.room['occupancy'] == null
+      ? null
+      : OccupancyProfile.fromJson(content.room['occupancy']);
+  CraftIconView get iconView => content.metadata['iconView'] == 'top'
+      ? CraftIconView.top
+      : CraftIconView.isometric;
+  double get readingEnergyCost =>
+      (content.metadata['readingEnergyCost'] as num? ?? 25).toDouble();
+  double get assemblyWork => content.slots.length * 10.0;
+  late final List<Region> faceRegions = [
+    for (final f in net!.faces) Region.fromJson(f.polygon.toJson()),
+  ];
+  List<Rect> get faces => faceRegions.map((r) => r.bounds).toList();
+  late final Region outline = Region.fromJson(net!.outline.toJson());
+  List<(Offset, Offset)> get hinges => [
+    for (final h in net!.hinges)
+      (Offset(h.a.dx, h.a.dy), Offset(h.b.dx, h.b.dy)),
+  ];
 }
 
-const craftDefinitions = <String, CraftDefinition>{
-  'leg': CraftDefinition(
-    'leg',
-    'Leg',
-    shortName: 'LEG',
-    dimensions: (4, 30, 4),
-  ),
-  'smallPanel': CraftDefinition(
-    'smallPanel',
-    'Small panel',
-    shortName: 'PNL-SM',
-    dimensions: (30, 30, 4),
-  ),
-  'widePanel': CraftDefinition(
-    'widePanel',
-    'Wide panel',
-    shortName: 'PNL-WD',
-    dimensions: (60, 30, 4),
-  ),
-  'pillow': CraftDefinition(
-    'pillow',
-    'Cushion',
-    shortName: 'CUSH',
-    dimensions: (50, 30, 8),
-  ),
-  'desk': CraftDefinition(
-    'desk',
-    'Desk',
-    shortName: 'DESK',
-    inputs: {'leg': 4, 'widePanel': 1},
-    workSize: 2,
-  ),
-  'chair': CraftDefinition(
-    'chair',
-    'Chair',
-    shortName: 'CHAIR',
-    inputs: {'leg': 4, 'smallPanel': 2},
-  ),
-  'bedBase': CraftDefinition(
-    'bedBase',
-    'Bed base',
-    shortName: 'BED-BASE',
-    inputs: {'leg': 4, 'widePanel': 1},
-  ),
-  'bed': CraftDefinition(
-    'bed',
-    'Bed',
-    shortName: 'BED',
-    inputs: {'bedBase': 1, 'widePanel': 1, 'pillow': 2},
-  ),
-  'twinBed': CraftDefinition(
-    'twinBed',
-    'Twin bed',
-    shortName: 'BED-TWN',
-    inputs: {'bedBase': 1, 'pillow': 1},
-  ),
-  'lamp': CraftDefinition(
-    'lamp',
-    'Lamp',
-    shortName: 'LAMP',
-    inputs: {'leg': 1, 'smallPanel': 2},
-  ),
-  'rug': CraftDefinition(
-    'rug',
-    'Rug',
-    shortName: 'RUG',
-    dimensions: (50, 40, 0),
-    flat: true,
-    iconView: CraftIconView.top,
-  ),
-  'carpetSmall': CraftDefinition(
-    'carpetSmall',
-    'Small carpet',
-    shortName: 'RUG-SM',
-    dimensions: (35, 25, 0),
-    flat: true,
-    workSize: 1,
-  ),
-  'carpetMedium': CraftDefinition(
-    'carpetMedium',
-    'Medium carpet',
-    shortName: 'RUG-MD',
-    dimensions: (50, 40, 0),
-    flat: true,
-    workSize: 2,
-  ),
-  'carpetLarge': CraftDefinition(
-    'carpetLarge',
-    'Large carpet',
-    shortName: 'RUG-LG',
-    dimensions: (70, 50, 0),
-    flat: true,
-    workSize: 3,
-  ),
+final _versions = <String, CraftDefinition>{};
+CraftDefinition craftDefinition(String id, [int? revision]) {
+  final content = revision == null
+      ? contentRegistry.latest[id]!
+      : contentRegistry.resolve(CraftRef(id, revision));
+  return _versions.putIfAbsent(content.ref.key, () => CraftDefinition(content));
+}
+
+final craftDefinitions = <String, CraftDefinition>{
+  for (final id in contentRegistry.latest.keys) id: craftDefinition(id),
 };

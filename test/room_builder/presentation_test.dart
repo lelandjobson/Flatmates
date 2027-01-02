@@ -21,7 +21,7 @@ import 'package:flatmates/geometry/geometry.dart' show MaterialModel;
 import 'package:flatmates/protoplane/meshes.dart';
 import 'package:flatmates/gameplay/operation_event.dart';
 import 'view_test.dart' show app, screenshot;
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 void main() {
   setUpAll(loadScreenshotFonts);

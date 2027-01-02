@@ -8,7 +8,7 @@ import 'package:flatmates/room_builder/selection.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/rendering/scene/map_look_camera_controller.dart';
 import 'package:flatmates/screens/room_builder_view.dart';
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 import 'view_test.dart' show screenshot;
 
 void main() {
@@ -80,15 +80,7 @@ void main() {
         expect(find.byKey(const Key('selection-label')), findsNothing);
         expect(find.byKey(const Key('hover-label')), findsNothing);
         final name = find.byKey(const Key('properties-name'));
-        expect(name, findsOneWidget);
-        expect(
-          tester.widget<Text>(name).data,
-          contains(world.friends[friend.id]!.displayName),
-        );
-        expect(
-          find.ancestor(of: name, matching: find.byType(RoomProperties)),
-          findsOneWidget,
-        );
+        expect(name, findsNothing);
         await screenshot(tester, 'hover-label-${size.width.toInt()}');
         expect(find.byKey(const Key('friend-stats')), findsNothing);
         expect(find.byKey(const Key('schedule-morning')), findsNothing);

@@ -10,7 +10,7 @@ import 'package:flatmates/rendering/scene/camera.dart';
 import 'package:flatmates/screens/room_builder_view.dart';
 import 'move_test.dart' show world;
 import 'view_test.dart' show app, screenshot;
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -40,7 +40,7 @@ void main() {
         final bounds = projectedBounds(friend, w, scene, camera, size)!;
         expect(tester.getRect(move).bottom, lessThanOrEqualTo(bounds.top));
         expect(find.byKey(const Key('hover-label')), findsNothing);
-        expect(find.byKey(const Key('properties-name')), findsOneWidget);
+        expect(find.byKey(const Key('properties-name')), findsNothing);
         final before = w.encode();
         final at = tester.getCenter(move);
         final original = camera.projectToScreen(

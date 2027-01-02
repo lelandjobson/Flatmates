@@ -17,7 +17,7 @@ import 'view_test.dart' show app, screenshot;
 import 'global_focus_test.dart' show painter;
 import 'package:flatmates/room_builder/focus_reticle.dart';
 import 'package:flatmates/ui/game/view_crosshair.dart';
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 void main() {
   setUpAll(loadScreenshotFonts);

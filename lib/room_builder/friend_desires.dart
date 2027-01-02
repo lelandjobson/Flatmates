@@ -1,6 +1,5 @@
 import 'controller.dart';
 import 'friends.dart';
-import 'model.dart';
 
 class CraftDesire {
   const CraftDesire(this.kind, this.strength);
@@ -20,10 +19,8 @@ List<CraftDesire> friendDesires(
   );
   final bed = world.entities[friend.residency?.bedId];
   return [
-    if (bed == null ||
-        (bed.item != RoomItem.bed && bed.item != RoomItem.twinBed))
-      const CraftDesire('bed', 1),
-    if (!furniture.any((node) => node.entity.item == RoomItem.lamp))
+    if (bed == null || (!bed.item.hasRole('bed'))) const CraftDesire('bed', 1),
+    if (!furniture.any((node) => node.entity.item.hasRole('light')))
       const CraftDesire('lamp', .65),
     if (!furniture.any((node) => node.entity.item.isCarpet))
       const CraftDesire('rug', .45),

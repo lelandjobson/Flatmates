@@ -12,7 +12,7 @@ import 'package:flatmates/screens/room_builder_view.dart';
 import 'package:flatmates/rendering/scene_view.dart';
 import 'package:flatmates/rendering/scene/map_look_camera_controller.dart';
 import 'view_test.dart' show app, screenshot;
-import '../pipeline_mobile_test.dart' show loadScreenshotFonts;
+import '../support/screenshot_fonts.dart' show loadScreenshotFonts;
 
 Future<void> shakeCamera(WidgetTester tester) async {
   final view = find.byKey(const Key('room-world'));

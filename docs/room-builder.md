@@ -25,6 +25,13 @@ world without a Crafting tab preserves its previously committed values.
 Inventory and renderer diagnostics are read-only; named world saves and loading
 or clearing a world remain separate actions.
 
+**God mode**, beside **Load demo**, replenishes building supplies, every catalog
+craft, and every paper color to at least 999 after edits. It unlocks the craft
+catalog and expands personal inventory with 999-item stacks and additional rows.
+Existing colored/custom items are preserved. Turning it off stops replenishment
+without removing granted items. The switch is included in Devtools Save and world
+saves, and is independent of gameplay undo/redo.
+
 ## Controls
 
 The world reticle stays in the center. Build taps commit their preview on
@@ -504,8 +511,8 @@ upgraded world is saved. Repeated loading does not duplicate the converted cuts.
 The **Properties / Select** control set targets geometric entities with no
 category filters. Desktop and touch hover both use the center reticle; moving the mouse does not change the prospective target.
 A warm yellow material glow identifies the hovered object, without a bounding-box
-border or floating name. Hovered and selected names appear only in the bottom
-Properties UI. A world tap selects and follows
+border or floating name. Hovering shows no identifying text; names and details
+appear in the bottom Properties UI only after explicit selection. A world tap selects and follows
 the entity under the center reticle, regardless of cursor or touch position.
 Dragging releases tracking and pans; when the reticle has no target, tapping
 empty space immediately starts panning to that horizontal-plane location, without
